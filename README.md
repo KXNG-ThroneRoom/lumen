@@ -1,87 +1,60 @@
 # Lumen
 
-Lumen is free, open-source infrastructure for inspecting public-interest claims.
+Lumen is free, open-source public infrastructure for inspecting news claims.
 
-It does not tell users what is true. It exposes methods, evidence, claims, contradictions, uncertainty, provenance, confidence logic, limitations, and audit trails so humans can form better judgments.
+It does not tell you what is true. It shows the claims in a piece of news, the evidence for and against each one, where claims contradict each other, how independent the sources really are, how uncertain the picture is, and an audit trail of how every output was produced.
 
-## What Lumen is
+> Methods over conclusions. More informed humans. Not a new oracle.
 
-- A local-first method demonstration for claim-level inspection.
-- A way to inspect how evidence, contradictions, and uncertainty affect confidence explanations.
-- A governance-first project where scoring rules, limitation disclosures, and audit requirements are public.
-- A controlled local/manual demo, currently centered on one fixture-backed claim story and explicit manual-input boundaries.
+## What is being built
+
+A phone-first app. You give it a news item in one of four ways: a URL, a share from another app, a screenshot, or pasted text. Lumen then:
+
+- splits the item into individual claims, each quoting exact text from the source;
+- looks for evidence that supports or contradicts each claim;
+- checks whether many sources are really one source repeated;
+- shows a confidence band and status for each claim, with visible reasons;
+- shows its limitations next to every output;
+- records every step, including every model call, in a tamper-evident audit trail.
+
+Lumen fetches public articles and uses language models to help with extraction and matching, under binding rules set in `CONSTITUTION.md` (Article XVII):
+
+1. Models propose; deterministic published rules decide confidence and status.
+2. Every model call is recorded in the audit trail with prompt version and hash, model name and version, parameters, and output hash.
+3. Every extracted claim must quote exact text from its source, or it is rejected.
+4. No paid key is ever required. Lumen stays runnable with a local model, and self-hosting stays possible.
+
+A hosted service may pay for model calls from a capped, publicly disclosed budget, and users may bring their own key. Funding never buys different results. Lumen does not bypass paywalls; it analyzes what a reader can already see.
+
+Lumen will publish its own measured error rates for each pipeline stage, and widens confidence when its checkers disagree.
+
+The full plan is in `docs/PLAN.md`.
+
+## Current status
+
+The code today is still the v0.6 local fixture demo. The real pipeline is under construction per `docs/PLAN.md`.
+
+What exists today:
+
+- A FastAPI backend with deterministic local primitives.
+- A Next.js web UI with four tabs (Story, Evidence, Why uncertain, Audit) showing one fixture-backed claim story: "When does the regulation start?"
+- Controlled manual text input. Submitted text, source labels, and URLs are treated as user assertions, not facts. URLs are stored as metadata only and are not fetched.
+- Deterministic confidence rules with visible reasons, a local hash-chained audit trace, and visible limitations.
+
+What does not exist yet: URL fetching, screenshot input, model-assisted extraction, evidence search, the phone app, or a hosted service.
 
 ## What Lumen is not
 
-- Not an oracle, truth machine, or automated final authority.
-- Not a production intelligence system.
-- Not live geopolitical or current-events analysis.
-- Not global source coverage, broad web search, or production ingestion.
+- Not an oracle, truth machine, or fact-check verdict service. It never labels a claim or article true or false.
+- Not complete coverage. It will miss sources, especially paywalled or bot-blocked sites.
+- Not error-free. Model extraction and evidence checking make mistakes; Lumen will publish how often.
 - Not propaganda detection, deception proof, or proof of intent.
-- Not a paid-API, telemetry, account, blockchain, or hidden-hosted-service product.
+- Not a way around paywalls or logins.
+- Not a tracking product: no telemetry, no hidden scoring, no paid tier with better answers.
 
-## Doctrine
+## Run what exists today
 
-- Methods over conclusions.
-- More informed humans, not a new oracle.
-- Articles are containers of claims, not facts.
-- The claim is the unit of analysis.
-- Unknown, unresolved, unsupported, contradicted, and contested are valid outputs.
-- Confidence must be explainable and linked to evidence and limitations.
-- Every meaningful transformation must be auditable.
-- Governance rules must be visible and versioned.
-
-## Current demo boundary
-
-The current v0.6 MVP is intentionally narrow: local, deterministic, fixture-backed, and limited. It demonstrates the method, interface contract, and controlled manual/local input boundaries; it does not demonstrate complete real-world verification or live ingestion.
-
-Current demo commitments:
-
-- FastAPI backend for local deterministic primitives.
-- Simplified Next.js public UI with four tabs: Story, Evidence, Why uncertain, and Audit.
-- One controlled fixture-backed demo claim: "When does the regulation start?"
-- Controlled manual/local input boundaries: submitted text is an assertion container, not evidence of truth.
-- Source URLs are metadata only in v0.6; the default local demo path does not fetch, authenticate, archive, or enrich them.
-- Visible contested/uncertain/support/conflict language without final-verdict wording.
-- Deterministic confidence scoring rules with visible reasons.
-- Local audit trace primitive for method inspectability.
-- Visible limitations close to outputs.
-
-Current demo limits:
-
-- No real-time ingestion, crawling, RSS polling, URL fetching, scraping, or network enrichment.
-- Manual input, source labels, and source URLs are user assertions/metadata unless supported by supplied evidence.
-- No paid APIs, secrets, telemetry, or hidden network calls.
-- No LLM calls in the default local demo path.
-- No production-scale retrieval or global source coverage.
-- No user accounts or personalization.
-- No blockchain anchoring.
-- No article-level truth labels or final reality determination.
-
-See `LIMITATIONS.md` for the public limitation disclosure and `ADVERSARIAL_REVIEW.md` for the public challenge path.
-
-## Repository map
-
-```text
-apps/api/                  FastAPI scaffold and deterministic primitives
-apps/web/                  Next.js local demo UI scaffold
-packages/governance/       Versioned governance method package boundary
-packages/scoring/          Transparent confidence scoring boundary
-packages/audit_ledger/     Append-only audit ledger boundary
-packages/claim_extractor/  Claim extraction boundary
-packages/ingestors/        Input preservation and ingestion boundary
-packages/source_graph/     Source dependency and provenance boundary
-packages/briefing/         Briefing generation boundary
-docs/architecture/         System design, MVP boundaries, API contract, demo flow
-docs/governance/           Public rules and scoring doctrine
-docs/audits/               Scaffold and release-readiness audit artifacts
-examples/                  Deterministic sample data
-evals/                     Evaluation plan and golden cases
-```
-
-## Run locally
-
-These commands are for local development and inspection. They are not a production deployment path.
+These commands are for local development and inspection, not production deployment.
 
 ### Backend API
 
@@ -102,7 +75,7 @@ POST http://localhost:8000/analyze
 GET  http://localhost:8000/audit/verify
 ```
 
-The expected response contract is documented in `docs/architecture/API_CONTRACT.md`. v0.6 manual/local input is a controlled submission boundary, not a live-ingestion path; URL fields remain metadata unless future scoped work explicitly adds retrieval.
+The response contract is documented in `docs/architecture/API_CONTRACT.md`.
 
 ### Frontend demo UI
 
@@ -112,50 +85,57 @@ npm install
 npm run dev
 ```
 
-Open the local Next.js URL printed by the dev server, usually `http://localhost:3000`. The public UI should show a simple black/white tabbed claim story with Story, Evidence, Why uncertain, and Audit tabs, plus a visible v0.6 local/manual-only limitation note.
+Open the URL printed by the dev server, usually `http://localhost:3000`. You should see the four-tab claim story with a visible local-only limitation note.
 
-### Optional Docker Compose development path
+### Optional Docker Compose
 
 ```bash
 docker compose --profile dev up
 ```
 
-The Compose path is a convenience for local development. If dependency metadata changes, prefer the explicit backend and frontend commands above until Compose is updated.
+If dependency metadata changes, prefer the explicit commands above until Compose is updated.
 
-## Verify the demo boundary
+## Verify
 
-From the repo root, use the aggregate local gate:
+From the repo root:
 
 ```bash
 bash scripts/verify_lumen.sh
 ```
 
-The aggregate gate prefers `.venv/bin/python` when present and then runs API
-tests, API compile checks, static UI verification, web typecheck, and
-institutional-memory index validation.
+This runs API tests, API compile checks, static UI checks, the web typecheck, and institutional-memory index validation. It prefers `.venv/bin/python` when present.
 
-Before claiming launch-readiness, also inspect docs and UI copy for overclaims:
+Before any public claim about Lumen, also check docs and UI copy for overclaims:
 
 ```bash
 git grep -nE 'truth machine|oracle|proves|settles|production intelligence|global coverage|propaganda detection|deception proof'
 ```
 
-Allowed occurrences should be explicit prohibitions or limitation disclosures, not product promises. Also inspect for stale multi-panel interface language if public docs describe the current UI.
+Matches should be prohibitions or limitation notes, not product promises.
 
-## Governance and public challenge path
+## Repository map
 
-Start with these documents:
+```text
+apps/api/                  FastAPI backend and deterministic primitives
+apps/web/                  Next.js demo UI
+packages/                  Governance, scoring, audit ledger, extraction, ingestion, source graph, briefing
+docs/architecture/         Blueprint, system design, API contract, roadmap
+docs/governance/           Public rules and scoring method
+docs/archive/              Older v0.x scope documents, kept for history
+examples/, evals/          Sample data and evaluation cases
+```
 
-- `CONSTITUTION.md` — project doctrine and non-oracle requirements.
-- `LIMITATIONS.md` — current MVP limitations and demo disclosure requirements.
-- `docs/governance/GOVERNANCE_RULES.md` — required output, limitation, audit, and UI rules.
-- `docs/governance/CONFIDENCE_SCORING.md` — confidence methodology and caps.
-- `docs/architecture/MVP_SCOPE.md` — current in-scope and out-of-scope boundaries.
-- `docs/architecture/API_CONTRACT.md` — local API response contract.
-- `docs/architecture/DEMO_FLOW.md` — safe demo sequence and failure states.
-- `ADVERSARIAL_REVIEW.md` — how to challenge outputs, rules, limitations, audit completeness, or wording.
-- `CONTRIBUTING.md` — contributor onboarding and review expectations.
+## Read next
+
+- `docs/PLAN.md` — the canonical build plan.
+- `CONSTITUTION.md` — doctrine, non-oracle rules, and rules for model use and network access.
+- `LIMITATIONS.md` — what is wrong or missing today, and what will apply once the pipeline ships.
+- `CHANGELOG.md` — what changed and when.
+- `docs/architecture/ROADMAP_TO_V1.md` — MVP, fast follow, later, and v1 criteria.
+- `docs/governance/CONFIDENCE_SCORING.md` — how confidence is computed.
+- `ADVERSARIAL_REVIEW.md` — how to challenge outputs, rules, or wording.
+- `CONTRIBUTING.md` — how to contribute.
 
 ## Trust model
 
-Lumen earns trust by being inspectable, not authoritative. Outputs must preserve uncertainty and expose the reasons behind confidence assignments. The current public demo is controlled local/manual input only, not live analysis. Manual inputs are assertion containers, not facts; audit traces record method traceability and do not prove that an underlying claim is correct.
+Lumen earns trust by being inspectable, not by being authoritative. Every confidence band comes with reasons, every claim with a source quote, and every step with an audit record. An audit record shows how an output was produced; it does not prove the claim is correct.

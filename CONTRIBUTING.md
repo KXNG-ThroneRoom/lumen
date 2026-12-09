@@ -17,7 +17,7 @@ Read these first:
 - `CONSTITUTION.md`
 - `LIMITATIONS.md`
 - `README.md`
-- `docs/architecture/MVP_SCOPE.md`
+- `docs/PLAN.md`
 - `docs/architecture/API_CONTRACT.md`
 - `docs/architecture/DEMO_FLOW.md`
 - `docs/governance/GOVERNANCE_RULES.md`

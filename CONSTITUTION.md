@@ -210,7 +210,12 @@ Audit trails must be:
 
 Where technically possible, the same inputs, code version, rule version, model version, prompt version, and fixture set should produce the same output.
 
-Non-deterministic components must be labeled. MVP v0.2 is local and deterministic: no paid APIs, no live ingestion, no hidden services, no telemetry, and no LLM calls.
+Non-deterministic components must be labeled. Model-assisted steps are non-deterministic and must follow these rules:
+
+- every model-assisted output is labeled as model-assisted wherever it is shown;
+- the model name and version, prompt version and hash, and call parameters are pinned for each run and recorded in the audit trail;
+- model outputs are cached and keyed to their recorded inputs, so a replay of a recorded analysis reproduces the same output exactly, without calling the model again;
+- confidence and status are computed by deterministic published rules from recorded inputs, so the same recorded inputs and rule version always yield the same confidence and status.
 
 ---
 
@@ -258,11 +263,33 @@ If not, it is probably not core.
 
 ---
 
-## Article XVII — MVP Restraint
+## Article XVII — Governed Model Assistance and Network Access
 
-The MVP may demonstrate claim extraction placeholders, sample evidence trails, simple confidence logic, narrative mapping, a hash-chained audit ledger, static briefings, source-dependency flags, and contradiction fixtures.
+Lumen may fetch public articles over the network and may use language models to assist analysis. Both are allowed only under the following binding rules.
 
-The MVP must not claim real-world verification completeness, propaganda immunity, perfect neutrality, objective conclusion generation, production intelligence reliability, or live event coverage.
+1. **Models propose; rules decide.** A model may propose claims, evidence matches, contradictions, or framing notes. Confidence bands and claim status are set only by the deterministic, published rules. A model never sets confidence or status directly.
+2. **Every model call is audited.** Each call is recorded in the audit trail with the prompt version and hash, model name and version, call parameters, and a hash of the output.
+3. **Extracted claims must quote their source.** Every extracted claim must include exact text quoted from its source. A claim whose quote cannot be found in the source text is rejected and is not shown as a claim.
+4. **No paid key is ever required.** Lumen must remain runnable with a local model and no paid service. Self-hosting must remain possible.
+
+Funding of model calls:
+
+- A hosted Lumen service may pay for model calls from a capped budget whose size and spending are publicly disclosed.
+- Users may supply their own model key.
+- Funding source never changes results. No payment, sponsorship, or key choice buys different rules, scores, ordering, or outputs.
+
+Network access:
+
+- Lumen does not bypass paywalls, logins, or access controls.
+- Lumen analyzes what a reader can already see: a public page, a shared page, a screenshot, or pasted text.
+- Lumen collects no telemetry and depends on no hidden services. Every external service it calls is disclosed.
+
+Measured error:
+
+- Lumen must publish its own measured error rates for each pipeline stage, such as extraction, evidence matching, and contradiction detection.
+- When Lumen's checkers disagree with each other, the displayed confidence must widen rather than pick a side.
+
+Lumen must not claim real-world verification completeness, propaganda immunity, perfect neutrality, objective conclusion generation, production intelligence reliability, or complete live event coverage.
 
 ---
 
@@ -271,3 +298,22 @@ The MVP must not claim real-world verification completeness, propaganda immunity
 More informed humans. Not a new oracle.
 
 This principle overrides product hype, political pressure, contributor ideology, user demand, institutional influence, and interface polish.
+
+---
+
+## Amendment Record
+
+### 2026-12-09 — Model assistance and network access
+
+What changed:
+
+- Article XII (Reproducibility): removed the rule that the MVP is local and deterministic with no live ingestion and no model calls. Added reproducibility rules for model-assisted steps: labeled as non-deterministic, pinned and recorded, and cached so replays are exact.
+- The "no telemetry, no hidden services" commitment formerly in Article XII now sits in Article XVII.
+- Article XVII: replaced "MVP Restraint" with "Governed Model Assistance and Network Access", which allows fetching public articles and model assistance under four binding rules, sets the paywall and funding rules, and requires published per-stage error rates. The existing list of claims Lumen must not make is kept.
+
+Why:
+
+- The fixture-only demo could not inspect real news, which is the purpose stated in the project blueprint. Inspecting real articles at useful scale requires fetching them and model help with extraction and matching.
+- The four rules keep the doctrine intact: models only propose, published rules decide, every call is auditable, every claim is tied to exact source text, and no one needs to pay to run Lumen.
+
+Unchanged: no verdicts, uncertainty as a first-class output, limitations shown next to outputs, no telemetry, no hidden scoring, free and open source.
