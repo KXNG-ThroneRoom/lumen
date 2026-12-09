@@ -1,0 +1,21 @@
+"""Persistent append-only storage: documents, content-addressed blobs, audit ledger."""
+
+from .store import (
+    SCHEMA_VERSION,
+    LedgerEvent,
+    StorageError,
+    Store,
+    StoredDocument,
+    compute_event_hash,
+    default_data_dir,
+)
+
+__all__ = [
+    "SCHEMA_VERSION",
+    "LedgerEvent",
+    "StorageError",
+    "Store",
+    "StoredDocument",
+    "compute_event_hash",
+    "default_data_dir",
+]

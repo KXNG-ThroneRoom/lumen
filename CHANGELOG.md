@@ -2,6 +2,15 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-09 — Day 1: real articles in, stored and audited
+
+- **Guarded fetching** (`apps/api/app/fetch/`): user-supplied URLs pass a safety guard (public addresses only, connection pinned to the checked address, every redirect re-checked, size and time caps) and the site's robots.txt is honored. Lumen identifies itself honestly and does not bypass paywalls or logins.
+- **Article extraction** (`apps/api/app/article.py`): main text plus title, authors, date and publisher, with a record of where each came from. The same page always yields the same text and hash.
+- **Persistent storage** (`apps/api/app/storage/`): SQLite with an append-only, hash-chained audit ledger enforced by database triggers, and raw pages archived unmodified by content hash. The ledger hashes every field, including timestamps.
+- **New endpoints:** `POST /ingest/url`, `GET /documents/{id}`, `GET /ledger/verify`.
+- **Live check:** BBC, NPR and Deutsche Welle articles ingested correctly. Reuters and The New York Times refuse automated access, which Lumen reports plainly and does not work around.
+- **Known gaps:** extracted text can include a stray headline or "Published" line at the top; no claims are extracted yet.
+
 ## 2026-12-09 — Realignment to the original blueprint
 
 Lumen had narrowed to a fixture-only local demo. This change restores the original goal: analyze real articles and show claims, evidence, source independence, confidence and an audit trail.

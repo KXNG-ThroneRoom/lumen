@@ -5,13 +5,16 @@ from __future__ import annotations
 from datetime import datetime
 from typing import cast
 
-from fastapi import FastAPI
+from functools import lru_cache
+
+from fastapi import Depends, FastAPI, HTTPException
 from .audit import append_audit_event, create_genesis_event, verify_audit_chain
 
 from .briefing import generate_briefing
 from .claim_extraction import extract_claims
 from .contradiction import detect_contradictions
 from .demo_fixtures import build_demo_fixture
+from .ingest import IngestError, UrlIngestRequest, UrlIngestResponse, ingest_url
 from .manual_input import build_manual_ingest_response, normalize_manual_text
 from .models import (
     AnalysisRequest,
@@ -28,6 +31,7 @@ from .models import (
 
 from .scoring import apply_scoring
 from .source_graph import build_source_graph
+from .storage import LedgerEvent, Store, StoredDocument, default_data_dir
 
 app = FastAPI(
     title="Lumen API",
@@ -231,3 +235,53 @@ def ingest_manual(request: ManualIngestRequest) -> ManualIngestResponse:
 def audit_verify() -> dict[str, object]:
     analysis = build_sample_analysis()
     return analysis.audit_verification.model_dump(mode="json")
+
+
+@lru_cache(maxsize=1)
+def _default_store() -> Store:
+    return Store(default_data_dir())
+
+
+def get_store() -> Store:
+    """FastAPI dependency; tests override it with a temporary store."""
+
+    return _default_store()
+
+
+# Failures the caller can fix by changing the input return 422; upstream site problems return 502.
+_CALLER_FIXABLE = {"invalid_url", "blocked_url", "not_html", "no_main_text", "too_short", "unsupported_content_type"}
+
+
+@app.post("/ingest/url", response_model=UrlIngestResponse)
+def ingest_url_route(request: UrlIngestRequest, store: Store = Depends(get_store)) -> UrlIngestResponse:
+    try:
+        return ingest_url(request.url, store=store)
+    except IngestError as exc:
+        raise HTTPException(
+            status_code=422 if exc.code in _CALLER_FIXABLE else 502,
+            detail={
+                "code": exc.code,
+                "stage": exc.stage,
+                "message": exc.message,
+                "upstream_status": exc.status_code,
+                "next_step": "Paste the article text instead. Lumen does not bypass paywalls or logins.",
+            },
+        ) from exc
+
+
+@app.get("/documents/{document_id}")
+def get_document(document_id: str, store: Store = Depends(get_store)) -> dict[str, object]:
+    document: StoredDocument | None = store.get_document(document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "No such document."})
+    events: list[LedgerEvent] = store.events(subject_id=document_id)
+    return {
+        "document": document.model_dump(mode="json"),
+        "text": store.get_blob(document.text_sha256).decode("utf-8") if document.text_sha256 else None,
+        "audit_events": [event.model_dump(mode="json") for event in events],
+    }
+
+
+@app.get("/ledger/verify")
+def ledger_verify(store: Store = Depends(get_store)) -> dict[str, object]:
+    return store.verify_ledger().model_dump(mode="json")

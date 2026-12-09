@@ -288,6 +288,12 @@ The existing 13 golden cases stay as regression tests for the rule engine.
 
 ## 8. Schedule
 
+**Sprint principle:** core product behaviours at the highest level first; complexity and features after. When a day runs short, cut an add-on, never quality on the core.
+
+**Core (must be excellent before anything else is added):** a URL goes in; out come claims that quote the source exactly, evidence for and against, source independence, confidence with reasons, and a verifiable audit trail, on one hosted model with one prompt, with measured error rates.
+
+**Add-ons (only after the core is measured and good), in order:** pasted text and screenshots, own-key option, model picker and per-model prompts, daily caps and budget display, installable-app polish, local model support.
+
 | Day | Deliverable |
 |---|---|
 | 0 | Alignment: this plan, constitution amendment, archive of old scope docs, CI |
