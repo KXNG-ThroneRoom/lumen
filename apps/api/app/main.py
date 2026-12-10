@@ -264,7 +264,7 @@ def ingest_url_route(request: UrlIngestRequest, store: Store = Depends(get_store
                 "stage": exc.stage,
                 "message": exc.message,
                 "upstream_status": exc.status_code,
-                "next_step": "Paste the article text instead. Lumen does not bypass paywalls or logins.",
+                "next_step": "Lumen does not bypass paywalls or logins. Pasting the article text yourself is the next input being built.",
             },
         ) from exc
 

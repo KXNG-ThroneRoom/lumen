@@ -43,6 +43,28 @@ npm run dev
 
 Open the local Next.js URL printed by the dev server, usually `http://localhost:3000`.
 
+## Inspect a real article
+
+The `/inspect` page takes a public news article link, asks the local Lumen API to fetch and read it, and shows the article details, the extracted text, and every step Lumen recorded. Claim extraction is not built yet, so the Claims section is an honest empty state. Nothing in the article is checked.
+
+1. Start the API from the repository root (port 8000):
+
+   ```bash
+   source .venv/bin/activate
+   uvicorn app.main:app --app-dir apps/api --port 8000
+   ```
+
+2. In a second terminal, start the web app:
+
+   ```bash
+   cd apps/web
+   npm run dev
+   ```
+
+3. Open `http://localhost:3000/inspect`.
+
+The browser only calls same-origin `/api/*`; Next.js forwards those requests to `http://127.0.0.1:8000`. Set `LUMEN_API_URL` before `npm run dev` to point it somewhere else.
+
 ## Local verification
 
 ```bash

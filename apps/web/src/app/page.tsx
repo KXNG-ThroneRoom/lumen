@@ -103,6 +103,9 @@ export default function Home() {
             <span>Lumen local demo</span>
             <span>v0.6 local/manual only</span>
             <span>Methods over conclusions</span>
+            <a href="/inspect" style={{ color: 'var(--text)', textUnderlineOffset: '3px' }}>
+              Try a real article
+            </a>
           </div>
 
           <p className="section-label">Main claim</p>
