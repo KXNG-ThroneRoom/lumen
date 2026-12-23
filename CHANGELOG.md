@@ -2,6 +2,25 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-23 — Fixes from the review of model choice and claim signals
+
+- **Invented speakers are rejected.** The "who says so" field must now use names and words from the article. If a sentence credits an unnamed group, such as "officials said", naming someone else no longer hides that: the name is replaced with a warning, or the claim is rejected if it drops the attribution.
+- **"Party A" is no longer confused with the word "a".** Single-letter names must match the article together with their label, so "Party A" is rejected when the article only mentions Party B.
+- **Unknown cost is no longer shown as $0.00.** Only a model server on the same machine is recorded as free. The cost and its label now both follow the model that answered. For the `claude` command, estimates are labeled as such and every model that took part is listed.
+- **An "opinion" label no longer hides a checkable number.** "Crime doubled." is flagged for its missing baseline whatever type the model gives it. The missing-baseline rule for exact figures uses text alone; the checkability label and looser words such as "surged" combine text with the model's claim type. The API contract lists which is which.
+- **Pasted text gets its own document IDs,** so pasting a page's source can never collide with the fetched page.
+- **Rejected proposals are cut to 300 characters** in stored runs and responses.
+- **A key typed into `LUMEN_LLM_API_KEY_ENV` by mistake is never repeated** in an error message.
+
+## 2026-12-23 — Model choice, pasted text and claim signals
+
+- **Model choice.** Claim extraction can use the Anthropic API (default), the installed `claude` command, a model server on the same machine, or any OpenAI-compatible endpoint. Lumen never switches provider on its own.
+- **Pasted text.** `POST /ingest/text` stores article text, social posts, transcripts and excerpts, labeled as unverified. Links supplied with the text are never opened.
+- **Invented names are rejected.** A claim that uses a name or acronym the article never uses is thrown out and counted.
+- **New claim signals, set by code:** how checkable a claim is, whether its source is unnamed, and whether a statistic lacks a comparison base.
+- **Fixed: a party or company called "A" was treated differently.** "Party A will cut taxes" was not recognized as a prediction, while "Party B will cut taxes" was.
+- **Known gaps:** local model quality is unmeasured, the claim signals have no measured error rate, and the inspect page does not show them or accept pasted text yet.
+
 ## 2026-12-23 — Extraction run IDs, local-only access and documentation catch-up
 
 - **Fixed: reruns could return an old result.** An extraction run's ID ignored the effort setting and Lumen's own acceptance rules, so changing either and running again returned the earlier stored run. The ID is now a fingerprint of the run's content: the claims, rejections, prompt, model, and each call's settings and output. A different result always gets its own record.

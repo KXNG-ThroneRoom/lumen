@@ -40,7 +40,7 @@ Two paths exist side by side. The real pipeline is partly built, per `docs/PLAN.
 - A language model then proposes claims. Code accepts a claim only if its quote is found in the article, and rejected proposals are kept and counted.
 - Every step and every model call is recorded in a persistent, tamper-evident ledger.
 - No claim is checked against evidence yet. Every claim is shown as "unchecked", with no confidence band.
-- Claim extraction currently needs Anthropic credentials and sends the article text to Anthropic. The local-model option promised above is not built yet. Fetching and reading an article needs no model.
+- By default, claim extraction needs Anthropic credentials and sends the article text to Anthropic. It can use a model on your own machine instead; see `apps/api/README.md`. Local model quality has not been measured. Fetching and reading an article needs no model.
 
 **Controlled demo (the home page).** Local, deterministic, no network or model calls:
 
@@ -48,7 +48,7 @@ Two paths exist side by side. The real pipeline is partly built, per `docs/PLAN.
 - Controlled manual text input through the API. Submitted text, source labels, and URLs are treated as user assertions, not facts. A URL supplied with manual text is stored as metadata only and is not fetched.
 - Deterministic confidence rules with visible reasons, a local hash-chained audit trace, and visible limitations.
 
-What does not exist yet: evidence search, source-independence checks and confidence bands on real articles, screenshot and share input, a local-model client, published error rates, the phone app, or a hosted service.
+What does not exist yet: evidence search, source-independence checks and confidence bands on real articles, screenshot and share input, published error rates, the phone app, or a hosted service.
 
 ## What Lumen is not
 

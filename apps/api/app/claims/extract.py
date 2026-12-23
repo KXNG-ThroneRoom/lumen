@@ -18,16 +18,31 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..audit import canonical_json
 from ..llm.types import Effort, LLMCallRecord, LLMClient, PromptSpec
-from .matching import locate_quote, paragraph_of, paragraph_spans, spans_multiple_sentences
-from .types import ClaimKind, ExtractedClaim, ExtractionRun, ExtractionStats, RejectedClaim
+from .grounding import SPEAKER_PLACEHOLDERS, SourceVocabulary, content_words, unsupported_names, unsupported_speaker_words
+from .matching import locate_quote, paragraph_of, paragraph_spans, sentence_containing, spans_multiple_sentences
+from .signals import classify_verifiability, contradicts_unnamed_group, credits_unnamed_group, has_anonymous_attribution, lacks_denominator
+from .types import (
+    ClaimKind,
+    ExtractedClaim,
+    ExtractionRun,
+    ExtractionStats,
+    RejectedClaim,
+    VerifiabilityKind,
+    default_verifiability,
+)
 
 CHUNK_WORDS = 1200
 MAX_QUOTE_WORDS = 50
+MAX_REJECTED_CHARS = 300
 
 EXTRACTION_LIMITATIONS: list[str] = [
     "Claims were proposed by a language model and may miss claims the article makes or state some of them imperfectly.",
     "Every claim shown quotes the article word for word, and the quote's position was checked by code, not by the model.",
-    "Proposals whose quote could not be found in the article, or that repeated another claim, were rejected and are counted.",
+    "Proposals whose quote could not be found in the article, that named someone or something the article never mentions, "
+    "or that repeated another claim, were rejected and are counted.",
+    "Notes on whether a claim can be checked, whether its source is unnamed, and whether a statistic lacks a comparison "
+    "base come from fixed word rules, some of which also use the claim type or speaker the model proposed. They can be "
+    "wrong and say nothing about whether the claim is true.",
     "No claim has been checked against evidence at this stage, and listing a claim says nothing about whether it is true.",
     "Lumen is measuring how often this step misses or misstates claims and will publish those error rates.",
     "This step uses a language model and is not deterministic: a fresh run on the same article can give a slightly "
@@ -59,6 +74,10 @@ def is_attributed(asserted_by: str) -> bool:
 
 UNNAMED_SPEAKER = "someone quoted in the article (not named by the model)"
 ATTRIBUTION_WARNING = "The quoted sentence reports what someone said, but no speaker was named for this claim."
+UNCONFIRMED_SPEAKER = "an unnamed source quoted in the article"
+SPEAKER_CONFLICT_WARNING = (
+    "The model named a speaker, but the quoted sentence credits an unnamed group instead, so that name is not shown."
+)
 
 _REPORTING_VERBS = re.compile(
     r"\b(said|says|told|stated|claimed|argued|warned|announced|insisted|denied|acknowledged)\b", re.I
@@ -104,7 +123,7 @@ _FUTURE = re.compile(
     re.I,
 )
 # "will" as a noun: "the will of", "free will", "his will".
-_WILL_NOUN = re.compile(r"\b(?:the|a|his|her|their|its|free|good|ill|political|last)\s+will\b", re.I)
+_WILL_NOUN = re.compile(r"\b(?:the|(?-i:a)|(?<!\w )(?-i:A)|his|her|their|its|free|good|ill|political|last)\s+will\b", re.I)
 
 
 def is_about_future(quote: str) -> bool:
@@ -195,6 +214,20 @@ def _served_model(records: list[LLMCallRecord]) -> str:
     return ",".join(seen)
 
 
+def _capped(value: str) -> str:
+    return value if len(value) <= MAX_REJECTED_CHARS else value[: MAX_REJECTED_CHARS - 3] + "..."
+
+
+def _rejection(prop: ProposedClaim, reason: str) -> RejectedClaim:
+    return RejectedClaim(text=_capped(prop.claim), quote=_capped(prop.quote), reason=reason)
+
+
+def _names_no_one(asserted_by: str, sentence: str) -> bool:
+    if any(word.casefold() not in SPEAKER_PLACEHOLDERS for word in content_words(asserted_by)):
+        return False
+    return not SourceVocabulary.from_text(sentence).mentions_any(asserted_by)
+
+
 @dataclass
 class _Accepted:
     start: int
@@ -205,11 +238,20 @@ class _Accepted:
     checkable: bool
     ambiguity_note: str | None
     attribution_warning: str | None
+    verifiability: VerifiabilityKind
+    anonymous_attribution: bool
+    missing_denominator: bool
     normalized: bool  # the model's quote differed from the source slice (typography only)
     order: int = 0
 
 
-def _decide(prop: ProposedClaim, text: str, article_digits: set[str]) -> _Accepted | str:
+def _decide(
+    prop: ProposedClaim,
+    text: str,
+    article_digits: set[str],
+    vocabulary: SourceVocabulary,
+    spans: list[tuple[int, int]],
+) -> _Accepted | str:
     """Accept a proposal (with code-corrected fields) or return the rejection reason."""
     claim_text = prop.claim.strip()
     if not claim_text or not prop.quote.strip():
@@ -225,10 +267,27 @@ def _decide(prop: ProposedClaim, text: str, article_digits: set[str]) -> _Accept
         return "quote_multi_sentence"
     if any(d not in article_digits for d in _DIGITS.findall(claim_text)):
         return "unsupported_number"  # the restatement contains a number the article never uses
+    if unsupported_names(claim_text, vocabulary):
+        return "unsupported_restatement"
+
+    paragraph_start, paragraph_end = spans[paragraph_of(spans, start) - 1]
+    paragraph = text[paragraph_start:paragraph_end]
+    sentence = sentence_containing(paragraph, start - paragraph_start, end - paragraph_start)
 
     asserted_by = prop.asserted_by.strip() or "the article"
     warning: str | None = None
-    if not is_attributed(asserted_by) and reads_as_reported_speech(quote):
+    if is_attributed(asserted_by):
+        if any(d not in article_digits for d in _DIGITS.findall(asserted_by)):
+            return "unsupported_restatement"
+        if unsupported_speaker_words(asserted_by, vocabulary):
+            return "unsupported_restatement"
+        if contradicts_unnamed_group(sentence, asserted_by):
+            if not keeps_reporting(claim_text) and not credits_unnamed_group(claim_text):
+                return "attribution_lost"
+            asserted_by, warning = UNCONFIRMED_SPEAKER, SPEAKER_CONFLICT_WARNING
+        elif _names_no_one(asserted_by, sentence) and reads_as_reported_speech(quote) and not keeps_reporting(claim_text):
+            return "attribution_lost"
+    elif reads_as_reported_speech(quote):
         if not keeps_reporting(claim_text):
             return "attribution_lost"  # reported speech restated as the article's own bare fact
         asserted_by, warning = UNNAMED_SPEAKER, ATTRIBUTION_WARNING
@@ -242,6 +301,8 @@ def _decide(prop: ProposedClaim, text: str, article_digits: set[str]) -> _Accept
     if note is None and pronoun:
         note = f'The claim begins with "{pronoun.group(1)}", and the claim text does not say who or what that refers to.'
 
+    missing_denominator = lacks_denominator(quote, paragraph, kind)
+
     return _Accepted(
         start=start,
         end=end,
@@ -251,12 +312,37 @@ def _decide(prop: ProposedClaim, text: str, article_digits: set[str]) -> _Accept
         checkable=prop.checkable,
         ambiguity_note=note,
         attribution_warning=warning,
+        verifiability=classify_verifiability(
+            kind,
+            quote=quote,
+            unresolved_reference=pronoun is not None,
+            about_future=is_about_future(quote),
+            reported_speech=reads_as_reported_speech(sentence),
+            missing_denominator=missing_denominator,
+        ),
+        anonymous_attribution=has_anonymous_attribution(
+            sentence,
+            identified_speaker=asserted_by if is_attributed(asserted_by) and warning is None else None,
+            paragraph=paragraph,
+        ),
+        missing_denominator=missing_denominator,
         normalized=quote != prop.quote,
     )
 
 
+def _without_default_signals(claim: dict[str, Any]) -> dict[str, Any]:
+    defaults = {
+        "verifiability": default_verifiability(ClaimKind(claim["kind"])).value,
+        "anonymous_attribution": False,
+        "missing_denominator": False,
+        "decontextualized_context": None,
+    }
+    return {key: value for key, value in claim.items() if key not in defaults or value != defaults[key]}
+
+
 def compute_run_id(run: ExtractionRun, prompt_sha256: str) -> str:
     content = run.model_dump(mode="json", exclude={"run_id", "created_at", "llm_calls"})
+    content["claims"] = [_without_default_signals(claim) for claim in content["claims"]]
     calls = [[call.cache_key, call.output_sha256] for call in run.llm_calls]
     payload = canonical_json({"run": content, "prompt_sha256": prompt_sha256, "calls": calls})
     return "run-" + _sha256(payload)[:16]
@@ -287,6 +373,7 @@ def extract_claims(
     text_sha256 = _sha256(text)
     spans = paragraph_spans(text)
     article_digits = set(_DIGITS.findall(text))
+    vocabulary = SourceVocabulary.from_text(text)
 
     # 1. Model proposals, one call per chunk. Any LLMError propagates before anything is stored.
     first = paragraphs[0]
@@ -309,13 +396,13 @@ def extract_claims(
     rejected: list[RejectedClaim] = []
     seen: set[tuple[int, int, str]] = set()
     for order, prop in enumerate(proposals):
-        decision = _decide(prop, text, article_digits)
+        decision = _decide(prop, text, article_digits, vocabulary, spans)
         if isinstance(decision, str):
-            rejected.append(RejectedClaim(text=prop.claim, quote=prop.quote, reason=decision))
+            rejected.append(_rejection(prop, decision))
             continue
         key = (decision.start, decision.end, _norm_claim(decision.text))
         if key in seen:
-            rejected.append(RejectedClaim(text=prop.claim, quote=prop.quote, reason="duplicate"))
+            rejected.append(_rejection(prop, "duplicate"))
             continue
         seen.add(key)
         decision.order = order
@@ -336,6 +423,9 @@ def extract_claims(
             checkable=a.checkable,
             ambiguity_note=a.ambiguity_note,
             attribution_warning=a.attribution_warning,
+            verifiability=a.verifiability,
+            anonymous_attribution=a.anonymous_attribution,
+            missing_denominator=a.missing_denominator,
         )
         for index, a in enumerate(accepted, start=1)
     ]

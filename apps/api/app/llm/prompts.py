@@ -95,6 +95,9 @@ def output_sha256(obj: BaseModel) -> str:
     return hash_payload(obj.model_dump(mode="json"))
 
 
+RESPONSE_PARAMS = frozenset({"cost_basis", "served_models"})
+
+
 def compute_cache_key(
     *,
     provider: str,
@@ -111,7 +114,7 @@ def compute_cache_key(
             "prompt_sha256": prompt_sha256,
             "input_sha256": input_sha256,
             "schema_sha256": schema_sha256,
-            "params": params,
+            "params": {key: value for key, value in params.items() if key not in RESPONSE_PARAMS},
         }
     )
 

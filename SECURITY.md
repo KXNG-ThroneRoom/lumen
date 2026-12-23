@@ -19,7 +19,7 @@ Fetching a user-supplied URL (`apps/api/app/fetch/`):
 
 Model calls (`apps/api/app/llm/`):
 
-- claim extraction sends the article text to Anthropic, using credentials from the server's environment;
+- claim extraction sends the article text to the model provider chosen with `LUMEN_LLM_PROVIDER`: Anthropic by default, directly or through the `claude` command, a model server on the same machine, or an endpoint the operator names;
 - article text is untrusted and may contain instructions aimed at the model. The model has no tools and can only propose claims, and code rejects any claim whose quote is not in the article. This limits prompt injection but does not rule it out;
 - prompt and article text are not written to logs. Successful calls, including the model's output, are kept in the local store so they can be replayed.
 
