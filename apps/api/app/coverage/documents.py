@@ -12,11 +12,14 @@ from trafilatura.utils import decode_file
 from ..claims.grounding import FUNCTION_WORDS, GENERIC_OPENERS
 from ..fetch.url_guard import canonical_path, strip_tracking_params
 from ..storage import Store, StoredDocument
-from .similarity import Fingerprint, split_words
+from .similarity import Fingerprint, Word, split_words
 
 TEXT_URL = re.compile(r"https?://[^\s<>\"'“”‘’)\]}]+")
 MIN_SHARED_ENTITIES = 3
 MIN_ENTITY_OVERLAP = 0.4
+MIN_LINKED_ENTITY_OVERLAP = 0.2
+MIN_SHARED_TERMS = 5
+MIN_TERM_OVERLAP = 0.3
 MIN_LINK_BLOCK_WORDS = 5
 
 _BLOCK_TAGS = frozenset(
@@ -24,7 +27,7 @@ _BLOCK_TAGS = frozenset(
     "li main nav ol p pre section table td th tr ul".split()
 )
 _HIDDEN_TAGS = frozenset({"script", "style", "template"})
-_NOT_ENTITIES = (
+NOT_ENTITIES = (
     FUNCTION_WORDS
     | GENERIC_OPENERS
     | frozenset(
@@ -32,7 +35,7 @@ _NOT_ENTITIES = (
         monday tuesday wednesday thursday friday saturday sunday january february march april may june july august
         september october november december associated press reuters agence france presse bloomberg news storyful
         afp prnewswire newswire globenewswire wire mr mrs ms dr copyright rights reserved source credit twitter
-        truth social originally published distributed
+        truth social bluesky threads mastodon instagram facebook tiktok originally published distributed
         """.split()
     )
 )
@@ -189,16 +192,29 @@ class CoverageDocument:
         return found
 
     @cached_property
+    def prose_words(self) -> tuple[Word, ...]:
+        inside = {at for match in TEXT_URL.finditer(self.text) for at in range(match.start(), match.end())}
+        return tuple(word for word in self.fingerprint.words if word.start not in inside)
+
+    @cached_property
+    def terms(self) -> frozenset[str]:
+        return frozenset(
+            word.value
+            for word in self.prose_words
+            if len(word.value) >= 4 and word.value.isalpha() and word.value not in NOT_ENTITIES
+        )
+
+    @cached_property
     def entities(self) -> frozenset[str]:
         lowercase: set[str] = set()
         capitalized: set[str] = set()
-        for word in self.fingerprint.words:
+        for word in self.prose_words:
             raw = self.text[word.start : word.end]
             if not raw[0].isupper():
                 lowercase.add(word.value)
             elif len(word.value) >= 3 or (len(word.value) == 2 and raw.isupper()):
                 capitalized.add(word.value)
-        return frozenset(capitalized - lowercase - _NOT_ENTITIES)
+        return frozenset(capitalized - lowercase - NOT_ENTITIES)
 
     @property
     def order_key(self) -> tuple[bool, datetime, str]:
@@ -210,10 +226,19 @@ class CoverageDocument:
         return self.site_name or self.host or self.source_label or self.title or self.document_id
 
 
+def _overlaps(left: frozenset[str], right: frozenset[str], least: int, ratio: float) -> bool:
+    shared = len(left & right)
+    return shared >= least and shared >= ratio * min(len(left), len(right))
+
+
 def share_entities(left: CoverageDocument, right: CoverageDocument) -> bool:
-    shared = len(left.entities & right.entities)
-    smaller = min(len(left.entities), len(right.entities))
-    return shared >= MIN_SHARED_ENTITIES and shared >= MIN_ENTITY_OVERLAP * smaller
+    return _overlaps(left.entities, right.entities, MIN_SHARED_ENTITIES, MIN_ENTITY_OVERLAP)
+
+
+def share_subject(left: CoverageDocument, right: CoverageDocument) -> bool:
+    return _overlaps(left.entities, right.entities, MIN_SHARED_ENTITIES, MIN_LINKED_ENTITY_OVERLAP) or _overlaps(
+        left.terms, right.terms, MIN_SHARED_TERMS, MIN_TERM_OVERLAP
+    )
 
 
 def _from_stored(stored: StoredDocument, store: Store) -> CoverageDocument:

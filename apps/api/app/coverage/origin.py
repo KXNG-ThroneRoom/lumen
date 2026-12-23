@@ -8,13 +8,15 @@ from datetime import timedelta
 from hashlib import sha256
 from itertools import combinations
 
-from .documents import CoverageDocument, share_entities, url_host, url_key
-from .types import MAX_EXCERPT_CHARS, CoverageCluster, DependencySignal, OverlapReceipt, SignalKind
+from .documents import CoverageDocument, share_entities, share_subject, url_host, url_key
+from .social import handle_mentions, post_references, quoted_posts
+from .types import MAX_RECEIPT_CHARS, CoverageCluster, DependencySignal, OverlapReceipt, SignalKind
 
 BYLINE_WINDOW = timedelta(hours=48)
 HANDLE_WINDOW = timedelta(hours=72)
 COPY_KINDS = frozenset({"exact_copy", "near_duplicate", "trimmed_reprint"})
 CREDIT_EDGE_CHARS = 300
+IMAGE_CREDIT_CHARS = 200
 
 
 @dataclass(frozen=True)
@@ -50,29 +52,6 @@ _SYNDICATION = re.compile(
     re.M,
 )
 
-_X_POST = re.compile(
-    r"(?:https?://)?(?<![\w.-])(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com/(\w{1,15})/(?:web/)?status(?:es)?/(\d+)", re.I
-)
-_TRUTH_POST = re.compile(
-    r"(?:https?://)?(?<![\w.-])(?:www\.)?truthsocial\.com/@(\w{1,30})/(?:posts/)?(\d+)", re.I
-)
-_POST_PLATFORMS = (("x", "X", _X_POST), ("truthsocial", "Truth Social", _TRUTH_POST))
-_POSTING = r"(?:post(?:s|ed|ing)?|wrote|writing|said|says|messages?|statement|shared|announced)"
-
-
-def _post_cue(platform: str) -> str:
-    return (
-        rf"\b{_POSTING}\b[^\n]{{0,60}}?\b(?:on|to|via)\s+(?:{platform})\b"
-        rf"|\b(?:[Oo]n|[Vv]ia)\s+(?:{platform})\b[^\n]{{0,60}}?\b{_POSTING}\b"
-        rf"|\b(?:{platform})\s+(?:posts?|messages?|statement)\b"
-    )
-
-
-_TRUTH_CUE = re.compile(_post_cue(r"Truth\s+Social"))
-_X_CUE = re.compile(_post_cue("X|Twitter") + r"|\b[Tt]weet(?:ed|s)?\b")
-_PROMOTION = re.compile(r"\bfollow(?:ing)?\b", re.I)
-_HANDLE = re.compile(r"(?<![\w@./])@(\w{2,30})\b(?!\.\w)")
-_SENTENCE = re.compile(r"[^\n.!?]+(?:[.!?](?!\s|$)[^\n.!?]*)*[.!?]?")
 _GENERIC_BYLINE = re.compile(r"\b(?:staff|editors?|editorial|admin|newsroom|desk|team|reporters?|correspondents?|news)\b", re.I)
 
 
@@ -83,6 +62,7 @@ class OriginEvidence:
     origin_label: str
     link_key: str
     needs_shared_entities: bool
+    handle_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -109,8 +89,11 @@ class OriginGraph:
     warnings: list[str]
 
 
-def _clip(text: str) -> str:
-    return text.strip()[:MAX_EXCERPT_CHARS].strip()
+def _receipt(document: CoverageDocument, text: str, focus: str = "") -> str:
+    limit = max(1, min(MAX_RECEIPT_CHARS, len(document.text) // 2))
+    trimmed = text.strip()
+    start = max(0, min(trimmed.find(focus), len(trimmed) - limit))
+    return trimmed[start : start + limit].strip()
 
 
 def _origin_key(label: str) -> str:
@@ -121,23 +104,80 @@ def _on_domain(host: str | None, domains: Iterable[str]) -> bool:
     return host is not None and any(host == domain or host.endswith(f".{domain}") for domain in domains)
 
 
+_PROSE = r"(?:[^\n.!?]|\b[A-Z]\.)"
+_IMAGE = (
+    r"(?:(?:file|cover|lead|main|featured|header)\s+)?"
+    r"(?:photo(?:s|graphs?|graphy)?|images?|pictures?|pics?|credits?|captions?|illustrations?|graphics?|videos?|handouts?)"
+)
+_IMAGE_CREDIT = re.compile(
+    rf"(?:^|[.!?(\[|])[^\w\n]*{_IMAGE}\b[^\n.!?]{{0,40}}?"
+    rf"(?::|/|©|\b(?:by|via|from|courtesy|credit|source)\b){_PROSE}{{0,80}}$",
+    re.I,
+)
+_IMAGE_LABEL_LINE = re.compile(rf"(?:^|\n)[^\w\n]*{_IMAGE}(?:\s+(?:credit|source|by))?[^\w\n]*\n\s*$", re.I)
+
+
+def _is_image_credit(text: str, at: int) -> bool:
+    line_start = text.rfind("\n", 0, at) + 1
+    lead = text[max(line_start, at - IMAGE_CREDIT_CHARS) : at]
+    before = text[max(0, line_start - 80) : line_start]
+    return bool(_IMAGE_CREDIT.search(lead) or _IMAGE_LABEL_LINE.search(before))
+
+
 def _wire_patterns(wire: WireService) -> tuple[re.Pattern[str], ...]:
+    either = f"(?i:{wire.name})|{wire.codes}"
     return (
-        re.compile(rf"^[^\w\n]*[A-Z][^\n(]{{1,80}}\((?:{wire.codes})\)[ \t]*(?:[—–―-]+)", re.M),
+        re.compile(rf"^[^\w\n]*[A-Z][^\n(]{{1,80}}\((?P<name>{wire.codes})\)[ \t]*(?:[—–―-]+)", re.M),
         re.compile(
-            rf"^[^\w\n]*(?:(?:by|source|credit|from|via)\b[^\n.!?]{{0,80}}?)?\b(?:the\s+)?(?:{wire.name})"
+            rf"^[^\w\n]*(?:by|source|from|via)\b{_PROSE}{{0,80}}?\b(?:the\s+)?(?P<name>{wire.name})"
             r"(?:\s+(?:writers?|staff|reporters?))?[^\w\n]*$",
             re.M | re.I,
         ),
-        re.compile(rf"^[^\w\n]*(?:©|\(c\)|copyright)[^\n]{{0,40}}?\b(?:{wire.name})\b[^\n]{{0,100}}$", re.M | re.I),
+        re.compile(rf"^[^\w\n]*(?i:by)\s{_PROSE}{{2,80}}?[,/|(—–-]\s*(?P<name>{either})[^\w\n]*$", re.M),
+        re.compile(
+            rf"(?:^|\(|[.!?]\s)[^\w\n]{{0,10}}(?i:reporting\s+by)\s{_PROSE}{{0,200}}?\b(?P<name>{either})\b"
+            r"(?=\s*(?:[.;,)]|$))",
+            re.M,
+        ),
+        re.compile(
+            r"^[^\w\n]{0,10}(?=[^\n]{0,160}(?:\b(?:19|20)\d\d\b|copyright|rights\s+reserved))"
+            rf"(?:©|\(c\)|copyright)[^\n]{{0,40}}?\b(?P<name>{wire.name})\b(?!\s*/)[^\n]{{0,100}}$",
+            re.M | re.I,
+        ),
     )
 
 
 _WIRE_PATTERNS = {wire.label: _wire_patterns(wire) for wire in WIRE_SERVICES}
+_WIRE_LINE = {
+    wire.label: re.compile(
+        rf"^[^\w\n©]*(?:the\s+)?(?:{wire.name})(?:\s+(?:writers?|staff|reporters?))?[^\w\n]*$", re.M | re.I
+    )
+    for wire in WIRE_SERVICES
+}
 _WIRE_PARENTHETICAL = {
     wire.label: re.compile(rf"(?<!Press )(?<!Presse )\((?:{wire.codes})\)") for wire in WIRE_SERVICES
 }
 _VIA_STORYFUL = re.compile(r"\bvia\s+Storyful\b", re.I)
+
+
+def _is_credit_line(text: str, match: re.Match[str]) -> bool:
+    before = text[: match.start()].rstrip()
+    if not text[match.end() :].strip():
+        return True
+    return match.start() <= CREDIT_EDGE_CHARS and not before.endswith((".", "!", "?", '"', "”"))
+
+
+def _is_credit_mark(text: str, match: re.Match[str]) -> bool:
+    if match.end() >= len(text) - CREDIT_EDGE_CHARS:
+        return True
+    if match.start() > CREDIT_EDGE_CHARS:
+        return False
+    line_start = text.rfind("\n", 0, match.start()) + 1
+    line_end = text.find("\n", match.end())
+    if text[match.end() : line_end if line_end >= 0 else len(text)].strip(" \t."):
+        return True
+    lead = text[line_start : match.start()].strip()
+    return lead.isupper() or lead.casefold().startswith("by ")
 
 
 def _attribution(name: str) -> re.Pattern[str]:
@@ -156,17 +196,20 @@ _WIRE_ATTRIBUTION = {
 def _wire_credit(document: CoverageDocument, wire: WireService) -> str | None:
     if _on_domain(document.host, wire.domains):
         return document.final_url
+    text = document.text
     exact = re.compile(rf"(?:the\s+)?(?:{wire.name}|{wire.codes})(?:\s+news)?", re.I)
     for field in (*document.authors, document.site_name, document.source_label):
         if field and exact.fullmatch(field.strip()):
             return field
     for pattern in _WIRE_PATTERNS[wire.label]:
-        if match := pattern.search(document.text):
-            return match.group()
-    for match in _WIRE_PARENTHETICAL[wire.label].finditer(document.text):
-        if match.start() <= CREDIT_EDGE_CHARS or match.end() >= len(document.text) - CREDIT_EDGE_CHARS:
-            return match.group()
-    if wire.label == "Storyful" and (match := _VIA_STORYFUL.search(document.text)):
+        for match in pattern.finditer(text):
+            if not _is_image_credit(text, match.start("name")):
+                return match.group()
+    for pattern, accepted in ((_WIRE_LINE, _is_credit_line), (_WIRE_PARENTHETICAL, _is_credit_mark)):
+        for match in pattern[wire.label].finditer(text):
+            if accepted(text, match) and not _is_image_credit(text, match.start()):
+                return match.group()
+    if wire.label == "Storyful" and (match := _VIA_STORYFUL.search(text)):
         return match.group()
     return None
 
@@ -178,7 +221,8 @@ def _press_origins(document: CoverageDocument) -> list[OriginEvidence]:
         if receipt is None and (match := pattern.search(document.text)):
             receipt = match.group()
         if receipt:
-            found.append(OriginEvidence("press_release_origin", _clip(receipt), label, _origin_key(label), True))
+            shown = _receipt(document, receipt)
+            found.append(OriginEvidence("press_release_origin", shown, label, _origin_key(label), True))
     for url in document.links:
         host = url_host(url)
         key = url_key(url)
@@ -186,35 +230,33 @@ def _press_origins(document: CoverageDocument) -> list[OriginEvidence]:
             continue
         service = next((label for domain, label in _PRESS_HOSTS.items() if _on_domain(host, (domain,))), None)
         if service or _PRESS_PATH.search(url):
-            found.append(OriginEvidence("press_release_origin", _clip(url), service or host, f"page:{key}", False))
+            found.append(
+                OriginEvidence("press_release_origin", _receipt(document, url), service or host, f"page:{key}", False)
+            )
     return found
 
 
 def _social_origins(document: CoverageDocument) -> list[OriginEvidence]:
     found = []
     linked: set[str] = set()
-    searched = "\n".join((document.text, *document.links))
-    for platform, name, pattern in _POST_PLATFORMS:
-        for match in pattern.finditer(searched):
-            handle = match.group(1).lower()
-            linked.add(f"{platform}:{handle}")
-            label = f"{name} post {match.group(2)}" if handle == "i" else f"@{handle}"
-            key = f"post:{platform}:{match.group(2)}"
-            found.append(OriginEvidence("single_social_origin", _clip(match.group()), label, key, False))
-    for sentence in _SENTENCE.finditer(document.text):
-        passage = sentence.group()
-        platform = "truthsocial" if _TRUTH_CUE.search(passage) else "x" if _X_CUE.search(passage) else None
-        if platform is None or _PROMOTION.search(passage):
-            continue
-        for match in _HANDLE.finditer(passage):
-            handle = match.group(1).lower()
-            if f"{platform}:{handle}" in linked:
-                continue
-            start = max(0, min(match.start(), len(passage) - MAX_EXCERPT_CHARS))
-            receipt = _clip(passage if len(passage) <= MAX_EXCERPT_CHARS else passage[start:])
-            found.append(
-                OriginEvidence("single_social_origin", receipt, f"@{handle}", f"handle:{platform}:{handle}", True)
-            )
+    for post in post_references("\n".join((document.text, *document.links))):
+        platform = post.platform
+        handle_key = f"handle:{platform.key}:{post.handle}" if post.handle else None
+        if handle_key:
+            linked.add(handle_key)
+        label = f"@{post.handle}" if post.handle else f"{platform.name} post {post.post_id}"
+        receipt = _receipt(document, post.matched_text, post.post_id)
+        key = f"post:{platform.key}:{post.post_id}"
+        found.append(OriginEvidence("single_social_origin", receipt, label, key, False, handle_key))
+    for mention in handle_mentions(document.text):
+        key = f"handle:{mention.platform.key}:{mention.handle}"
+        if key not in linked:
+            receipt = _receipt(document, mention.passage, mention.focus)
+            found.append(OriginEvidence("single_social_origin", receipt, f"@{mention.handle}", key, True, key))
+    for quoted in quoted_posts(document):
+        receipt = _receipt(document, quoted.passage)
+        key = f"quote:{quoted.platform.key}:{quoted.key}"
+        found.append(OriginEvidence("single_social_origin", receipt, f"{quoted.platform.name} post", key, True))
     return found
 
 
@@ -222,14 +264,17 @@ def detect_origins(document: CoverageDocument) -> list[OriginEvidence]:
     found: list[OriginEvidence] = []
     for wire in WIRE_SERVICES:
         if receipt := _wire_credit(document, wire):
-            found.append(OriginEvidence("wire_credit", _clip(receipt), wire.label, _origin_key(wire.label), True))
+            focus = re.search(rf"(?i:{wire.name})|{wire.codes}", receipt)
+            shown = _receipt(document, receipt, focus.group() if focus else "")
+            found.append(OriginEvidence("wire_credit", shown, wire.label, _origin_key(wire.label), True))
     for match in _SYNDICATION.finditer(document.text):
         label = re.sub(r"^the\s+", "", " ".join(match["label"].split()), flags=re.I)
-        found.append(OriginEvidence("syndication_notice", _clip(match.group()), label, _origin_key(label), True))
+        receipt = _receipt(document, match.group())
+        found.append(OriginEvidence("syndication_notice", receipt, label, _origin_key(label), True))
     canonical_host = url_host(document.canonical_url)
     canonical_key = url_key(document.canonical_url)
     if canonical_key and canonical_host and document.host and canonical_host != document.host:
-        receipt = _clip(document.canonical_url or "")
+        receipt = _receipt(document, document.canonical_url or "")
         found.append(
             OriginEvidence("syndication_notice", receipt, canonical_host, f"page:{canonical_key}", False)
         )
@@ -253,8 +298,9 @@ def _byline(document: CoverageDocument) -> dict[str, str]:
 
 def _find_citations(
     ordered: list[CoverageDocument], evidence: dict[str, list[OriginEvidence]]
-) -> dict[tuple[str, str], Citation]:
+) -> tuple[dict[tuple[str, str], Citation], list[tuple[str, str]]]:
     citations: dict[tuple[str, str], Citation] = {}
+    unrelated: list[tuple[str, str]] = []
     pages: dict[str, CoverageDocument] = {}
     credited: dict[str, list[CoverageDocument]] = defaultdict(list)
     for document in ordered:
@@ -267,13 +313,18 @@ def _find_citations(
     def add(source: CoverageDocument, target: CoverageDocument, receipt: str, label: str) -> None:
         pair = (source.document_id, target.document_id)
         if pair[0] != pair[1]:
-            citations.setdefault(pair, Citation(*pair, _clip(receipt), label))
+            citations.setdefault(pair, Citation(*pair, _receipt(source, receipt), label))
 
     for document in ordered:
         for url in document.links:
             key = url_key(url)
-            if key in pages and key not in document.page_urls:
-                add(document, pages[key], url, pages[key].outlet)
+            if key not in pages or key in document.page_urls:
+                continue
+            target = pages[key]
+            if share_subject(document, target) or post_references(url):
+                add(document, target, url, target.outlet)
+            else:
+                unrelated.append((document.document_id, target.document_id))
         for item in evidence[document.document_id]:
             if item.signal_kind != "syndication_notice" or not item.link_key.startswith("origin:"):
                 continue
@@ -300,7 +351,7 @@ def _find_citations(
             target = next((item for item in credited[wire.label] if share_entities(document, item)), None)
             if target is not None:
                 add(document, target, match.group(), wire.label)
-    return citations
+    return citations, [pair for pair in dict.fromkeys(unrelated) if pair not in citations]
 
 
 def _reachable(edges: dict[str, list[str]], start: str) -> set[str]:
@@ -314,33 +365,80 @@ def _reachable(edges: dict[str, list[str]], start: str) -> set[str]:
     return seen
 
 
-def _shared_origin_links(
+def _split_conflicts(links: list[_Link], posts: dict[str, set[str]]) -> tuple[list[_Link], list[list[str]]]:
+    linked = sorted({item for link in links for item in (link.left, link.right)})
+    conflicts = []
+    for members in _group(linked, links).values():
+        claimed = [posts[item] for item in members if posts.get(item)]
+        if len(claimed) > 1 and not set.intersection(*claimed):
+            conflicts.append(members)
+    dropped = {item for members in conflicts for item in members}
+    return [link for link in links if link.left not in dropped], conflicts
+
+
+def _handle_links(
     ordered: list[CoverageDocument], evidence: dict[str, list[OriginEvidence]]
-) -> list[_Link]:
+) -> tuple[list[_Link], list[tuple[str, list[str]]]]:
     links: list[_Link] = []
-    holders: dict[str, list[tuple[CoverageDocument, OriginEvidence]]] = defaultdict(list)
-    posts: dict[str, set[str]] = defaultdict(set)
+    conflicts: list[tuple[str, list[str]]] = []
+    holders: dict[str, dict[str, OriginEvidence]] = defaultdict(dict)
+    posts: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for document in ordered:
         for item in evidence[document.document_id]:
-            holders[item.link_key].append((document, item))
-            if item.link_key.startswith("post:"):
-                platform = item.link_key.split(":")[1]
-                posts[f"handle:{platform}:{item.origin_label.removeprefix('@')}"].add(document.document_id)
-    by_id = {document.document_id: document for document in ordered}
+            if item.handle_key:
+                holders[item.handle_key].setdefault(document.document_id, item)
+                if item.link_key.startswith("post:"):
+                    posts[item.handle_key][document.document_id].add(item.link_key)
     for key in sorted(holders):
-        members = holders[key]
-        for (left, item), (right, _) in combinations(members, 2):
-            if item.needs_shared_entities and not share_entities(left, right):
+        candidates = []
+        for left, right in combinations([item for item in ordered if item.document_id in holders[key]], 2):
+            if posts[key][left.document_id] and posts[key][right.document_id]:
                 continue
-            if key.startswith("handle:") and left.published.within(right.published, HANDLE_WINDOW) is False:
+            if left.published.within(right.published, HANDLE_WINDOW) is False or not share_entities(left, right):
                 continue
-            links.append(_Link(left.document_id, right.document_id, item.signal_kind, item.origin_label))
-        for post_holder in sorted(posts.get(key, ())):
-            origin = by_id[post_holder]
-            for document, item in members:
-                recent = document.published.within(origin.published, HANDLE_WINDOW) is not False
-                if document is not origin and recent and share_entities(document, origin):
-                    links.append(_Link(origin.document_id, document.document_id, item.signal_kind, item.origin_label))
+            item = holders[key][left.document_id]
+            candidates.append(_Link(left.document_id, right.document_id, item.signal_kind, item.origin_label))
+        kept, split = _split_conflicts(candidates, posts[key])
+        links.extend(kept)
+        conflicts.extend((f"@{key.split(':', 2)[2]}", members) for members in split)
+    return links, conflicts
+
+
+def _quote_links(
+    ordered: list[CoverageDocument], evidence: dict[str, list[OriginEvidence]]
+) -> tuple[list[_Link], list[tuple[str, list[str]]]]:
+    links: list[_Link] = []
+    conflicts: list[tuple[str, list[str]]] = []
+    quoted = {document.document_id: quoted_posts(document) for document in ordered}
+    candidates: dict[tuple[str, str], list[_Link]] = defaultdict(list)
+    for left, right in combinations([document.document_id for document in ordered], 2):
+        for name, key in sorted(
+            {(one.platform.name, one.platform.key) for one in quoted[left] for two in quoted[right] if one.echoes(two)}
+        ):
+            detail = f"the same words quoted from a {name} post"
+            candidates[(name, key)].append(_Link(left, right, "single_social_origin", detail))
+    for (name, key), found in sorted(candidates.items()):
+        posts = {
+            document_id: {item.link_key for item in items if item.link_key.startswith(f"post:{key}:")}
+            for document_id, items in evidence.items()
+        }
+        kept, split = _split_conflicts(found, posts)
+        links.extend(kept)
+        conflicts.extend((f"the same quoted {name} words", members) for members in split)
+    return links, conflicts
+
+
+def _shared_origin_links(ordered: list[CoverageDocument], evidence: dict[str, list[OriginEvidence]]) -> list[_Link]:
+    links: list[_Link] = []
+    holders: dict[str, list[tuple[CoverageDocument, OriginEvidence]]] = defaultdict(list)
+    for document in ordered:
+        for item in evidence[document.document_id]:
+            if not item.link_key.startswith(("handle:", "quote:")):
+                holders[item.link_key].append((document, item))
+    for key in sorted(holders):
+        for (left, item), (right, _) in combinations(holders[key], 2):
+            if not item.needs_shared_entities or share_entities(left, right):
+                links.append(_Link(left.document_id, right.document_id, item.signal_kind, item.origin_label))
     return links
 
 
@@ -361,6 +459,50 @@ def _group(ids: list[str], links: list[_Link]) -> dict[str, list[str]]:
     for item in ids:
         groups[find(item)].append(item)
     return groups
+
+
+@dataclass(frozen=True)
+class _Stream:
+    root: str
+    members: list[str]
+
+
+def _streams(
+    ids: list[str], equivalent: list[_Link], edges: dict[str, list[str]], reach: dict[str, set[str]]
+) -> list[_Stream]:
+    rank = {item: index for index, item in enumerate(ids)}
+    joined = list(equivalent)
+    while True:
+        groups = _group(ids, joined)
+        group_of = {item: key for key, members in groups.items() for item in members}
+        roots = {
+            key: next(
+                item
+                for item in members
+                if all(group_of[target] != key or item in reach[target] for target in edges.get(item, ()))
+            )
+            for key, members in groups.items()
+        }
+        upstream = {
+            key: sorted({group_of[target] for target in edges.get(root, ())} - {key}) for key, root in roots.items()
+        }
+        above = {key: _reachable(upstream, key) for key in groups}
+        loops = [
+            _Link(left, right, "circular_reference", "")
+            for left in above
+            for right in sorted(above[left])
+            if left != right and left in above[right]
+        ]
+        if not loops:
+            break
+        joined.extend(loops)
+
+    gathered: dict[str, list[str]] = defaultdict(list)
+    for item in ids:
+        key = group_of[item]
+        origins = [other for other in above[key] if not upstream[other]] or [key]
+        gathered[min(origins, key=lambda other: rank[roots[other]])].append(item)
+    return [_Stream(roots[key], members) for key, members in gathered.items()]
 
 
 def _reasons(members: list[str], links: list[_Link], receipts: list[OverlapReceipt]) -> list[str]:
@@ -397,6 +539,9 @@ def _stream_warnings(
     evidence: dict[str, list[OriginEvidence]],
     stream_of: dict[str, str],
     cross: list[OverlapReceipt],
+    citations: Iterable[tuple[str, str]],
+    unrelated: Iterable[tuple[str, str]],
+    conflicts: Iterable[tuple[str, list[str]]],
 ) -> list[str]:
     warnings: list[str] = []
     undated = [item.document_id for item in ordered if item.published.moment is None]
@@ -435,7 +580,28 @@ def _stream_warnings(
     for key, holders in sorted(outside.items()):
         if len({stream_of[item] for item in holders}) > 1:
             warnings.append(
-                f"{', '.join(sorted(holders))} link to the same page, which was not analyzed: {key[:MAX_EXCERPT_CHARS]}"
+                f"{', '.join(sorted(holders))} link to the same page, which was not analyzed: {key[:MAX_RECEIPT_CHARS]}"
+            )
+    elsewhere: dict[str, list[str]] = defaultdict(list)
+    for source, target in sorted(citations):
+        if stream_of[source] != stream_of[target]:
+            elsewhere[source].append(target)
+    for source, targets in elsewhere.items():
+        warnings.append(
+            f"{source} also cites {', '.join(targets)}, counted in another stream. An article that cites several "
+            "separate sources is placed in one stream and does not join the others."
+        )
+    for source, target in sorted(unrelated):
+        if stream_of[source] != stream_of[target]:
+            warnings.append(
+                f"{source} links to {target}, but the two share few names or words, so the link was not counted as "
+                "a dependency."
+            )
+    for origin, members in conflicts:
+        if len({stream_of[item] for item in members}) > 1:
+            warnings.append(
+                f"{', '.join(sorted(members))} mention {origin} but link to different posts, so it is unclear which "
+                "post each one relies on. They were not grouped by it."
             )
     for item in cross:
         warnings.append(
@@ -458,6 +624,10 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
         if item.match_kind in COPY_KINDS
     ]
     links.extend(_shared_origin_links(ordered, evidence))
+    conflicts: list[tuple[str, list[str]]] = []
+    for found, unclear in (_handle_links(ordered, evidence), _quote_links(ordered, evidence)):
+        links.extend(found)
+        conflicts.extend(unclear)
 
     signals: set[tuple[str, SignalKind, str, str, str | None]] = {
         (document_id, item.signal_kind, item.matched_text, item.origin_label, None)
@@ -467,8 +637,9 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
     for earlier, later in combinations(ordered, 2):
         same_page = sorted(earlier.page_urls.keys() & later.page_urls.keys())
         if same_page:
-            url = _clip(later.page_urls[same_page[0]])
-            label = url_host(url) or earlier.outlet
+            address = later.page_urls[same_page[0]]
+            url = _receipt(later, address)
+            label = url_host(address) or earlier.outlet
             links.append(_Link(earlier.document_id, later.document_id, "syndication_notice", f"the same page address ({label})"))
             signals.discard((later.document_id, "syndication_notice", url, label, None))
             signals.add((later.document_id, "syndication_notice", url, label, earlier.document_id))
@@ -477,14 +648,15 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
         if shared and earlier.published.within(later.published, BYLINE_WINDOW) and share_entities(earlier, later):
             name = bylines[shared[0]]
             links.append(_Link(earlier.document_id, later.document_id, "shared_byline_dateline", f"the byline {name}"))
-            signals.add((earlier.document_id, "shared_byline_dateline", _clip(name), name, later.document_id))
-            signals.add((later.document_id, "shared_byline_dateline", _clip(name), name, earlier.document_id))
+            signals.add((earlier.document_id, "shared_byline_dateline", _receipt(earlier, name), name, later.document_id))
+            signals.add((later.document_id, "shared_byline_dateline", _receipt(later, name), name, earlier.document_id))
 
-    citations = _find_citations(ordered, evidence)
+    citations, unrelated = _find_citations(ordered, evidence)
+    cited_links: list[_Link] = []
     edges: dict[str, list[str]] = defaultdict(list)
     for (source, target), item in citations.items():
         edges[source].append(target)
-        links.append(_Link(source, target, "citation_link", f"a citation of {item.origin_label}"))
+        cited_links.append(_Link(source, target, "citation_link", f"a citation of {item.origin_label}"))
         signals.add((source, "citation_link", item.matched_text, item.origin_label, target))
     reach = {document_id: _reachable(edges, document_id) for document_id in by_id}
     for (source, target), item in citations.items():
@@ -494,14 +666,12 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
 
     clusters: list[CoverageCluster] = []
     stream_of: dict[str, str] = {}
-    for members in _group([item.document_id for item in ordered], links).values():
+    reasoned = [*links, *cited_links]
+    for stream in _streams([item.document_id for item in ordered], links, edges, reach):
+        members, root = stream.members, by_id[stream.root]
         inside = set(members)
-        own_links = [item for item in links if item.left in inside]
+        own_links = [item for item in reasoned if item.left in inside and item.right in inside]
         own_receipts = [item for item in receipts if item.source_doc_id in inside and item.target_doc_id in inside]
-        primary = [
-            item for item in members if all(item in reach[target] for target in edges.get(item, ()))
-        ]
-        root = by_id[(primary or members)[0]]
         cluster_id = "stream-" + sha256("\n".join(sorted(members)).encode("utf-8")).hexdigest()[:12]
         stream_of.update(dict.fromkeys(members, cluster_id))
         clusters.append(
@@ -526,5 +696,7 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
             )
         ],
         cross_stream_overlaps=cross,
-        warnings=_stream_warnings(ordered, evidence, stream_of, cross),
+        warnings=_stream_warnings(
+            ordered, evidence, stream_of, cross, citations, unrelated, conflicts
+        ),
     )

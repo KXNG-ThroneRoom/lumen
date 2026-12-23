@@ -4,6 +4,8 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from hashlib import sha256
 from itertools import combinations
+from threading import Lock
+from typing import Any
 
 import httpx
 
@@ -23,9 +25,19 @@ from .discovery import (
 from .documents import CoverageDocument, load_document, share_entities
 from .origin import COPY_KINDS, build_origin_graph
 from .similarity import compare
-from .types import COVERAGE_LIMITATIONS, RULE_VERSION, IndependenceReport, OverlapReceipt
+from .types import (
+    COVERAGE_LIMITATIONS,
+    RULE_VERSION,
+    DiscoveryRecord,
+    IndependenceReport,
+    OverlapReceipt,
+    ReportMetadata,
+)
 
 RECORD_KIND = "coverage_report"
+EVENT_OPERATION = "coverage_clustered"
+
+_persist_lock = Lock()
 
 
 def _overlaps(documents: Iterable[CoverageDocument]) -> list[OverlapReceipt]:
@@ -46,6 +58,14 @@ def _overlaps(documents: Iterable[CoverageDocument]) -> list[OverlapReceipt]:
     return receipts
 
 
+def _claim_texts(run: dict[str, Any]) -> list[str]:
+    claims = run.get("claims")
+    if not isinstance(claims, list):
+        return []
+    texts = [claim.get("text") for claim in claims if isinstance(claim, dict)]
+    return [text for text in texts if isinstance(text, str)]
+
+
 def _discover(
     subject: CoverageDocument,
     known: list[CoverageDocument],
@@ -54,9 +74,9 @@ def _discover(
     transport: httpx.BaseTransport | None,
     resolver: Resolver | None,
     max_candidates: int,
-) -> tuple[list[CoverageDocument], list[str]]:
+) -> tuple[list[CoverageDocument], list[str], DiscoveryRecord]:
     runs = store.list_records("extraction_run", subject_id=subject.document_id)
-    query = build_query(subject.title, [claim["text"] for claim in runs[-1]["claims"]] if runs else [])
+    query = build_query(subject.title, _claim_texts(runs[-1]) if runs else [])
     active = client or default_client()
     try:
         found = discover_urls(
@@ -69,7 +89,10 @@ def _discover(
         if client is None:
             active.close()
     ingested = ingest_candidates(
-        found.urls, lambda url: ingest_url(url, store=store, transport=transport, resolver=resolver)
+        found.urls,
+        lambda url: ingest_url(
+            url, store=store, transport=transport, resolver=resolver, ingest_source="coverage_discovery"
+        ),
     )
     already = {document.document_id for document in (subject, *known)}
     candidates = [load_document(item, store) for item in ingested.document_ids if item not in already]
@@ -86,7 +109,7 @@ def _discover(
         warnings.append(
             f"Search results left out because they share few names with the subject article: {', '.join(sorted(left_out))}."
         )
-    return kept, warnings
+    return kept, warnings, DiscoveryRecord(query=found.query, services=found.services, selected_urls=found.urls)
 
 
 def _scope_warnings(subject: CoverageDocument, related: list[CoverageDocument], receipts: list[OverlapReceipt]) -> list[str]:
@@ -107,20 +130,38 @@ def _scope_warnings(subject: CoverageDocument, related: list[CoverageDocument], 
 
 
 def _persist(store: Store, report: IndependenceReport, documents: list[CoverageDocument]) -> IndependenceReport:
+    with _persist_lock:
+        stored = _store_report(store, report)
+        if not _has_event(store, stored):
+            _append_event(store, stored, documents)
+    return stored
+
+
+def _store_report(store: Store, report: IndependenceReport) -> IndependenceReport:
     existing = store.get_record(RECORD_KIND, report.report_id)
-    if existing is not None:
-        return IndependenceReport.model_validate(existing)
-    try:
-        store.put_record(
-            RECORD_KIND, report.report_id, report.model_dump(mode="json"), subject_id=report.subject_document_id
-        )
-    except StorageError:
-        winner = store.get_record(RECORD_KIND, report.report_id)
-        if winner is None:
-            raise
-        return IndependenceReport.model_validate(winner)
+    if existing is None:
+        try:
+            store.put_record(
+                RECORD_KIND, report.report_id, report.model_dump(mode="json"), subject_id=report.subject_document_id
+            )
+            return report
+        except StorageError:
+            existing = store.get_record(RECORD_KIND, report.report_id)
+            if existing is None:
+                raise
+    return IndependenceReport.model_validate(existing)
+
+
+def _has_event(store: Store, report: IndependenceReport) -> bool:
+    return any(
+        event.operation == EVENT_OPERATION and event.metadata.get("report_id") == report.report_id
+        for event in store.events(subject_id=report.subject_document_id)
+    )
+
+
+def _append_event(store: Store, report: IndependenceReport, documents: list[CoverageDocument]) -> None:
     store.append_event(
-        operation="coverage_clustered",
+        operation=EVENT_OPERATION,
         reason="Grouped related articles into evidence streams by copied text, credits, shared origins and citations.",
         input_payload={"documents": {item.document_id: sha256(item.text.encode("utf-8")).hexdigest() for item in documents}},
         output_payload={
@@ -134,10 +175,10 @@ def _persist(store: Store, report: IndependenceReport, documents: list[CoverageD
             "total_articles": report.total_articles,
             "independent_evidence_streams": report.independent_evidence_streams,
             "rule_version": report.rule_version,
+            **report.metadata.model_dump(mode="json"),
             "record_refs": [store.record_ref(RECORD_KIND, report.report_id)],
         },
     )
-    return report
 
 
 def analyze_coverage(
@@ -157,9 +198,10 @@ def analyze_coverage(
     subject = load_document(subject_document_id, store)
     related_ids = sorted(set(related_document_ids) - {subject_document_id})
     related = [load_document(item, store) for item in related_ids]
-    warnings = list(extra_warnings)
+    warnings = sorted(extra_warnings)
+    discovery: DiscoveryRecord | None = None
     if discover:
-        found, notes = _discover(
+        found, notes, discovery = _discover(
             subject, related, store, discovery_client, fetch_transport, fetch_resolver, max_candidates
         )
         related = sorted([*related, *found], key=lambda item: item.document_id)
@@ -190,6 +232,7 @@ def analyze_coverage(
         warnings=warnings,
         rule_version=RULE_VERSION,
         limitations=COVERAGE_LIMITATIONS,
+        metadata=ReportMetadata(discovery=discovery),
         created_at=datetime.now(timezone.utc),
     )
     content = report.model_dump(mode="json", exclude={"report_id", "created_at"})

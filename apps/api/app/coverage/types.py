@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 RULE_VERSION = "lumen.independence.v0.1"
 MAX_EXCERPT_CHARS = 240
+MAX_RECEIPT_CHARS = 120
 
 MatchKind = Literal["exact_copy", "near_duplicate", "trimmed_reprint", "shared_passage"]
 SignalKind = Literal[
@@ -27,6 +28,10 @@ COVERAGE_LIMITATIONS: list[str] = [
     "Articles grouped into one stream may still contain some original reporting of their own.",
     "Several independent streams agreeing does not make a claim true, and a single stream does not make it false.",
     "The earliest article in a stream is chosen by the dates the pages give, which are not independently checked.",
+    "Social posts are recognized on X (Twitter), Truth Social, Bluesky, Threads, Mastodon, Instagram, Facebook and "
+    "TikTok. Other platforms, shortened share links and screenshots of posts are not matched.",
+    "Copying is measured in runs of whole words. Trimmed reprints in Chinese, Japanese, Thai and other text written "
+    "without spaces between words can be missed, and names are not recognized in scripts without capital letters.",
 ]
 
 
@@ -60,6 +65,24 @@ class CoverageCluster(_Strict):
     overlap_receipts: list[OverlapReceipt]
 
 
+class DiscoveryService(_Strict):
+    name: str
+    host: str
+    outcome: Literal["answered", "failed"]
+    returned_urls: list[str]
+    hidden_links: int = Field(ge=0)
+
+
+class DiscoveryRecord(_Strict):
+    query: str
+    services: list[DiscoveryService]
+    selected_urls: list[str]
+
+
+class ReportMetadata(_Strict):
+    discovery: DiscoveryRecord | None = None
+
+
 class IndependenceReport(_Strict):
     report_id: str
     subject_document_id: str
@@ -72,6 +95,7 @@ class IndependenceReport(_Strict):
     warnings: list[str]
     rule_version: str = RULE_VERSION
     limitations: list[str] = Field(min_length=1)
+    metadata: ReportMetadata = Field(default_factory=ReportMetadata)
     created_at: datetime
 
 

@@ -2,6 +2,16 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-23 — Fixes from the review of source independence
+
+- **A roundup no longer joins the sources it cites.** It is counted with the earliest one and the others stay separate. A link to an unrelated article is no longer treated as a dependency.
+- **Photo credits are no longer mistaken for wire stories.** "Credit: Reuters" under a picture does not make the article a Reuters story.
+- **Social posts are matched more carefully.** A handle that could refer to two different posts joins nothing. Several articles quoting the same post are one stream even without a link or handle. Eight platforms are recognized.
+- **Searches are on the record.** The report and ledger list the query, the services contacted and the addresses returned, and pages found by search are no longer logged as user-supplied.
+- **A crash between saving a report and its ledger event is repaired** on the next identical analysis.
+- **Search feeds that declare a document type or entity are refused in every text encoding.**
+- **Quoted credits and links are cut to 120 characters** and never more than half of a short post.
+
 ## 2026-12-23 — Source independence
 
 - **Article count is no longer mistaken for independent support.** `POST /documents/{id}/coverage` groups articles that share an origin and counts separate evidence streams. Five reprints of one wire story count as one.

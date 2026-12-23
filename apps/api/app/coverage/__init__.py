@@ -9,9 +9,12 @@ from .types import (
     CoverageRequest,
     CoverageResponse,
     DependencySignal,
+    DiscoveryRecord,
+    DiscoveryService,
     FailedUrl,
     IndependenceReport,
     OverlapReceipt,
+    ReportMetadata,
 )
 
 __all__ = [
@@ -24,9 +27,12 @@ __all__ = [
     "CoverageRequest",
     "CoverageResponse",
     "DependencySignal",
+    "DiscoveryRecord",
+    "DiscoveryService",
     "FailedUrl",
     "IndependenceReport",
     "OverlapReceipt",
+    "ReportMetadata",
     "analyze_coverage",
     "failure_warnings",
     "ingest_candidates",

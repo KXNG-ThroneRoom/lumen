@@ -34,6 +34,7 @@ Each step is written to a persistent, append-only ledger. The independence repor
 | --- | --- |
 | `documents.py` | Loads stored text, links, dates and names for comparison. |
 | `similarity.py` | Measures copied text and finds the longest shared passage. |
+| `social.py` | Recognizes social posts, handles and words quoted from posts. |
 | `origin.py` | Finds credits and shared origins, then groups articles into streams. |
 | `discovery.py` | Searches GDELT and Google News, only when asked. |
 | `analyze.py` | Runs the steps, then stores the report and its ledger event. |

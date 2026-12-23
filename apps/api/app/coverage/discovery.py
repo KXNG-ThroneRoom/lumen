@@ -10,6 +10,7 @@ from itertools import chain, zip_longest
 from typing import Any
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
+from xml.parsers import expat
 
 import httpx
 
@@ -18,7 +19,7 @@ from ..fetch import USER_AGENT
 from ..ingest import IngestError, UrlIngestResponse
 from .documents import url_host, url_key
 from .similarity import split_words
-from .types import FailedUrl
+from .types import DiscoveryService, FailedUrl
 
 GDELT_URL = "https://api.gdeltproject.org/api/v2/doc/doc"
 GOOGLE_NEWS_URL = "https://news.google.com/rss/search"
@@ -27,6 +28,7 @@ MAX_CANDIDATES = 10
 MAX_QUERY_TERMS = 6
 SEARCH_RESULTS = 25
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_URL_CHARS = 2048
 
 _EMBEDDED_URL = re.compile(rb"https?://[\x21-\x7e]+")
 
@@ -40,6 +42,7 @@ class DiscoveryResult:
     query: str
     urls: list[str]
     warnings: list[str]
+    services: list[DiscoveryService]
 
 
 @dataclass(frozen=True)
@@ -74,6 +77,10 @@ def _get(client: httpx.Client, url: str, params: dict[str, str]) -> bytes:
     return bytes(body)
 
 
+def _usable(url: str) -> bool:
+    return 0 < len(url) <= MAX_URL_CHARS and url.isprintable()
+
+
 def _search_gdelt(client: httpx.Client, query: str) -> tuple[list[str], int]:
     params = {
         "query": query,
@@ -89,7 +96,8 @@ def _search_gdelt(client: httpx.Client, query: str) -> tuple[list[str], int]:
     articles = payload.get("articles", []) if isinstance(payload, dict) else []
     if not isinstance(articles, list):
         raise DiscoveryError("sent a response in an unexpected format")
-    return [item["url"] for item in articles if isinstance(item, dict) and isinstance(item.get("url"), str)], 0
+    urls = [item["url"] for item in articles if isinstance(item, dict) and isinstance(item.get("url"), str)]
+    return [url for url in urls if _usable(url)][:SEARCH_RESULTS], 0
 
 
 def publisher_url(link: str) -> str | None:
@@ -104,23 +112,34 @@ def publisher_url(link: str) -> str | None:
     return match.group().decode("ascii") if match else None
 
 
+def _refuse_declaration(*_: object) -> None:
+    raise DiscoveryError("sent a feed with a document type or entity declaration, which is refused")
+
+
+def parse_feed(body: bytes) -> ElementTree.Element:
+    guard = expat.ParserCreate()
+    guard.StartDoctypeDeclHandler = _refuse_declaration
+    guard.EntityDeclHandler = _refuse_declaration
+    guard.UnparsedEntityDeclHandler = _refuse_declaration
+    guard.ExternalEntityRefHandler = _refuse_declaration
+    try:
+        guard.Parse(body, True)
+        return ElementTree.fromstring(body)
+    except (expat.ExpatError, ElementTree.ParseError, LookupError, ValueError):
+        raise DiscoveryError("sent a feed that is not valid XML") from None
+
+
 def _search_google_news(client: httpx.Client, query: str) -> tuple[list[str], int]:
     params = {"q": query, "hl": "en-US", "gl": "US", "ceid": "US:en"}
-    body = _get(client, GOOGLE_NEWS_URL, params)
-    if b"<!DOCTYPE" in body or b"<!ENTITY" in body:
-        raise DiscoveryError("sent a feed with a document type declaration, which is refused")
-    try:
-        root = ElementTree.fromstring(body)
-    except ElementTree.ParseError:
-        raise DiscoveryError("sent a feed that is not valid XML") from None
+    root = parse_feed(_get(client, GOOGLE_NEWS_URL, params))
     links = [(item.findtext("link") or "").strip() for item in root.iterfind("./channel/item")][:SEARCH_RESULTS]
     urls = [publisher_url(link) for link in links if link]
-    return [url for url in urls if url], sum(url is None for url in urls)
+    return [url for url in urls if url and _usable(url)], sum(url is None for url in urls)
 
 
-_SEARCHES: tuple[tuple[str, Callable[[httpx.Client, str], tuple[list[str], int]]], ...] = (
-    ("GDELT", _search_gdelt),
-    ("Google News", _search_google_news),
+_SEARCHES: tuple[tuple[str, str, Callable[[httpx.Client, str], tuple[list[str], int]]], ...] = (
+    ("GDELT", GDELT_URL, _search_gdelt),
+    ("Google News", GOOGLE_NEWS_URL, _search_google_news),
 )
 
 
@@ -142,16 +161,23 @@ def discover_urls(
             query="",
             urls=[],
             warnings=["Related coverage was not searched: the document has no title or claims to search for."],
+            services=[],
         )
     warnings: list[str] = []
     results: list[list[str]] = []
-    for name, search in _SEARCHES:
+    services: list[DiscoveryService] = []
+    for name, address, search in _SEARCHES:
+        host = urlsplit(address).netloc
         try:
             urls, hidden = search(client, query)
         except DiscoveryError as exc:
             warnings.append(f"{name} search failed: the service {exc}. Coverage found this way is missing.")
+            services.append(DiscoveryService(name=name, host=host, outcome="failed", returned_urls=[], hidden_links=0))
             continue
         results.append(urls)
+        services.append(
+            DiscoveryService(name=name, host=host, outcome="answered", returned_urls=urls, hidden_links=hidden)
+        )
         if hidden:
             warnings.append(
                 f"{name} returned {hidden} links that do not reveal the publisher's address. They were not opened."
@@ -167,7 +193,7 @@ def discover_urls(
             chosen.append(url)
     if not chosen:
         warnings.append("The search for related coverage found no articles that could be opened.")
-    return DiscoveryResult(query=query, urls=chosen, warnings=warnings)
+    return DiscoveryResult(query=query, urls=chosen, warnings=warnings, services=services)
 
 
 def ingest_candidates(urls: Iterable[str], ingest: Callable[[str], UrlIngestResponse]) -> IngestedCandidates:
@@ -182,4 +208,4 @@ def ingest_candidates(urls: Iterable[str], ingest: Callable[[str], UrlIngestResp
 
 
 def failure_warnings(failed: Iterable[FailedUrl]) -> list[str]:
-    return [f"Could not read {item.url} ({item.code}): {item.message}" for item in failed]
+    return sorted(f"Could not read {item.url} ({item.code}): {item.message}" for item in failed)

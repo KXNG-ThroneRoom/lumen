@@ -4,6 +4,7 @@ import ast
 import base64
 import io
 import json
+import time
 import tokenize
 from datetime import datetime, timezone
 from html import escape
@@ -16,7 +17,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app import main
-from app.coverage import CoverageError, IndependenceReport, analyze_coverage
+from app.coverage import COVERAGE_LIMITATIONS, CoverageError, IndependenceReport, analyze_coverage
 from app.coverage.discovery import MAX_CANDIDATES, build_query, discover_urls, publisher_url
 from app.coverage.documents import article_links, load_document, parse_publication_time, url_key
 from app.coverage.origin import detect_origins
@@ -743,6 +744,412 @@ def test_coverage_routes_refuse_bad_requests(store, client):
     assert unknown.json()["detail"]["code"] == "related_document_not_found"
     for bad in ({"max_candidates": 11}, {"max_candidates": 0}, {"text": "x"}, {"related_urls": ["https://e.example.com"] * 11}):
         assert client.post(f"/documents/{known}/coverage", json=bad).status_code == 422
+
+
+CHESS = (
+    "Chess champion Magnus Lindqvist beat Priya Raman in Bergen on Saturday. Lindqvist gave up a rook early, defended for "
+    "three hours and won the endgame when Raman missed a check. Norway will host Iceland in the spring final, organisers "
+    "in Oslo said, and tickets go on sale in April. Spectators filled two halls and followed the moves on large screens. "
+    "Raman, who had won their previous four games, said she would study the ending before the rematch and thanked her "
+    "coach, Tomas Eide, for his patience."
+)
+BOMB = (
+    '<?xml version="1.0" encoding="{encoding}"?><!DOCTYPE rss [<!ENTITY a "aaaaaaaaaa">'
+    + "".join(f'<!ENTITY {name} "{f"&{previous};" * 10}">' for previous, name in zip("abcdefgh", "bcdefghi"))
+    + "]><rss><channel><item><link>https://news.example.com/&i;</link></item></channel></rss>"
+)
+
+
+def feed_client(body: bytes) -> httpx.Client:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.gdeltproject.org":
+            return httpx.Response(200, json={"articles": []})
+        return httpx.Response(200, headers={"content-type": "application/xml"}, content=body)
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def streams(report: IndependenceReport) -> list[set[str]]:
+    return [set(cluster.member_document_ids) for cluster in report.clusters]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16", "utf-16-le", "utf-16-be", "utf-32", "latin-1"])
+def test_feeds_with_entity_bombs_are_refused_in_every_encoding(encoding):
+    declared = "utf-16" if encoding.startswith("utf-16-") else encoding
+    prefix = {"utf-16-le": b"\xff\xfe", "utf-16-be": b"\xfe\xff"}.get(encoding, b"")
+    with feed_client(prefix + BOMB.format(encoding=declared).encode(encoding)) as active:
+        found = discover_urls("seawall fails", client=active)
+
+    assert found.urls == []
+    refusal = next(item for item in found.warnings if item.startswith("Google News search failed"))
+    if encoding != "utf-32":
+        assert "document type or entity declaration, which is refused" in refusal
+
+
+def test_a_plain_feed_in_utf_16_is_still_read():
+    feed = (
+        '<?xml version="1.0" encoding="utf-16"?><rss><channel><item><link>https://news.example.com/a</link></item>'
+        "</channel></rss>"
+    )
+    with feed_client(feed.encode("utf-16")) as active:
+        assert discover_urls("seawall fails", client=active).urls == ["https://news.example.com/a"]
+
+
+@pytest.mark.parametrize("in_markup", [True, False])
+def test_an_incidental_link_to_an_unrelated_article_does_not_join_them(store, in_markup):
+    chess = fetch(store, "https://sport.example.com/final", page("Chess final", CHESS))
+    if in_markup:
+        extra = '<p>Readers also enjoyed <a href="https://sport.example.com/final">our report on the big final</a> this weekend.</p>'
+        body = page("Seawall fails", INDEPENDENT[0], extra=extra)
+    else:
+        body = page("Seawall fails", f"{INDEPENDENT[0]}\n\nMore from the weekend: https://sport.example.com/final")
+    flood = fetch(store, "https://news.example.com/flood", body)
+    assert load_document(flood, store).links == ("https://sport.example.com/final",)
+
+    report = analyze_coverage(flood, [chess], store)
+
+    assert (report.total_articles, report.independent_evidence_streams) == (2, 2)
+    assert "citation_link" not in kinds(report)
+    assert any("the link was not counted as a dependency" in item for item in report.warnings)
+
+
+ROUNDUP = (
+    "Morning roundup from Brindle Harbor. Ines Valmont described the night the Salt Point seawall failed "
+    "(https://first.example.com/b). Separately, files signed by Dag Ferreira show earlier warnings at Tidewell Lines "
+    "(https://second.example.com/c). We will update this page as more is published during the week. "
+    "Elsewhere, bakers reopened, ferries returned to a normal timetable and volunteers sorted donated blankets. Readers "
+    "with photographs or questions can write to our desk before noon, and a longer version of this list goes out by "
+    "email every evening."
+)
+
+
+@pytest.mark.parametrize("roundup_date", ["2026-03-10T08:00:00Z", "2026-03-20T08:00:00Z", None])
+def test_a_roundup_citing_two_independent_articles_does_not_join_them(store, roundup_date):
+    first = fetch(store, "https://first.example.com/b", page("First", INDEPENDENT[0], published="2026-03-14T08:00:00Z"))
+    second = fetch(store, "https://second.example.com/c", page("Second", INDEPENDENT[1], published="2026-03-15T08:00:00Z"))
+    roundup = fetch(store, "https://digest.example.com/r", page("Roundup", ROUNDUP, published=roundup_date))
+
+    for subject, related in ((roundup, [first, second]), (first, [second, roundup]), (second, [roundup, first])):
+        report = analyze_coverage(subject, related, store)
+
+        assert (report.total_articles, report.independent_evidence_streams) == (3, 2)
+        assert streams(report) == [{first, roundup}, {second}]
+        assert [cluster.root_document_id for cluster in report.clusters] == [first, second]
+        cited = {item.target_document_id for item in report.dependency_signals if item.signal_kind == "citation_link"}
+        assert cited == {first, second}
+        assert any(item.startswith(f"{roundup} also cites {second}") for item in report.warnings)
+
+
+def test_a_chain_of_citations_through_a_roundup_keeps_the_origins_apart(store):
+    first = fetch(store, "https://first.example.com/b", page("First", INDEPENDENT[0], published="2026-03-14T08:00:00Z"))
+    second = fetch(store, "https://second.example.com/c", page("Second", INDEPENDENT[1], published="2026-03-15T08:00:00Z"))
+    roundup = fetch(store, "https://digest.example.com/r", page("Roundup", ROUNDUP))
+    text = f"{INDEPENDENT[2]}\n\nA summary is at https://digest.example.com/r for readers who missed it."
+    follower = fetch(store, "https://late.example.com/d", page("Follower", text))
+
+    report = analyze_coverage(first, [second, roundup, follower], store)
+
+    assert streams(report) == [{first, roundup, follower}, {second}]
+
+
+def test_a_reprint_that_adds_a_citation_does_not_make_the_wire_story_depend_on_it(store):
+    local = fetch(store, "https://ledger.example.com/a", page("Local", INDEPENDENT[0], published="2026-03-15T08:00:00Z"))
+    wire = [
+        add(store, f"{WIRE_STORY}{note}", published_at=f"2026-03-14T0{hour}:00:00Z")
+        for hour, note in enumerate(("", " Local edition.", " Ines Valmont of Tidewell Lines spoke to https://ledger.example.com/a today."), start=1)
+    ]
+
+    report = analyze_coverage(wire[0], [*wire[1:], local], store)
+
+    assert streams(report) == [set(wire), {local}]
+
+
+FLOOD_NAMES = "Ines Valmont, Dag Ferreira and Tidewell Lines were all named in Brindle Harbor."
+
+
+def test_an_unlinked_handle_does_not_join_two_different_posts(store):
+    first = add(store, f"The city was criticised at https://x.com/mayor/status/111 over the seawall. {FLOOD_NAMES}")
+    second = add(store, f"A later message, https://x.com/mayor/status/222, promised repairs. {FLOOD_NAMES}")
+    unclear = add(store, f"Tempers rose. In a post on X, @mayor said the council had failed. {FLOOD_NAMES}")
+
+    report = analyze_coverage(unclear, [first, second], store)
+
+    assert report.independent_evidence_streams == 3
+    assert any("@mayor but link to different posts" in item for item in report.warnings)
+    assert analyze_coverage(unclear, [first], store).independent_evidence_streams == 1
+
+
+def test_a_chain_of_unlinked_handles_does_not_bridge_two_different_posts(store):
+    first = add(store, f"See https://x.com/mayor/status/111 for the text. {FLOOD_NAMES}", published_at="2026-03-10T08:00:00Z")
+    early = add(store, f"In a post on X, @mayor said no. {FLOOD_NAMES}", published_at="2026-03-12T08:00:00Z")
+    late = add(store, f"On X, @mayor wrote again. {FLOOD_NAMES}", published_at="2026-03-14T08:00:00Z")
+    second = add(store, f"See https://x.com/mayor/status/222 for more. {FLOOD_NAMES}", published_at="2026-03-16T08:00:00Z")
+
+    report = analyze_coverage(first, [early, late, second], store)
+
+    assert not any({first, second} <= members for members in streams(report))
+
+
+CARTER_QUOTE = "We will rebuild the wall by June and nobody will pay a cent more"
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        (
+            f"Markets barely moved. In a post on Truth Social, Carter wrote: '{CARTER_QUOTE}.' Traders shrugged.",
+            f"In a post on Truth Social, Carter wrote: '{CARTER_QUOTE}.' Engineers doubt the date.",
+            f"Schools stayed shut. In a post on Truth Social, Carter wrote: '{CARTER_QUOTE}.'",
+        ),
+        (
+            f"“{CARTER_QUOTE},” President Carter wrote on Truth Social. Traders shrugged.",
+            f"Mr. Carter posted on Truth Social late on Monday. \"{CARTER_QUOTE},\" he wrote. Engineers doubt the date.",
+            f"In a Truth Social post, Jo Carter's tone hardened:\n\n‘{CARTER_QUOTE}.’\n\nSchools stayed shut.",
+        ),
+    ],
+)
+def test_one_quoted_post_without_a_link_or_handle_is_one_stream(store, texts):
+    ids = [add(store, text) for text in texts]
+
+    report = analyze_coverage(ids[0], ids[1:], store)
+
+    assert (report.total_articles, report.independent_evidence_streams) == (3, 1)
+    social = [item for item in report.dependency_signals if item.signal_kind == "single_social_origin"]
+    assert {item.document_id for item in social} == set(ids)
+    assert report.clusters[0].root_origin_label == "Truth Social post"
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        f"In a post on Bluesky, Carter wrote: '{CARTER_QUOTE}.' Engineers doubt the date.",
+        f"In a post on Truth Social, Okafor wrote: '{CARTER_QUOTE}.' Engineers doubt the date.",
+        "In a post on Truth Social, Carter wrote: 'The harbor lights come back on tonight for every family.' Engineers cheered.",
+        f"Carter told reporters at a rally, \"{CARTER_QUOTE},\" hours after a post on Truth Social. Engineers doubt the date.",
+    ],
+)
+def test_quotes_are_joined_only_for_one_platform_speaker_and_wording(store, other):
+    first = add(store, f"Markets barely moved. In a post on Truth Social, Carter wrote: '{CARTER_QUOTE}.' Traders shrugged.")
+
+    assert analyze_coverage(first, [add(store, other)], store).independent_evidence_streams == 2
+
+
+def test_a_reply_by_someone_else_after_a_post_is_not_taken_for_the_post(store):
+    reply = "Nobody in this building was asked about any of that"
+    first = add(store, f'"The harbor opens again tonight," Carter wrote on X. "{reply}," said Lee. Traders shrugged.')
+    second = add(store, f'"Taxes will fall before the winter comes," Carter wrote on X. "{reply}," said Lee. Engineers left.')
+
+    assert analyze_coverage(first, [second], store).independent_evidence_streams == 2
+
+
+@pytest.mark.parametrize("text", [". ", "© ", "Reporting by A. ", "facebook.com/story.php?&", "“a ", "'a "])
+def test_very_repetitive_text_is_searched_for_origins_quickly(store, text):
+    document = load_document(add(store, "a" + text * (100_000 // len(text))), store)
+    started = time.perf_counter()
+
+    detect_origins(document)
+
+    assert time.perf_counter() - started < 10
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "different"),
+    [
+        ("https://x.com/i/web/status/12345", "https://twitter.com/mayor/status/12345", "https://x.com/mayor/status/12346"),
+        ("https://truthsocial.com/@mayor/posts/12345", "https://truthsocial.com/@mayor/12345", "https://truthsocial.com/@mayor/12346"),
+        ("https://bsky.app/profile/mayor.bsky.social/post/3kabc", "https://bsky.app/profile/did:plc:xyz/post/3kabc", "https://bsky.app/profile/mayor.bsky.social/post/3kabd"),
+        ("https://www.threads.net/@mayor/post/CxYz_1", "https://threads.com/@mayor/post/CxYz_1?a=b", "https://threads.net/@mayor/post/Cxyz_1"),
+        ("https://mastodon.social/@mayor/112233445566778899", "https://mastodon.social/users/mayor/statuses/112233445566778899", "https://hachyderm.io/@mayor/112233445566778899"),
+        ("https://www.instagram.com/p/CxYz_1/", "https://instagram.com/mayor/reel/CxYz_1", "https://www.instagram.com/p/CxYz_2/"),
+        ("https://www.facebook.com/mayor/posts/123456789", "https://m.facebook.com/story.php?story_fbid=123456789&id=5", "https://www.facebook.com/mayor/posts/123456780"),
+        ("https://www.tiktok.com/@mayor/video/7123456789", "https://m.tiktok.com/@mayor/video/7123456789?lang=en", "https://www.tiktok.com/@mayor/video/7123456780"),
+    ],
+)
+def test_posts_are_matched_by_address_on_every_supported_platform(store, left, right, different):
+    first = add(store, COMMENTARY[0].format(url=left))
+    same = add(store, COMMENTARY[1].format(url=right))
+    other = add(store, COMMENTARY[2].format(url=different))
+
+    report = analyze_coverage(first, [same, other], store)
+
+    assert sorted(map(sorted, streams(report))) == sorted([sorted([first, same]), [other]])
+    assert kinds(report) == {"single_social_origin"}
+
+
+@pytest.mark.parametrize("platform", ["X", "Twitter", "Truth Social", "Bluesky", "Threads", "Mastodon", "Instagram", "Facebook", "TikTok"])
+def test_quoted_handles_are_found_on_every_disclosed_platform(store, platform):
+    found = detect_origins(load_document(add(store, f"In a post on {platform}, @harborwatch promised a reply."), store))
+
+    assert [(item.signal_kind, item.origin_label) for item in found] == [("single_social_origin", "@harborwatch")]
+    assert any(platform in item for item in COVERAGE_LIMITATIONS)
+
+
+CAPTIONS = ("Residents wade through Salt Point on Monday. (Reuters)", "Residents wade through water.\nReuters")
+PHOTO_CREDITS = (
+    "Credit: Reuters", "Photo: Reuters", "Image: Reuters", "Photo by Jane Doe, Reuters", "Picture: J. Doe (Reuters)",
+    "Residents wade through water on Monday. REUTERS/John Doe",
+    "Photograph: Jane Doe/Reuters", "Image credit: Reuters", "File photo via Reuters", "© Reuters", "© Reuters/John Doe",
+    "Photo\nReuters", "Image source, Reuters", "Credit...Reuters",
+)
+
+
+@pytest.mark.parametrize(
+    ("credit", "at_top"),
+    [*((item, True) for item in (*PHOTO_CREDITS, *CAPTIONS)), *((item, False) for item in PHOTO_CREDITS)],
+)
+def test_a_photo_credit_does_not_join_two_independent_articles(store, credit, at_top):
+    wire = add(store, f"BRINDLE HARBOR (Reuters) - {INDEPENDENT[0]}")
+    own = add(store, f"{credit}\n\n{INDEPENDENT[1]}" if at_top else f"{INDEPENDENT[1]}\n\n{credit}")
+
+    report = analyze_coverage(own, [wire], store)
+
+    assert report.independent_evidence_streams == 2
+    assert {item.document_id for item in report.dependency_signals if item.signal_kind == "wire_credit"} == {wire}
+
+
+@pytest.mark.parametrize(
+    ("text", "label"),
+    [
+        ("By Jo Marsh / Associated Press\n\nThe vote passed.", "Associated Press"),
+        ("By J. Marsh, AP\n\nThe vote passed.", "Associated Press"),
+        ("The vote passed.\n\n(Reporting by Jo Marsh in Oslo; editing by Kim Lee for Reuters)", "Reuters"),
+        ("The vote passed.\n\nReporting by Jo Marsh, Reuters", "Reuters"),
+        ("The vote passed.\n\nReuters", "Reuters"),
+        ("Photos show the crowd.\n\nOSLO (AP) — The vote passed.", "Associated Press"),
+    ],
+)
+def test_story_credits_are_still_recognized(store, text, label):
+    found = detect_origins(load_document(add(store, text), store))
+
+    assert [(item.signal_kind, item.origin_label) for item in found] == [("wire_credit", label)]
+    assert found[0].matched_text in text
+
+
+def test_the_search_is_recorded_in_the_report_and_the_ledger(store):
+    subject = add(store, INDEPENDENT[0], title="Seawall fails at Salt Point")
+    gdelt = ["https://news.example.com/files", "https://chess.example.com/final"]
+    google = ["https://missing.example.com/z"]
+    pages = {"news.example.com/files": RELATED_PAGE, "chess.example.com/final": OFF_TOPIC_PAGE}
+
+    with search_client(gdelt, google) as active:
+        report = analyze_coverage(
+            subject, [], store, discover=True, discovery_client=active, fetch_transport=web(pages), fetch_resolver=resolver,
+            max_candidates=2,
+        )
+
+    search = report.metadata.discovery
+    assert search.query == "seawall fails salt point"
+    assert [(item.host, item.outcome, item.returned_urls) for item in search.services] == [
+        ("api.gdeltproject.org", "answered", gdelt), ("news.google.com", "answered", google),
+    ]
+    assert search.selected_urls == [gdelt[0], google[0]]
+    assert store.head().metadata["discovery"] == search.model_dump(mode="json")
+    fetches = [item for item in store.events() if item.operation in ("url_fetched", "url_fetch_failed")]
+    assert [item.metadata["ingest_source"] for item in fetches] == ["coverage_discovery"] * 2
+    assert not any("user-supplied" in item.reason for item in fetches)
+    fetch(store, "https://news.example.com/files", RELATED_PAGE)
+    supplied = [item for item in store.events() if item.operation == "url_fetched"][-1]
+    assert supplied.metadata["ingest_source"] == "user_supplied"
+    assert "user-supplied" in supplied.reason
+    assert store.verify_ledger().valid is True
+
+
+def test_failed_searches_are_recorded_and_unusable_addresses_are_dropped(store):
+    subject = add(store, INDEPENDENT[0], title="Seawall fails at Salt Point")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.gdeltproject.org":
+            return httpx.Response(200, text='{"articles": [{"url": "https://a.example.com/\\ud800"}, {"url": "https://b.example.com/' + "x" * 3000 + '"}]}')
+        return httpx.Response(503)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as active:
+        report = analyze_coverage(subject, [], store, discover=True, discovery_client=active)
+
+    assert [(item.outcome, item.returned_urls) for item in report.metadata.discovery.services] == [("answered", []), ("failed", [])]
+
+
+def test_a_report_saved_without_its_ledger_event_is_repaired_on_retry(store, monkeypatch):
+    ids = [add(store, text) for text in INDEPENDENT]
+    append = store.append_event
+
+    def crash(**details):
+        raise RuntimeError("power lost")
+
+    monkeypatch.setattr(store, "append_event", crash)
+    with pytest.raises(RuntimeError):
+        analyze_coverage(ids[0], ids[1:], store)
+    monkeypatch.setattr(store, "append_event", append)
+    saved = store.list_records("coverage_report", subject_id=ids[0])
+    assert len(saved) == 1
+    assert not [item for item in store.events() if item.operation == "coverage_clustered"]
+
+    reports = [analyze_coverage(ids[0], ids[1:], store) for _ in range(2)]
+
+    assert {item.report_id for item in reports} == {saved[0]["report_id"]}
+    events = [item for item in store.events() if item.operation == "coverage_clustered"]
+    assert [item.metadata["report_id"] for item in events] == [saved[0]["report_id"]]
+    assert store.verify_ledger().valid is True
+
+
+@pytest.mark.parametrize("run", [{}, {"claims": None}, {"claims": [{}, {"text": None}, "x", {"text": "The seawall failed at Salt Point."}]}])
+def test_earlier_claim_runs_with_missing_text_do_not_stop_a_search(store, run):
+    subject = add(store, INDEPENDENT[0])
+    store.put_record("extraction_run", "run-1", run, subject_id=subject)
+
+    with search_client([], []) as active:
+        report = analyze_coverage(subject, [], store, discover=True, discovery_client=active)
+
+    assert report.metadata.discovery.query == ("seawall failed salt point" if run.get("claims") else "")
+
+
+def test_report_id_does_not_depend_on_the_order_of_related_urls(tmp_path, monkeypatch):
+    pages = {"news.example.com/files": RELATED_PAGE, "mirror.example.com/files": RELATED_PAGE}
+    monkeypatch.setattr(
+        main, "ingest_url", lambda url, *, store: ingest_url(url, store=store, transport=web(pages), resolver=resolver)
+    )
+    urls = ["https://news.example.com/files", "https://mirror.example.com/files", "https://z.example.com/1", "http://127.0.0.1/a"]
+    seen = set()
+    for index, order in enumerate((urls, urls[::-1], urls[2:] + urls[:2])):
+        clear_robots_cache()
+        with Store(tmp_path / str(index)) as opened:
+            main.app.dependency_overrides[main.get_store] = lambda: opened
+            subject = add(opened, INDEPENDENT[0])
+            response = TestClient(main.app).post(f"/documents/{subject}/coverage", json={"related_urls": order})
+            main.app.dependency_overrides.clear()
+        assert response.status_code == 200, response.text
+        seen.add(response.json()["report_id"])
+
+    assert len(seen) == 1
+
+
+def test_receipts_never_repeat_more_than_half_of_a_short_post(store):
+    names = "Ines Valmont Dag Ferreira Tidewell Lines"
+    texts = [
+        f"In a post on X, @harborwatch said {names} lied.",
+        f"In a post on Truth Social, Carter wrote: '{CARTER_QUOTE}.'",
+        "https://x.com/example/status/12345",
+        "By Jo Marsh, Associated Press",
+        f"In a post on X, @harborwatch said {'the wall was old and ' * 30}that {names} lied.",
+    ]
+    ids = [add(store, text) for text in texts]
+
+    report = analyze_coverage(ids[0], ids[1:], store)
+
+    lengths = dict(zip(ids, map(len, texts), strict=True))
+    assert {item.document_id for item in report.dependency_signals} == set(ids)
+    for item in report.dependency_signals:
+        assert len(item.matched_text) <= min(120, lengths[item.document_id] // 2)
+
+
+def test_reports_stored_without_search_details_can_still_be_read(store):
+    body = analyze_coverage(add(store, INDEPENDENT[0]), [], store).model_dump(mode="json")
+    del body["metadata"]
+
+    assert IndependenceReport.model_validate(body).metadata.discovery is None
+
+
+def test_limits_on_text_without_word_spaces_are_disclosed():
+    assert any("without spaces between words" in item for item in COVERAGE_LIMITATIONS)
 
 
 def test_coverage_code_carries_no_comments_or_docstrings():

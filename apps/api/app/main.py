@@ -408,7 +408,7 @@ def analyze_document_coverage(
                     "message": f"No stored document with text has the ID {related_id}.",
                 },
             )
-    ingested = ingest_candidates(request.related_urls, lambda url: ingest_url(url, store=store))
+    ingested = ingest_candidates(sorted(request.related_urls), lambda url: ingest_url(url, store=store))
     report = analyze_coverage(
         document_id,
         [*request.related_document_ids, *ingested.document_ids],
