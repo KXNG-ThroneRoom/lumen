@@ -45,7 +45,7 @@ _ENGAGEMENT = re.compile(
     r"[\W\d.,kmb]*)+$",
     re.IGNORECASE,
 )
-_NUMBERS_ONLY = re.compile(r"^[\W\d]*\d[\W\dkmb]*$", re.IGNORECASE)
+_COUNT_SUFFIXES = frozenset("kmbKMB")
 _CUES = re.compile(
     r"(?:\.\.\.|…)\s*(?:see|show|read)?\s*more\b|(?<=\s)(?:See|Show|Read) more(?=\s*$)"
     r"|^\s*(?:see more|show more|read more|continue reading|show this thread)(?=\W*$)",
@@ -77,7 +77,46 @@ _PLATFORM_NAMES = {name.replace("_", " "): name for name, _ in _PLATFORMS} | {"t
 _SENTENCE_END = re.compile(r"[.!][\"'”’)\]]{0,3}(?=\s|$)")
 _ABBREVIATION = re.compile(r"(?:^|[\s(])(?:[A-Za-z]|(?:[A-Za-z]\.)+[A-Za-z]|mr|mrs|ms|dr|st|gov|sen|rep|gen|vs|no|jr|sr|inc|co|corp)$", re.IGNORECASE)
 _WORD = re.compile(r"\w+(?:['’]\w+)*")
-_FIGURE = re.compile(r"\d+(?:[.,]\d+)*")
+_SCALES = {
+    3: ("k", "thousand", "thousands"),
+    6: ("m", "mn", "mln", "mil", "million", "millions"),
+    9: ("b", "bn", "bln", "billion", "billions"),
+    12: ("t", "tn", "trn", "trillion", "trillions"),
+}
+_SCALE_POWERS = {name: power for power, names in _SCALES.items() for name in names}
+_UNITS = {
+    "%": ("%", "percent", "per cent", "pct"),
+    "points": ("percentage point", "percentage points", "pp"),
+    "usd": ("$", "us$", "usd", "dollar", "dollars", "us dollar", "us dollars", "u.s. dollar", "u.s. dollars", "bucks"),
+    "aud": ("a$", "au$", "aud", "australian dollar", "australian dollars"),
+    "cad": ("c$", "ca$", "cad", "canadian dollar", "canadian dollars"),
+    "nzd": ("nz$", "nzd"),
+    "hkd": ("hk$", "hkd"),
+    "eur": ("€", "eur", "euro", "euros"),
+    "gbp": ("£", "gbp", "pound", "pounds", "pound sterling", "pounds sterling"),
+    "jpy": ("¥", "jpy", "yen"),
+    "inr": ("₹", "inr", "rupee", "rupees"),
+    "cents": ("¢", "cent", "cents"),
+}
+_UNIT_NAMES = {name: unit for unit, names in _UNITS.items() for name in names}
+
+
+def _choices(names: list[str]) -> str:
+    return "|".join(re.escape(name).replace(r"\ ", r"[\s\-]") for name in sorted(names, key=len, reverse=True))
+
+
+_PREFIXES = [name for name in _UNIT_NAMES if name[-1] in "$€£¥₹" or name in ("usd", "eur", "gbp", "jpy", "cad", "aud", "nzd", "hkd", "inr")]
+_WORD_UNITS = [name for name in _UNIT_NAMES if name[0].isalpha() and name[-1].isalpha() or name.startswith("u.s.")]
+_FIGURE = re.compile(
+    rf"(?:(?<![\w.,)%$€£¥₹])(?P<sign>[-+−–]))?(?:(?<![^\W\d_])(?P<prefix>{_choices(_PREFIXES)})\s?(?P<inner>[-+−–](?=\d))?)?"
+    r"(?P<number>\d+(?:[.,]\d+)*)"
+    rf"(?:[ \t]?(?P<letter>[kmbt])(?!\w)|[\s\-]{{0,2}}(?P<scale>{_choices([name for name in _SCALE_POWERS if len(name) > 1])})(?!\w))?"
+    rf"(?:\s?(?P<symbol>[%€¢])|[\s\-]{{0,2}}(?P<unit>{_choices(_WORD_UNITS)})(?!\w))?",
+    re.IGNORECASE,
+)
+_GROUPED = re.compile(r"\d{1,3}(?:,\d{2,3})*,\d{3}(?:\.\d+)?")
+_PLAIN = re.compile(r"\d+(?:\.\d+)?")
+_MARKED_FIGURE = re.compile(r"[%$€£¥₹¢]")
 _NEGATION = re.compile(
     r"\b(?:not|no|never|none|nobody|nothing|neither|nor|without|cannot|cant|wont|dont|didnt|isnt|wasnt|\w+n['’]t)\b",
     re.IGNORECASE,
@@ -86,6 +125,20 @@ _NEGATION = re.compile(
 
 def _without(pattern: re.Pattern[str], line: str) -> str:
     return pattern.sub(" ", line)
+
+
+def _lines(text: str) -> list[str]:
+    return [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+
+
+def _is_numbers_only(line: str) -> bool:
+    seen = False
+    for ch in line:
+        if ch.isdecimal():
+            seen = True
+        elif (ch.isalnum() or ch == "_") and not (seen and ch in _COUNT_SUFFIXES):
+            return False
+    return seen
 
 
 def _label_words(line: str) -> int:
@@ -105,7 +158,7 @@ def _has_body_sentence(text: str) -> bool:
 
 
 def _is_chrome(line: str) -> bool:
-    if _ENGAGEMENT.match(line) or _NUMBERS_ONLY.match(line) or _CUES.fullmatch(line.strip()):
+    if _ENGAGEMENT.match(line) or _is_numbers_only(line) or _CUES.fullmatch(line.strip()):
         return True
     if any(pattern.search(line) for _, pattern in _PLATFORMS) and _label_words(_without(_TIMESTAMP, line)) <= MAX_CHROME_WORDS:
         return True
@@ -142,6 +195,7 @@ def _known_platform(value: str | None) -> str | None:
 
 
 def truncation_cues(text: str) -> list[str]:
+    text = "\n".join(_lines(text))
     found = []
     for match in _CUES.finditer(text):
         shown = match.group().strip()
@@ -156,11 +210,11 @@ def truncation_cues(text: str) -> list[str]:
 
 
 def content_text(text: str) -> str:
-    return "\n".join(line for line in text.splitlines() if line.strip() and not _is_chrome(line))
+    return "\n".join(line for line in _lines(text) if not _is_chrome(line))
 
 
 def read_post(text: str) -> ExtractedPostMetadata:
-    lines = [line for line in text.splitlines() if line.strip()]
+    lines = _lines(text)
     link = _LINK.search(text)
     return ExtractedPostMetadata(
         platform_guess=_platform(lines),
@@ -198,7 +252,7 @@ def _is_chart(text: str) -> bool:
 
 
 def classify_text(text: str, post: ExtractedPostMetadata) -> ProvenanceClass:
-    engagement = any(_ENGAGEMENT.match(line) and _WORD.search(line) for line in text.splitlines())
+    engagement = any(_ENGAGEMENT.match(line) and _WORD.search(line) for line in _lines(text))
     if post.platform_guess or post.visible_handle or engagement:
         return ProvenanceClass.SCREENSHOT_OF_POST
     if _is_chart(text):
@@ -230,7 +284,7 @@ def missing_context(kind: ProvenanceClass, post: ExtractedPostMetadata | None) -
 
 
 def _looks_threaded(post: ExtractedPostMetadata) -> bool:
-    if "show this thread" in post.truncation_cues or _THREAD.search(post.body_text):
+    if "show this thread" in post.truncation_cues or _THREAD.search("\n".join(_lines(post.body_text))):
         return True
     lines = content_text(post.body_text).splitlines()
     match = _THREAD_COUNT.search(lines[-1]) if lines else None
@@ -263,10 +317,58 @@ def compare_readings(ocr_text: str, vlm: ExtractedPostMetadata) -> float:
     return max(text_similarity(reading, vlm.body_text) for reading in (whole, content_text(whole)))
 
 
-def changed_figures_or_negation(ocr_text: str, vlm: ExtractedPostMetadata) -> bool:
-    seen = Counter(item.replace(",", "") for item in _FIGURE.findall(ocr_text))
-    proposed = Counter(item.replace(",", "") for item in _FIGURE.findall(vlm.body_text))
-    if proposed - seen:
+def _amount(number: str, power: int) -> str:
+    plain = number.replace(",", "") if _GROUPED.fullmatch(number) else number
+    if not _PLAIN.fullmatch(plain):
+        return f"{number}e{power}"
+    whole, _, fraction = plain.partition(".")
+    fraction = fraction.ljust(power, "0")
+    whole = (whole + fraction[:power]).lstrip("0") or "0"
+    fraction = fraction[power:].rstrip("0")
+    return f"{whole}.{fraction}" if fraction else whole
+
+
+def _name(value: str) -> str:
+    return " ".join(value.casefold().replace("-", " ").split())
+
+
+def figures(text: str) -> Counter[tuple[str, str, str]]:
+    found: Counter[tuple[str, str, str]] = Counter()
+    for match in _FIGURE.finditer(text):
+        sign = match["sign"] or match["inner"] or "+"
+        scale = match["letter"] or match["scale"]
+        unit = match["prefix"] or match["symbol"] or match["unit"]
+        found[
+            "+" if sign == "+" else "-",
+            _amount(match["number"], _SCALE_POWERS[_name(scale)] if scale else 0),
+            _UNIT_NAMES[_name(unit)] if unit else "",
+        ] += 1
+    return found
+
+
+def _is_interface_count(line: str) -> bool:
+    if _ENGAGEMENT.match(line):
         return True
-    model_text = f"{vlm.body_text}\n{vlm.quoted_post_text or ''}"
+    return _is_numbers_only(line) and (":" in line or not _MARKED_FIGURE.search(line))
+
+
+def _content_figures(text: str) -> Counter[tuple[str, str, str]]:
+    kept = []
+    for line in _lines(text):
+        shown = _without(_LINK, _without(_HANDLE, _without(_TIMESTAMP, line))) if _is_chrome(line) else line
+        if not _is_interface_count(shown):
+            kept.append(shown)
+    return figures("\n".join(kept))
+
+
+def changed_figures_or_negation(ocr_text: str, vlm: ExtractedPostMetadata) -> bool:
+    seen = figures(ocr_text)
+    quoted = vlm.quoted_post_text or ""
+    if figures(vlm.body_text) - seen or figures(quoted) - seen:
+        return True
+    details = (vlm.body_text, quoted, vlm.timestamp_text or "", vlm.link_text or "")
+    reported = sum((figures(value) for value in details), Counter())
+    if _content_figures(ocr_text) - reported:
+        return True
+    model_text = f"{vlm.body_text}\n{quoted}"
     return len(_NEGATION.findall(ocr_text)) != len(_NEGATION.findall(model_text))

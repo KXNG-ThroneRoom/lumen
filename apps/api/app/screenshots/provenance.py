@@ -9,7 +9,8 @@ from .types import MAX_DETAIL_CHARS, ContainerFormat, ImageInspection, clean_lin
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_DECODED_PIXELS = 40_000_000
-MAX_TEXT_CHUNK_BYTES = 64 * 1024
+MAX_TEXT_BYTES = 64 * 1024
+MAX_COMPRESSED_TEXT_CHUNKS = 64
 DHASH_PREFIX = "dhash:"
 BYTE_BAND_PREFIX = "byteband:"
 
@@ -23,7 +24,8 @@ _MIME_ALIASES = {"image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg", "image/
 _PNG_CRITICAL = frozenset({b"IHDR", b"PLTE", b"IDAT", b"IEND"})
 _SOF_MARKERS = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
 _STANDALONE_MARKERS = frozenset({0x01, *range(0xD0, 0xD8)})
-_C2PA_MARKERS = (b"jumb", b"c2pa")
+_C2PA_LABEL = b"c2pa"
+_ANIMATION_HEADER_BYTES = 16
 _TAG_MAKE, _TAG_MODEL, _TAG_SOFTWARE = 0x010F, 0x0110, 0x0131
 _MAX_IFD_ENTRIES = 512
 _SCREEN_SIZES = frozenset(
@@ -54,7 +56,9 @@ class _Found:
     width: int = 0
     height: int = 0
     exif: list[bytes] = field(default_factory=list)
-    software: list[str] = field(default_factory=list)
+    software: str | None = None
+    text_bytes_left: int = MAX_TEXT_BYTES
+    compressed_chunks_left: int = MAX_COMPRESSED_TEXT_CHUNKS
     xmp: bool = False
     c2pa: bool = False
 
@@ -63,40 +67,72 @@ def _corrupt(detail: str) -> ScreenshotError:
     return ScreenshotError("corrupt_image", f"The image file is damaged or incomplete: {detail}.")
 
 
-def _has_c2pa(data: bytes) -> bool:
-    return any(marker in data for marker in _C2PA_MARKERS)
+def _check_pixels(width: int, height: int) -> None:
+    if width * height > MAX_DECODED_PIXELS:
+        raise ScreenshotError(
+            "image_too_large", f"The image has more than {MAX_DECODED_PIXELS // 1_000_000} million pixels."
+        )
 
 
-def _inflate(data: bytes) -> bytes:
+def _has_c2pa(box: bytes) -> bool:
+    if box[4:8] != b"jumb":
+        return False
+    start = 16 if box[:4] == b"\x00\x00\x00\x01" else 8
+    if box[start + 4 : start + 8] != b"jumd":
+        return False
+    content_type = box[start + 8 : start + 24]
+    label = box[start + 25 : start + 30]
+    return content_type.startswith(_C2PA_LABEL) or label == _C2PA_LABEL + b"\x00"
+
+
+def _inflate(data: bytes, limit: int) -> bytes | None:
     try:
-        return zlib.decompressobj().decompress(data, MAX_TEXT_CHUNK_BYTES)
+        return zlib.decompressobj().decompress(data, limit)
     except zlib.error:
+        return None
+
+
+def _software_text(found: _Found, value: bytes, compressed: bool) -> bytes:
+    if found.text_bytes_left <= 0:
         return b""
+    if not compressed:
+        shown = value[: found.text_bytes_left]
+    elif found.compressed_chunks_left <= 0:
+        return b""
+    else:
+        found.compressed_chunks_left -= 1
+        inflated = _inflate(value, found.text_bytes_left)
+        if inflated is None:
+            found.text_bytes_left = 0
+            return b""
+        shown = inflated
+    found.text_bytes_left -= len(shown)
+    return shown
 
 
-def _png_text(kind: bytes, data: bytes) -> tuple[bytes, str]:
+def _note_png_text(found: _Found, kind: bytes, data: bytes) -> None:
     keyword, _, rest = data.partition(b"\x00")
-    if kind == b"tEXt":
-        return keyword, rest[:MAX_TEXT_CHUNK_BYTES].decode("latin-1")
-    if kind == b"zTXt":
-        return keyword, _inflate(rest[1:]).decode("latin-1")
-    compressed = rest[:1] == b"\x01"
-    value = rest[2:].partition(b"\x00")[2].partition(b"\x00")[2]
-    shown = _inflate(value) if compressed else value[:MAX_TEXT_CHUNK_BYTES]
-    return keyword, shown.decode("utf-8", errors="replace")
+    if keyword == b"XML:com.adobe.xmp":
+        found.xmp = True
+    if keyword.lower() != b"software" or found.software is not None:
+        return
+    if kind == b"iTXt":
+        value = rest[2:].partition(b"\x00")[2].partition(b"\x00")[2]
+        shown = _software_text(found, value, rest[:1] == b"\x01").decode("utf-8", errors="replace")
+    elif kind == b"zTXt":
+        shown = _software_text(found, rest[1:], True).decode("latin-1")
+    else:
+        shown = _software_text(found, rest, False).decode("latin-1")
+    found.software = clean_line(shown, MAX_DETAIL_CHARS)
 
 
 def _note_png_chunk(found: _Found, kind: bytes, data: bytes) -> None:
     if kind == b"eXIf":
         found.exif.append(data)
     elif kind == b"caBX":
-        found.c2pa = True
+        found.c2pa = found.c2pa or _has_c2pa(data)
     elif kind in (b"tEXt", b"zTXt", b"iTXt"):
-        keyword, value = _png_text(kind, data)
-        if keyword.lower() == b"software":
-            found.software.append(value)
-        elif keyword == b"XML:com.adobe.xmp":
-            found.xmp = True
+        _note_png_text(found, kind, data)
 
 
 def _parse_png(raw: bytes) -> _Found:
@@ -116,7 +152,9 @@ def _parse_png(raw: bytes) -> _Found:
                 raise _corrupt("the PNG header is missing")
             found.width, found.height = struct.unpack_from(">II", data)
             first = False
-        has_pixels = has_pixels or kind == b"IDAT"
+        elif kind == b"IHDR":
+            raise _corrupt("the PNG header is repeated")
+        has_pixels = has_pixels or (kind == b"IDAT" and length > 0)
         if kind == b"IEND":
             if not has_pixels:
                 raise _corrupt("the PNG holds no image data")
@@ -131,12 +169,15 @@ def _note_jpeg_segment(found: _Found, marker: int, data: bytes) -> None:
         found.exif.append(data[len(EXIF_HEADER) :])
     elif marker == 0xE1 and data.startswith(XMP_HEADER):
         found.xmp = True
-    elif marker == 0xEB and _has_c2pa(data):
+    elif marker == 0xEB and data.startswith(b"JP") and _has_c2pa(data[8:]):
         found.c2pa = True
-    elif marker in _SOF_MARKERS and not found.width:
+    elif marker in _SOF_MARKERS:
         if len(data) < 6:
             raise _corrupt("the JPEG frame header is too short")
-        found.height, found.width = struct.unpack_from(">HH", data, 1)
+        height, width = struct.unpack_from(">HH", data, 1)
+        _check_pixels(width, height)
+        if not found.width:
+            found.width, found.height = width, height
 
 
 def _parse_jpeg(raw: bytes) -> _Found:
@@ -161,8 +202,11 @@ def _parse_jpeg(raw: bytes) -> _Found:
         if marker == 0xDA:
             if not found.width:
                 raise _corrupt("the JPEG frame header is missing")
-            if raw.find(b"\xff\xd9", end) < 0:
+            stop = raw.find(b"\xff\xd9", end)
+            if stop < 0:
                 raise _corrupt("the JPEG has no end marker")
+            if stop == end:
+                raise _corrupt("the JPEG holds no image data")
             return found
         _note_jpeg_segment(found, marker, raw[position + 4 : end])
         position = end
@@ -179,6 +223,21 @@ def _webp_frame_size(kind: bytes, data: bytes) -> tuple[int, int]:
         raise _corrupt("the WebP frame header is not valid")
     (bits,) = struct.unpack_from("<I", data, 1)
     return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+
+
+def _animation_frame_has_pixels(data: bytes) -> bool:
+    position = _ANIMATION_HEADER_BYTES
+    while position + 8 <= len(data):
+        kind = data[position : position + 4]
+        (length,) = struct.unpack_from("<I", data, position + 4)
+        end = position + 8 + length
+        if end > len(data):
+            raise _corrupt("a WebP animation frame is cut off")
+        if kind in (b"VP8 ", b"VP8L"):
+            _check_pixels(*_webp_frame_size(kind, data[position + 8 : end]))
+            return True
+        position = end + (length & 1)
+    return False
 
 
 def _parse_webp(raw: bytes) -> _Found:
@@ -201,17 +260,18 @@ def _parse_webp(raw: bytes) -> _Found:
             found.height = int.from_bytes(data[7:10], "little") + 1
         elif kind in (b"VP8 ", b"VP8L"):
             size = _webp_frame_size(kind, data)
+            _check_pixels(*size)
             has_pixels = True
             if not found.width:
                 found.width, found.height = size
         elif kind == b"ANMF":
-            has_pixels = True
+            has_pixels = _animation_frame_has_pixels(data) or has_pixels
         elif kind == b"EXIF":
             found.exif.append(data.removeprefix(EXIF_HEADER))
         elif kind == b"XMP ":
             found.xmp = True
         elif kind == b"C2PA":
-            found.c2pa = True
+            found.c2pa = found.c2pa or _has_c2pa(data)
         position = end + (length & 1)
     if not has_pixels:
         raise _corrupt("the WebP holds no image data")
@@ -313,13 +373,12 @@ def inspect_image_bytes(raw_bytes: bytes, declared_mime: str | None = None) -> I
         raise _corrupt("a header is cut off") from None
     if found.width < 1 or found.height < 1:
         raise _corrupt("the image size is zero")
+    _check_pixels(found.width, found.height)
     tags: dict[int, str] = {}
     for block in found.exif:
         tags = {**_exif_text(block), **tags}
     camera = _TAG_MAKE in tags or _TAG_MODEL in tags
-    software = next(
-        (shown for text in [tags.get(_TAG_SOFTWARE), *found.software] if (shown := clean_line(text, MAX_DETAIL_CHARS))), None
-    )
+    software = clean_line(tags.get(_TAG_SOFTWARE), MAX_DETAIL_CHARS) or found.software
     declared = _normalize_mime(declared_mime)
     return ImageInspection(
         container_format=container,

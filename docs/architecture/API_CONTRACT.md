@@ -258,7 +258,7 @@ It never says whether an image shows what it appears to show. Every response car
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `image_base64` | string | yes | Plain base64, without a `data:` prefix. PNG, JPEG or WebP, up to 10 MB decoded. |
+| `image_base64` | string | yes | Plain base64, without a `data:` prefix. PNG, JPEG or WebP, up to 10 MB decoded and 40 million pixels. |
 | `declared_mime` | string/null | no | Compared with the detected format. |
 | `ocr_text` | string/null | no | Up to 200,000 characters. |
 | `vlm_post` | object/null | no | A vision model's reading. Same fields as `extracted_post` below; only `body_text` is required. |
@@ -276,23 +276,23 @@ Response (`lumen.ingest.screenshot.v1`, `mode: "screenshot_ingest"`): `already_s
 | `image_sha256`, `byte_size`, `width`, `height`, `container_format` | Read from the file. |
 | `declared_mime`, `mime_mismatch` | The declared type, and whether it differs from the detected one. |
 | `perceptual_hash` | `dhash:` plus 16 hex characters if Pillow is installed and can decode the image. Otherwise `byteband:`, a fingerprint of the file's bytes that only helps to spot the same file. |
-| `has_exif`, `exif_software` | Whether there is an EXIF block, and a software name from EXIF or from PNG text. |
-| `c2pa_present`, `c2pa_note` | Whether a Content Credentials block was found. No signature is checked. The note always says: "Absence of Content Credentials (C2PA) is normal and is not evidence of manipulation." |
+| `has_exif`, `exif_software` | Whether there is an EXIF block, and a software name from EXIF or from PNG text. PNG text is unpacked within one 64 KiB budget per file, from at most 64 compressed chunks, and the first usable name is kept. |
+| `c2pa_present`, `c2pa_note` | Whether a metadata box labeled `c2pa` was found. Other JUMBF boxes do not count. No signature is checked. The note always says: "Absence of Content Credentials (C2PA) is normal and is not evidence of manipulation." |
 | `screen_geometry_match` | The size fits a known screen, or a tall phone shape, and EXIF names no camera. |
 | `provenance_class` | `screenshot_of_post`, `screenshot_of_headline`, `screenshot_of_article_excerpt`, `chart_or_graphic` or `unknown_image`, from fixed rules over the text. |
 | `missing_context[]` | `missing_url`, `missing_timestamp`, `headline_only`, `possible_crop`, `missing_full_thread`. `missing_url` means that no link is visible in the image, even if one was supplied with it. |
 | `ocr_vlm_similarity`, `ocr_model_disagreement` | Described below. |
-| `extracted_post` | `platform_guess`, `visible_handle`, `handle_disclosure`, `timestamp_text`, `body_text`, `quoted_post_text`, `link_text`, `truncation_cues`. Null if there is no text. Body and quoted text are shortened to 500 characters. |
+| `extracted_post` | `platform_guess`, `visible_handle`, `handle_disclosure`, `timestamp_text`, `body_text`, `quoted_post_text`, `link_text`, `truncation_cues`. Null if there is no text. Body and quoted text are shortened to 500 characters, so shorter text appears in full. |
 | `signals[]` | `signal_id`, `value`, `explanation` and `limitation` for each signal. |
 | `limitations[]` | Always includes the notice above. |
 
 - `handle_disclosure` is always written by code as `handle shown in image: @X (unverified)`. A value sent by the caller is replaced. A handle is never stored as an author.
-- **Two readings.** With both an OCR text and a model reading, `ocr_vlm_similarity` is the lower of word overlap and word-order similarity, from 0 to 1. Interface lines such as dates and like counts are left out if that matches better. `ocr_model_disagreement` is true below 0.70. It is also true at any similarity if the model reading has a figure the OCR text lacks, if the number of negations differs, or if the handles differ. The report then says: "OCR and vision-model text diverged; inspect original screenshot before trusting extracted quotes."
+- **Two readings.** With both an OCR text and a model reading, `ocr_vlm_similarity` is the lower of word overlap and word-order similarity, from 0 to 1. Interface lines such as dates and like counts are left out if that matches better. `ocr_model_disagreement` is true below 0.70. It is also true at any similarity if a figure appears in only one reading, if the number of negations differs, or if the handles differ. Figures are compared by sign, value, scale and unit, so `$1.5M` and `$1.5B` differ while `$1,000` and `$1000`, or `20%` and `20 percent`, agree. Dates, links and bare counts in interface lines of the OCR text may be missing from the model reading. The report then says: "OCR and vision-model text diverged; inspect original screenshot before trusting extracted quotes."
 - The briefing for a screenshot shows the same notice and limitations. It repeats the divergence warning if any stored report for that document has one.
 
 **Records and replay.** The report is stored as a `screenshot_provenance` record. Ledger events: `screenshot_ingested`, then `document_stored`. An identical request adds nothing, and events missing after an interruption are added next time. The same image and text with a different model reading adds a second report to the same document. The first title and link are kept, and `ignored_details` names any that differ.
 
-Failures are 422 with `code`, `stage` and `message`: `invalid_base64`, `empty_image`, `image_too_large`, `unsupported_image`, `corrupt_image`, `invalid_text`, `no_readable_text` or `text_too_long`. They are recorded as `screenshot_ingest_failed` with the code and size only. A malformed request returns a `detail` list and does not repeat what was sent.
+Failures are 422 with `code`, `stage` and `message`: `invalid_base64`, `empty_image`, `image_too_large`, `unsupported_image`, `corrupt_image`, `invalid_text`, `no_readable_text` or `text_too_long`. `image_too_large` covers both file size and pixel count, and `corrupt_image` includes files without pixel data. They are recorded as `screenshot_ingest_failed` with the code and size only. A malformed request returns a `detail` list and does not repeat what was sent.
 
 ### GET /documents/{document_id}/provenance
 
@@ -762,7 +762,7 @@ Files a challenge to an output or a rule, or a publisher's reply. This is the AP
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `target_kind` | string | yes | `claim`, `evidence_edge`, `coverage_report`, `framing_detection`, `rule_version` or `briefing`. |
-| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version only has to look like `lumen.rules.v0.3`. |
+| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version must be one Lumen uses now (`lumen.rules.v0.2`, `lumen.rules.v0.3`, `lumen.evidence.v0.2`, `lumen.independence.v0.1`, `lumen.matrix.v0.1`, `lumen.framing.v0.2`) or one recorded in the store. |
 | `subject_document_id` | string/null | unless `rule_version` | The document the output belongs to. |
 | `quoted_text` | string | yes | Up to 300 characters. |
 | `failure_mode`, `proposed_correction` | string | yes | Up to 1,000 characters each. |
@@ -779,13 +779,15 @@ Failures are 422: `subject_document_not_found`, `subject_document_required`, `ta
 
 ### GET /challenges
 
-Optional filters: `document_id` and `target_id`. Returns `challenges`, `total` and `limitations`. Each entry has the original `challenge`, its `effective_status` and every entry in `resolutions`, oldest first. The original always shows `status: "open"`; `effective_status` comes from the newest decision. An unknown document returns an empty list.
+Optional filters: `document_id` and `target_id`. Returns `challenges`, `total` and `limitations`. Each entry has the original `challenge`, its `effective_status` and every entry in `resolutions`, oldest first. The original always shows `status: "open"`; `effective_status` comes from the newest decision. An unknown document returns an empty list. The list is not paginated.
 
 ### POST /challenges/{challenge_id}/resolve
 
-Adds a decision. Body: `status` (`accepted`, `partially_accepted`, `rejected_with_reason`, `deferred` or `needs_human_decision`), `reason` (up to 1,000 characters), `resolver_label` (up to 200, not verified) and optional `audit_ref`. Returns the stored decision with `resolution_id`, `challenge_id` and `resolved_at`. 404 `challenge_not_found` if unknown.
+Adds a decision. Body: `status` (`accepted`, `partially_accepted`, `rejected_with_reason`, `deferred` or `needs_human_decision`), `reason` (up to 1,000 characters), `resolver_label` (up to 200, not verified) and optional `audit_ref` and `idempotency_key` (up to 200 each). Returns the stored decision with `resolution_id`, `challenge_id` and `resolved_at`, never the key. 404 `challenge_not_found` if unknown.
 
-Challenges and decisions are stored as separate insert-only records (`challenge`, `challenge_resolution`) with `challenge_submitted` and `challenge_resolved` ledger events. A new decision never changes the challenge or an earlier decision. Repeating the newest decision adds nothing. No challenge or decision changes a claim, a score or a stored result.
+**Safe retries.** Send an `idempotency_key` and repeat it when retrying. The same key on the same challenge returns the decision it first created and adds nothing, even if a different decision came later. A key already used for a different decision is refused with 409 `idempotency_key_reused`. A new key always adds a decision. Without a key, only a repeat of the newest decision is recognized.
+
+Challenges and decisions are stored as separate insert-only records (`challenge`, `challenge_resolution`) with `challenge_submitted` and `challenge_resolved` ledger events. Each record and its event are written in one database transaction. A new decision never changes the challenge or an earlier decision. No challenge or decision changes a claim, a score or a stored result.
 
 ### GET /ledger/verify
 

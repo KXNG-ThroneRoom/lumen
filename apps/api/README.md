@@ -104,6 +104,7 @@ curl -X POST http://127.0.0.1:8000/ingest/screenshot \
 - This makes no network or model calls. For a large image, put the JSON in a file and send it with `-d @file.json`.
 - Send `vlm_post` as well to have the two readings compared. If they differ, the report warns you to inspect the original.
 - The returned `document_id` works with every other document route.
+- Images over 10 MB or 40 million pixels, and files without pixel data, are refused.
 - PNG, JPEG and WebP headers are read without extra packages. If Pillow is installed, it is used only for the picture fingerprint.
 
 ### Challenging an output
@@ -117,6 +118,8 @@ curl -X POST http://127.0.0.1:8000/challenges \
 ```
 
 - Entries are permanent, so leave out personal details.
+- A `rule_version` target must be a version Lumen uses or has recorded.
+- When resolving a challenge, send an `idempotency_key` and repeat it on retry. A late retry then cannot undo a newer decision.
 - Submitter labels are self-described. The process is in `ADVERSARIAL_REVIEW.md`.
 
 ### Choosing a model provider

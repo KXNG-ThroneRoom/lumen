@@ -50,7 +50,6 @@ BUSY_TIMEOUT_MS = 30_000
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
-# Version-1 schema. Frozen: never edit it; add a migration to MIGRATIONS instead.
 SCHEMA_SQL = f"""
 CREATE TABLE IF NOT EXISTS schema_meta (
     key   TEXT PRIMARY KEY,
@@ -115,7 +114,6 @@ WHEN NEW.seq != (SELECT COALESCE(MAX(seq), -1) + 1 FROM ledger_events)
 BEGIN SELECT RAISE(ABORT, 'ledger_events chain violation: bad seq or previous_event_hash'); END;
 """
 
-# Version 2: generic insert-only records (e.g. recorded model calls).
 RECORDS_SQL = """
 CREATE TABLE IF NOT EXISTS records (
     seq        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -138,7 +136,6 @@ BEFORE DELETE ON records
 BEGIN SELECT RAISE(ABORT, 'records is insert-only: DELETE forbidden'); END;
 """
 
-# target version -> SQL that upgrades a database from (target - 1). Additive only.
 MIGRATIONS: dict[int, str] = {2: RECORDS_SQL}
 
 _EVENT_COLUMNS = (
@@ -252,7 +249,6 @@ def default_data_dir() -> Path:
     env = os.environ.get("LUMEN_DATA_DIR")
     if env:
         return Path(env).expanduser()
-    # store.py -> storage -> app -> api -> apps -> <repo root>
     return Path(__file__).resolve().parents[4] / "data" / "local"
 
 
@@ -308,17 +304,12 @@ class Store:
         self._closed = False
         self._initialize()
 
-    # ------------------------------------------------------------------ setup
-
     def _connect(self) -> sqlite3.Connection:
         if self._closed:
             raise StorageError("store is closed")
         conn = getattr(self._local, "conn", None)
         if conn is not None:
             return conn
-        # isolation_level=None: we issue BEGIN/COMMIT ourselves.
-        # check_same_thread=False only so close() can close every connection;
-        # each connection is otherwise used solely by the thread that created it.
         conn = sqlite3.connect(
             self.db_path,
             timeout=BUSY_TIMEOUT_MS / 1000,
@@ -329,16 +320,7 @@ class Store:
         conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA foreign_keys = ON")
-        # INSERT OR REPLACE / REPLACE INTO delete the conflicting row without
-        # firing DELETE triggers unless recursive triggers are on. With this on,
-        # REPLACE on a protected table hits its delete-blocking trigger. An
-        # outside connection can still turn it off; verify_ledger's record_refs
-        # check is what makes replaced record bodies detectable.
         conn.execute("PRAGMA recursive_triggers = ON")
-        # FULL rather than NORMAL: in WAL mode NORMAL may lose the most recent
-        # commits on power loss. An audit ledger whose head hash may already have
-        # been published externally must not silently lose committed events, so
-        # we pay the extra fsync per commit.
         conn.execute("PRAGMA synchronous = FULL")
         self._local.conn = conn
         with self._conn_lock:
@@ -435,8 +417,6 @@ class Store:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
-    # ------------------------------------------------------------------ blobs
-
     def _blob_path(self, sha256_hex: str) -> Path:
         if not isinstance(sha256_hex, str) or not _HEX64.match(sha256_hex):
             raise StorageError("blob key must be 64 lowercase hex characters")
@@ -479,8 +459,6 @@ class Store:
             raise StorageError(f"blob {sha256_hex} failed integrity check")
         return data
 
-    # -------------------------------------------------------------- documents
-
     def save_document(self, doc: StoredDocument) -> None:
         if not _HEX64.match(doc.raw_sha256):
             raise StorageError("raw_sha256 must be 64 lowercase hex characters")
@@ -498,7 +476,7 @@ class Store:
         _canonical(doc.metadata, "document metadata")
         try:
             content = _canonical(doc.model_dump(mode="json"), "document")
-        except Exception as exc:  # pydantic serialization errors
+        except Exception as exc:
             if isinstance(exc, StorageError):
                 raise
             raise StorageError(f"document is not JSON-serializable: {type(exc).__name__}") from None
@@ -531,8 +509,6 @@ class Store:
         if row is None:
             return None
         return StoredDocument.model_validate_json(row["content_json"])
-
-    # ---------------------------------------------------------------- records
 
     def put_record(
         self,
@@ -576,6 +552,71 @@ class Store:
             conn.execute("ROLLBACK")
             raise
 
+    def put_record_with_event(
+        self,
+        kind: str,
+        record_id: str,
+        body: dict[str, Any],
+        *,
+        subject_id: str | None,
+        operation: str,
+        reason: str,
+        event_subject_id: str,
+        details: dict[str, Any],
+        actor_type: str = "system",
+        actor_id: str = "lumen.pipeline",
+    ) -> dict[str, Any]:
+        if not all(isinstance(value, str) and value for value in (kind, record_id, operation, event_subject_id)):
+            raise StorageError("record kind, record_id, operation and event_subject_id must be non-empty strings")
+        if not isinstance(body, dict):
+            raise StorageError("record body must be a dict")
+        body_json = _canonical(body, "record body")
+
+        conn = self._connect()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = conn.execute(
+                "SELECT body_json, subject_id FROM records WHERE kind = ? AND record_id = ?", (kind, record_id)
+            ).fetchone()
+            if row is None:
+                conn.execute(
+                    "INSERT INTO records (kind, record_id, subject_id, created_at, body_json)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (kind, record_id, subject_id, format_timestamp(datetime.now(timezone.utc)), body_json),
+                )
+            elif row["subject_id"] != subject_id:
+                raise StorageError(f"record {kind}/{record_id} already exists for another subject")
+            else:
+                body_json = row["body_json"]
+            logged = conn.execute(
+                "SELECT metadata_json FROM ledger_events WHERE subject_id = ? AND operation = ?",
+                (event_subject_id, operation),
+            ).fetchall()
+            if not any(json.loads(item["metadata_json"]).get("entry_id") == record_id for item in logged):
+                digest = sha256(body_json.encode("utf-8")).hexdigest()
+                self._insert_event(
+                    conn,
+                    operation=operation,
+                    reason=reason,
+                    input_payload={"entry_id": record_id},
+                    output_payload=json.loads(body_json),
+                    subject_id=event_subject_id,
+                    metadata={
+                        **details,
+                        "entry_id": record_id,
+                        "record_refs": [{"kind": kind, "record_id": record_id, "sha256": digest}],
+                    },
+                    actor_type=actor_type,
+                    actor_id=actor_id,
+                    model_version="none",
+                    prompt_hash="none",
+                )
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        return json.loads(body_json)
+
     def record_sha256(self, kind: str, record_id: str) -> str | None:
         """sha256 hex of the stored canonical body, or None if the record does not exist."""
 
@@ -612,8 +653,6 @@ class Store:
                 (kind, subject_id),
             ).fetchall()
         return [json.loads(row["body_json"]) for row in rows]
-
-    # ----------------------------------------------------------------- ledger
 
     @staticmethod
     def _head_fields(conn: sqlite3.Connection) -> dict[str, Any] | None:
@@ -694,7 +733,7 @@ class Store:
         conn = self._connect()
         conn.execute("BEGIN IMMEDIATE")
         try:
-            if self._head_fields(conn) is None:  # e.g. a DB created outside this class
+            if self._head_fields(conn) is None:
                 self._insert_event(
                     conn,
                     operation="genesis",
@@ -758,7 +797,7 @@ class Store:
             try:
                 metadata = json.loads(row["metadata_json"])
             except (ValueError, TypeError):
-                continue  # already reported as malformed
+                continue
             errors.extend(_check_record_refs(row["seq"], metadata, lookup))
         return errors
 

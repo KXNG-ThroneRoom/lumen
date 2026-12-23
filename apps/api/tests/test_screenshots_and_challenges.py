@@ -11,6 +11,7 @@ import time
 import tokenize
 import types
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
 
@@ -45,8 +46,8 @@ from app.screenshots import (
     ingest_screenshot,
     inspect_image_bytes,
 )
-from app.screenshots import extract
-from app.screenshots.cues import read_post, text_similarity, truncation_cues
+from app.screenshots import extract, provenance
+from app.screenshots.cues import changed_figures_or_negation, content_text, read_post, text_similarity, truncation_cues
 from app.screenshots.provenance import matches_screen_geometry
 from app.storage import Store, StorageError, manual_text_document_id, screenshot_document_id
 
@@ -111,6 +112,16 @@ def jpeg(size: tuple[int, int] = PHONE, *extra: bytes, frame: int = 0xC0) -> byt
 
 
 EXIF_SEGMENT = segment(0xE1, b"Exif\x00\x00" + tiff({0x0131: "Picture Tool 9"}))
+
+
+def jumbf(content_type: bytes, label: bytes, payload: bytes = b"") -> bytes:
+    description = b"jumd" + content_type.ljust(16, b"\x00") + b"\x03" + label + b"\x00"
+    inner = struct.pack(">I", len(description) + 4) + description + payload
+    return struct.pack(">I", len(inner) + 8) + b"jumb" + inner
+
+
+MANIFEST = jumbf(b"c2pa\x00\x11\x00\x10\x80\x00\x00\xaa\x00\x38\x9b\x71", b"c2pa")
+GENERIC_BOX = jumbf(b"json\x00\x11\x00\x10\x80\x00\x00\xaa\x00\x38\x9b\x71", b"notes", b'{"text": "c2pa jumb"}')
 C2PA_SEGMENT = segment(0xEB, b"JP\x00\x01\x00\x00\x00\x01" + struct.pack(">I", 40) + b"jumb" + b"\x00\x00\x00\x19jumdc2pa" + b"\x00" * 16)
 
 
@@ -232,9 +243,9 @@ def test_missing_content_credentials_are_called_normal(store, raw):
 def test_png_and_webp_metadata_blocks():
     exif = tiff({0x0131: "Kit"}, order=">")
     xmp = b"XML:com.adobe.xmp\x00\x00\x00\x00\x00<x/>"
-    found = inspect_image_bytes(png((40, 40), (b"eXIf", exif), (b"iTXt", xmp), (b"caBX", b"\x00\x00\x00\x08jumb")))
+    found = inspect_image_bytes(png((40, 40), (b"eXIf", exif), (b"iTXt", xmp), (b"caBX", MANIFEST)))
     assert (found.has_exif, found.exif_software, found.has_xmp, found.c2pa_present) == (True, "Kit", True, True)
-    found = inspect_image_bytes(webp((40, 40), (b"EXIF", exif), (b"XMP ", b"<x/>"), (b"C2PA", b"jumb")))
+    found = inspect_image_bytes(webp((40, 40), (b"EXIF", exif), (b"XMP ", b"<x/>"), (b"C2PA", MANIFEST)))
     assert (found.has_exif, found.exif_software, found.has_xmp, found.c2pa_present) == (True, "Kit", True, True)
 
 
@@ -261,6 +272,124 @@ def test_compressed_metadata_cannot_expand_without_limit():
     bomb = zlib.compress(b"A" * 20_000_000)
     found = inspect_image_bytes(png((40, 40), (b"zTXt", b"Software\x00\x00" + bomb)))
     assert len(found.exif_software) <= 200
+
+
+@pytest.mark.parametrize("filler", [b" ", b"A"], ids=["blank", "text"])
+def test_many_compressed_chunks_share_one_budget(monkeypatch, filler):
+    sizes, original = [], provenance._inflate
+
+    def counted(data, limit):
+        shown = original(data, limit)
+        sizes.append(len(shown))
+        return shown
+
+    monkeypatch.setattr(provenance, "_inflate", counted)
+    bomb = (b"zTXt", b"Software\x00\x00" + zlib.compress(filler * 5_000_000))
+    raw = png((40, 40), *[bomb] * 300)
+    started = time.perf_counter()
+    found = inspect_image_bytes(raw)
+    assert time.perf_counter() - started < 1
+    assert sum(sizes) <= 64 * 1024 and len(sizes) == 1
+    assert found.exif_software == (None if filler == b" " else "A" * 200)
+
+
+def test_compressed_chunk_count_is_capped(monkeypatch):
+    calls, original = [], provenance._inflate
+    monkeypatch.setattr(provenance, "_inflate", lambda data, limit: calls.append(limit) or original(data, limit))
+    blank = (b"zTXt", b"Software\x00\x00" + zlib.compress(b" "))
+    named = (b"zTXt", b"Software\x00\x00" + zlib.compress(b"Snip Tool"))
+    assert inspect_image_bytes(png((40, 40), *[blank] * 300, named)).exif_software is None
+    assert len(calls) == provenance.MAX_COMPRESSED_TEXT_CHUNKS == 64
+
+
+def test_only_the_first_usable_software_name_is_kept(monkeypatch):
+    seen, original = [], provenance._software_text
+    monkeypatch.setattr(provenance, "_software_text", lambda *given: seen.append(given) or original(*given))
+    chunks = [(b"tEXt", b"Software\x00  "), *[(b"tEXt", b"Software\x00Tool %d" % number) for number in range(5000)]]
+    assert inspect_image_bytes(png((40, 40), *chunks)).exif_software == "Tool 0"
+    assert len(seen) == 2
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        png((40, 40), (b"caBX", GENERIC_BOX)),
+        jpeg((16, 16), segment(0xEB, b"JP\x00\x01\x00\x00\x00\x01" + GENERIC_BOX)),
+        webp((16, 16), (b"C2PA", GENERIC_BOX)),
+        png((40, 40), (b"caBX", b"\x00\x00\x00\x08jumb")),
+    ],
+    ids=["png", "jpeg", "webp", "bare"],
+)
+def test_generic_metadata_boxes_are_not_content_credentials(raw):
+    assert not inspect_image_bytes(raw).c2pa_present
+
+
+def test_labeled_manifest_boxes_are_content_credentials():
+    extended = b"\x00\x00\x00\x01jumb" + struct.pack(">Q", len(MANIFEST) + 8) + MANIFEST[8:]
+    for box in (MANIFEST, extended, jumbf(b"", b"c2pa")):
+        assert inspect_image_bytes(jpeg((16, 16), segment(0xEB, b"JP\x00\x01\x00\x00\x00\x01" + box))).c2pa_present
+
+
+def huge_png() -> bytes:
+    header = struct.pack(">IIBBBBB", 10_000, 4_001, 8, 0, 0, 0, 0)
+    chunks = [(b"IHDR", header), (b"IDAT", zlib.compress(b"\x00")), (b"IEND", b"")]
+    return b"\x89PNG\r\n\x1a\n" + b"".join(png_chunk(kind, data) for kind, data in chunks)
+
+
+def riff(*chunks: tuple[bytes, bytes]) -> bytes:
+    content = b"WEBP" + b"".join(webp_chunk(kind, data) for kind, data in chunks)
+    return b"RIFF" + struct.pack("<I", len(content)) + content
+
+
+CANVAS = (b"VP8X", bytes(4) + b"\x0f\x00\x00" * 2)
+BIG_FRAME = b"\x00\x00\x00\x9d\x01\x2a" + struct.pack("<HH", 16_000, 16_000)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        huge_png(),
+        jpeg((16, 16), segment(0xC0, struct.pack(">BHHB", 8, 65_000, 65_000, 1) + b"\x01\x11\x00")),
+        riff((b"VP8 ", BIG_FRAME)),
+        riff(CANVAS, (b"VP8 ", BIG_FRAME)),
+        riff(CANVAS, (b"ANMF", bytes(16) + webp_chunk(b"VP8 ", BIG_FRAME))),
+    ],
+    ids=["png", "jpeg", "webp", "webp_canvas", "webp_animation"],
+)
+def test_too_many_pixels_are_refused_before_any_other_work(store, client, monkeypatch, raw):
+    def unexpected(*given):
+        raise AssertionError("work ran on an oversized image")
+
+    monkeypatch.setattr(provenance, "dhash_hex", unexpected)
+    with pytest.raises(ScreenshotError) as caught:
+        ingest_screenshot(raw, None, store, ocr_extractor=unexpected, vlm_extractor=unexpected)
+    assert caught.value.code == "image_too_large"
+    answer = client.post("/ingest/screenshot", json=payload(raw))
+    assert answer.status_code == 422 and answer.json()["detail"]["code"] == "image_too_large"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"\x89PNG\r\n\x1a\n" + b"".join(
+            png_chunk(kind, data)
+            for kind, data in [(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 0, 0, 0, 0)), (b"IDAT", b""), (b"IEND", b"")]
+        ),
+        riff(CANVAS, (b"ANMF", b"")),
+        riff(CANVAS, (b"ANMF", bytes(16))),
+        jpeg((16, 16)).partition(b"\xff\xda")[0] + segment(0xDA, b"\x01\x01\x00\x00\x3f\x00") + b"\xff\xd9",
+    ],
+    ids=["png", "webp_empty_frame", "webp_header_only", "jpeg"],
+)
+def test_files_without_pixel_data_are_refused(client, raw):
+    answer = client.post("/ingest/screenshot", json=payload(raw))
+    assert answer.status_code == 422 and answer.json()["detail"]["code"] == "corrupt_image"
+
+
+def test_animated_webp_with_a_frame_is_accepted():
+    frame = b"\x00\x00\x00\x9d\x01\x2a" + struct.pack("<HH", 16, 16)
+    found = inspect_image_bytes(riff(CANVAS, (b"ANMF", bytes(16) + webp_chunk(b"VP8 ", frame))))
+    assert (found.width, found.height) == (16, 16)
 
 
 @pytest.mark.parametrize("block", [b"", b"II", b"II*\x00\xff\xff\xff\xff", b"MM\x00*\x00\x00\x00\x08\xff\xff", b"junkjunkjunk"])
@@ -488,6 +617,58 @@ def test_diverging_readings_are_disclosed(store, ocr, vlm):
     assert OCR_MODEL_DISAGREEMENT_WARNING in build_document_briefing(document.document_id, store).limitations
 
 
+SENTENCE = "The harbor authority said on Friday that repairs to the ferry terminal would cost {} in total this year."
+
+
+@pytest.mark.parametrize("frame", ["{}", SENTENCE], ids=["alone", "sentence"])
+@pytest.mark.parametrize(
+    ("ocr", "vlm"),
+    [
+        ("$1.5M", "$1.5B"),
+        ("1.5 million", "1.5 billion"),
+        ("500 dollars", "dollars"),
+        ("dollars", "500 dollars"),
+        ("-5%", "5%"),
+        ("\u22125%", "+5%"),
+        ("$500", "\u20ac500"),
+        ("20%", "20"),
+        ("1,5", "15"),
+        ("5 percent", "5 percentage points"),
+        ("12 of 12", "12"),
+    ],
+)
+def test_changed_figures_are_disclosed_in_both_directions(store, frame, ocr, vlm):
+    assert read(store, frame.format(ocr), post(frame.format(vlm))).ocr_model_disagreement
+    assert read(store, frame.format(vlm), post(frame.format(ocr))).ocr_model_disagreement
+
+
+@pytest.mark.parametrize(
+    ("ocr", "vlm"),
+    [
+        ("$1,000", "$1000"),
+        ("20%", "20 percent"),
+        ("$1.5M", "$1.5 million"),
+        ("$1.5bn", "1.5 billion dollars"),
+        ("40k", "40,000"),
+        ("$5.00", "US$5"),
+        ("1.5\nmillion", "1.5 million"),
+        ("-5%", "\u22125%"),
+        ("\u00a35m", "5 million pounds"),
+    ],
+)
+def test_the_same_figure_written_differently_agrees(store, ocr, vlm):
+    for first, second in ((ocr, vlm), (vlm, ocr)):
+        assert not read(store, SENTENCE.format(first), post(SENTENCE.format(second))).ocr_model_disagreement
+
+
+def test_interface_counts_are_not_missing_figures(store):
+    seen = f"9:41\n@jane_99 \u00b7 2h\n{BODY}\n3:45 PM \u00b7 Jan 5, 2026\n12K Likes 300 Reposts\n45"
+    assert not changed_figures_or_negation(seen, post(BODY))
+    assert changed_figures_or_negation(f"$1.5B\n{BODY}", post(BODY))
+    assert not changed_figures_or_negation(f"{BODY}\nIt cost $5M.", post(BODY, quoted_post_text="It cost $5 million."))
+    assert changed_figures_or_negation(f"{BODY}\nIt cost $5M.", post(BODY, quoted_post_text="It cost $5 billion."))
+
+
 def test_a_later_clean_reading_does_not_hide_a_disagreement(store, client):
     vlm = post("A storm sank three fishing boats near the old lighthouse.")
     first, _ = ingest_screenshot(SMALL, None, store, ocr_text=BODY, vlm_post=vlm)
@@ -610,6 +791,23 @@ def test_hostile_text_is_read_quickly():
         found = read_post(text)
         extract._read(text, found)
         assert time.perf_counter() - started < 5
+
+
+def test_a_long_run_of_digits_is_read_in_linear_time():
+    started = time.perf_counter()
+    assert content_text("1" * 199_999 + "x")
+    assert time.perf_counter() - started < 0.1
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["1" * 199_999 + "x", "\u2026" + " " * 199_000 + "x", "by" + " " * 199_000 + "(@a", "a\n" + " \n" * 95_000 + "b"],
+    ids=["digits", "ellipsis", "credit", "blank_lines"],
+)
+def test_long_runs_do_not_slow_the_whole_reading(text):
+    started = time.perf_counter()
+    extract._read(text, read_post(text))
+    assert time.perf_counter() - started < 5
 
 
 def test_screenshot_flows_through_every_stage(store, client):
@@ -744,16 +942,89 @@ def test_repeated_entries_are_not_duplicated(store, client, subject):
     assert len(store.events()) == before
 
 
-def test_interrupted_challenge_events_are_added_later(store, monkeypatch, subject):
-    submission = ChallengeSubmission(**packet(subject))
+def test_an_interrupted_challenge_leaves_nothing_behind(store, monkeypatch, subject):
+    submission, before = ChallengeSubmission(**packet(subject)), len(store.events())
     with monkeypatch.context() as patch:
-        patch.setattr(store, "append_event", lambda **details: (_ for _ in ()).throw(RuntimeError("stopped")))
+        patch.setattr(store, "_insert_event", lambda *given, **details: (_ for _ in ()).throw(RuntimeError("stopped")))
         with pytest.raises(RuntimeError):
             submit_challenge(submission, store)
+    assert list_challenges(store) == [] and len(store.events()) == before
+    record = submit_challenge(submission, store)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_insert_event", lambda *given, **details: (_ for _ in ()).throw(RuntimeError("stopped")))
+        with pytest.raises(RuntimeError):
+            resolve_challenge(record.challenge_id, ResolutionRequest(**decision()), store)
+    assert store.list_records("challenge_resolution") == [] and store.verify_ledger().valid
+
+
+def test_interrupted_challenge_events_are_added_later(store, subject):
+    content = packet(subject, submitted_by_label="auditor", audit_ref=None)
+    body = {**content, "challenge_id": "chal-0123456789abcdef", "status": "open", "created_at": "2026-01-05T00:00:00Z"}
+    store.put_record("challenge", body["challenge_id"], body, subject_id=subject)
     (view,) = list_challenges(store)
     resolve_challenge(view.challenge.challenge_id, ResolutionRequest(**decision()), store)
     assert operations(store, subject)[-2:] == ["challenge_submitted", "challenge_resolved"]
     assert store.verify_ledger().valid
+
+
+def test_a_late_retry_with_a_key_does_not_undo_a_newer_decision(store, client, subject):
+    challenge_id = client.post("/challenges", json=packet(subject)).json()["challenge_id"]
+    url = f"/challenges/{challenge_id}/resolve"
+    first = client.post(url, json={**decision("accepted"), "idempotency_key": "retry-1"})
+    assert first.status_code == 200 and "idempotency_key" not in first.json()
+    second = client.post(url, json=decision("rejected_with_reason")).json()
+    before = len(store.events())
+    again = client.post(url, json={**decision("accepted"), "idempotency_key": "retry-1"})
+    assert again.status_code == 200 and again.json() == first.json()
+    (view,) = client.get("/challenges").json()["challenges"]
+    assert view["effective_status"] == "rejected_with_reason"
+    assert view["resolutions"] == [first.json(), second] and len(store.events()) == before
+    changed = client.post(url, json={**decision("accepted"), "idempotency_key": "retry-2"}).json()
+    assert changed["resolution_id"] != first.json()["resolution_id"]
+    assert client.get("/challenges").json()["challenges"][0]["effective_status"] == "accepted"
+    assert store.verify_ledger().valid
+
+
+def test_a_key_cannot_be_reused_for_another_decision(store, client):
+    first, other = (client.post("/challenges", json=packet(severity=level)).json()["challenge_id"] for level in ("low", "high"))
+    body = {**decision("accepted"), "idempotency_key": "one"}
+    assert client.post(f"/challenges/{first}/resolve", json=body).status_code == 200
+    refused = client.post(f"/challenges/{first}/resolve", json={**body, "status": "deferred"})
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "idempotency_key_reused"
+    assert client.post(f"/challenges/{other}/resolve", json={**body, "status": "deferred"}).status_code == 200
+    assert len(store.list_records("challenge_resolution")) == 2
+
+
+@pytest.mark.parametrize("key", [None, "same"], ids=["no_key", "key"])
+def test_separate_connections_never_duplicate_an_entry(tmp_path, key):
+    submission = ChallengeSubmission(**packet())
+    request = ResolutionRequest(**decision(), idempotency_key=key)
+
+    def work(number: int) -> tuple[str, str]:
+        with Store(tmp_path / "shared") as opened:
+            record = submit_challenge(submission, opened)
+            return record.challenge_id, resolve_challenge(record.challenge_id, request, opened).resolution_id
+
+    with Store(tmp_path / "shared") as opened:
+        with ThreadPoolExecutor(8) as pool:
+            assert len(set(pool.map(work, range(24)))) == 1
+        found = [event.operation for event in opened.events() if event.operation.startswith("challenge")]
+        assert found == ["challenge_submitted", "challenge_resolved"]
+        assert len(opened.list_records("challenge_resolution")) == 1 and opened.verify_ledger().valid
+
+
+def test_rule_versions_must_exist(store, client):
+    current = [
+        "lumen.rules.v0.2", "lumen.rules.v0.3", "lumen.evidence.v0.2", "lumen.independence.v0.1", "lumen.matrix.v0.1",
+        "lumen.framing.v0.2",
+    ]
+    for version in current:
+        assert client.post("/challenges", json=packet(target_id=version)).status_code == 200, version
+    for version in ("lumen.nonexistent.v9999", "lumen.framing.v0.1", "lumen.rules.v0.33", "LUMEN.RULES.V0.3"):
+        refused = client.post("/challenges", json=packet(target_id=version, rule_version_referenced=version))
+        assert refused.status_code == 422 and refused.json()["detail"]["code"] == "target_not_found"
+    store.put_record("framing_run", "old-run", {"rule_version": "lumen.framing.v0.1"})
+    assert client.post("/challenges", json=packet(target_id="lumen.framing.v0.1")).status_code == 200
 
 
 def test_stored_challenges_cannot_be_changed(store, subject):
@@ -823,8 +1094,11 @@ def test_unknown_challenges_and_invalid_decisions(store, client):
 
 
 def test_new_code_carries_no_comments_or_docstrings():
-    for path in [*(APP / "screenshots").glob("*.py"), *(APP / "challenges").glob("*.py"), Path(__file__)]:
+    new = [*(APP / "screenshots").glob("*.py"), *(APP / "challenges").glob("*.py"), Path(__file__)]
+    for path in [*new, APP / "main.py", APP / "storage" / "store.py"]:
         source = path.read_text(encoding="utf-8")
         assert not [item for item in tokenize.generate_tokens(io.StringIO(source).readline) if item.type == tokenize.COMMENT]
+    for path in new:
+        source = path.read_text(encoding="utf-8")
         nodes = [node for node in ast.walk(ast.parse(source)) if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef))]
         assert not any(ast.get_docstring(node) for node in nodes)

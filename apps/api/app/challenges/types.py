@@ -97,14 +97,18 @@ class ChallengeRecord(ChallengeSubmission):
     created_at: datetime
 
 
-class ResolutionRequest(_Strict):
+class _Decision(_Strict):
     status: ResolvedStatus
     reason: Explanation
     resolver_label: Reference
     audit_ref: Reference | None = None
 
 
-class ChallengeResolution(ResolutionRequest):
+class ResolutionRequest(_Decision):
+    idempotency_key: Reference | None = None
+
+
+class ChallengeResolution(_Decision):
     resolution_id: str
     challenge_id: str
     resolved_at: datetime

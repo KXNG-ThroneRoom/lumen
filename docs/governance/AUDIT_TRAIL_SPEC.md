@@ -113,3 +113,13 @@ Governance changes must create audit events or release notes documenting:
 ## Limitations
 
 MVP audit trails are local and tamper-evident, not tamper-proof. A local attacker with filesystem access can modify files; verification detects inconsistent chains but cannot prevent deletion or replacement without external anchoring.
+
+## Persistent store design
+
+Reasons behind settings in `apps/api/app/storage/store.py`:
+
+- **The version 1 schema is frozen.** Schema changes are additive migrations, each moving a database up one version.
+- **Transactions are explicit.** Each thread has its own connection. Connections allow cross-thread use only so that closing the store can close them all.
+- **Recursive triggers are on.** Otherwise `REPLACE` would remove a protected row without firing the trigger that blocks deletion. An outside connection can turn this off, and the `record_refs` check in ledger verification then detects a changed record.
+- **Synchronous mode is `FULL`.** In WAL mode, `NORMAL` can lose the newest commits in a power failure. A ledger whose latest hash may already be published must not lose committed events, so each commit pays for an extra disk sync.
+- **A record and its event can be written together.** `put_record_with_event` inserts both in one `BEGIN IMMEDIATE` transaction, keeps the first record if the ID exists, and adds the event only if it is missing.

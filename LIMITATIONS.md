@@ -106,10 +106,11 @@ Related references:
 - **Missing Content Credentials (C2PA) mean nothing.** Most images have none. When a marker is found, its signature is not checked.
 - **A visible handle is not an identity.** It is always labeled "handle shown in image: @X (unverified)".
 - **Lumen does not read the image itself.** The text comes from the caller's OCR tool or vision model and is not compared with the pixels.
-- **Two readings can share a mistake.** The comparison catches different wording, figures, negations and handles. It can miss other small changes, such as one name in a long post, and can warn about harmless differences. The 0.70 threshold is a judgment call and has not been calibrated.
+- **Two readings can share a mistake.** The comparison catches different wording, negations and handles, and figures that differ in value, sign, scale or unit or appear in only one reading. A bare number alone on a line is taken for an interface count, such as likes, so a model reading that drops one is not flagged. It can miss other small changes, such as one name in a long post, and can warn about harmless differences. The 0.70 threshold is a judgment call and has not been calibrated.
 - **The picture type and missing context are guesses from the text.** The rules are English only and have no measured error rate. An empty list does not mean the image is complete.
 - **The fingerprint may cover only the file's bytes.** Without Pillow the picture is not decoded, so a re-saved copy will not match.
 - **Screenshots are never treated as primary documents,** even when they show one. This can understate good evidence.
+- **Short text can appear in full.** Ingest and provenance responses shorten text only above 500 characters, so a short post or message is returned whole to anyone who can reach the API.
 - **The original image is kept,** including any location or device details inside the file.
 
 ### Challenges (`POST /challenges`)
@@ -117,6 +118,8 @@ Related references:
 - **Labels are self-described.** Lumen has no accounts, so anyone who can reach the API can file a challenge as a publisher or resolve one.
 - **Filing or resolving a challenge changes no result.** An accepted correction needs a separate, versioned change.
 - **Entries are permanent.** There is no way to edit or remove one, including personal details entered by mistake.
+- **The list is not paginated.** `GET /challenges` returns every matching entry in one response. Pagination and authentication are needed before public exposure.
+- **Retries need a key.** Without an `idempotency_key`, a decision sent again after a different one counts as a new decision and takes effect.
 - **"Public" means visible to anyone who can reach this API.** No hosted ledger exists yet.
 
 ### Controlled demo (v0.6)

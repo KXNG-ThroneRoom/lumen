@@ -2,6 +2,17 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-23 — Fixes from the review of screenshots and challenges
+
+- **Oversized and empty images are refused early.** The 40 million pixel limit is checked from the file header, and files without pixel data are rejected.
+- **PNG text has one budget per file:** 64 KiB unpacked and at most 64 compressed chunks. Before, each chunk had its own.
+- **Only boxes labeled `c2pa` count as Content Credentials.** Other JUMBF metadata no longer does.
+- **Long runs of digits or spaces no longer stall a request.**
+- **More figure differences are caught.** Sign, scale and unit now count, and a figure missing from either reading is flagged. `$1.5M` and `$1.5B` differ; `20%` and `20 percent` agree.
+- **Challenges to unknown rule versions are refused.** The version must be in use or already recorded.
+- **Retries cannot undo a newer decision** when they repeat an `idempotency_key`. Reusing a key for a different decision returns 409.
+- **A challenge entry and its ledger event are saved together,** even with several server processes.
+
 ## 2026-12-23 — Screenshots and public challenges
 
 - **Screenshots can be added.** `POST /ingest/screenshot` stores a PNG, JPEG or WebP image with text read from it. Claims, coverage, evidence, framing and briefings then work as for pasted text.

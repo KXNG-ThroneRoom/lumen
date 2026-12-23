@@ -44,18 +44,22 @@ Coverage search (`apps/api/app/coverage/`):
 
 Screenshots (`apps/api/app/screenshots/`):
 
-- image files are untrusted. Lumen reads their headers with its own bounds-checked parsers, accepts only PNG, JPEG and WebP up to 10 MB, and refuses damaged files;
-- compressed text inside a PNG is unpacked only up to 64 KB;
-- if Pillow is installed, it decodes the image for the fingerprint only, up to 40 million pixels. Lumen does not install it. Keep it updated, since image decoders are a common target;
+- image files are untrusted. Lumen reads their headers with its own bounds-checked parsers, accepts only PNG, JPEG and WebP up to 10 MB, and refuses damaged files and files without pixel data;
+- images over 40 million pixels are refused from their headers, before any hashing, decoding or text reading;
+- text unpacked from a PNG shares one 64 KiB budget for the whole file, and at most 64 compressed text chunks are opened. Only a software name is unpacked, and reading stops at the first usable one;
+- text rules are built to run in linear time, so long runs of digits or spaces cannot stall a request;
+- if Pillow is installed, it decodes the image for the fingerprint only. Lumen does not install it. Keep it updated, since image decoders are a common target;
 - no network or model calls are made, and a supplied link is never opened;
 - the original image is stored unchanged and may hold location or device details. No API response returns the image or those details, except a software name;
 - the size limit applies after the request has been read, so a public deployment also needs a request size limit in front of the API.
 
 Challenges (`apps/api/app/challenges/`):
 
-- challenges and decisions are insert-only, and each is referenced by hash from the ledger;
+- challenges and decisions are insert-only, and each is referenced by hash from the ledger. The entry and its ledger event are written in one database transaction, so separate server processes cannot duplicate them or leave one without the other;
+- a retry that repeats its `idempotency_key` cannot undo a newer decision. The key itself is not stored, only a hash that includes it;
 - there is no authentication. Submitter and resolver labels are claims, and anyone who can reach the API can file or resolve a challenge;
 - submitted text is untrusted and returned as written, so any page that shows it must escape it;
+- `GET /challenges` returns every entry at once. Add pagination before exposing it publicly;
 - there is no rate limit and no way to remove an entry. Add access control and moderation before exposing these routes publicly.
 
 Stored data: original pages, screenshots, extracted text, and model outputs are kept in the local data directory, which git ignores.
