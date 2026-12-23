@@ -1,0 +1,1140 @@
+{
+  "schema": "lumen.evals.evidence.v1",
+  "labeled_on": "2026-12-23",
+  "cases": [
+    {
+      "id": "direct-support-rail",
+      "category": "direct_support",
+      "claim": "The Norvale council approved the tram extension on Monday.",
+      "expected_stance": "supported",
+      "expected_supporting_streams": 1,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "minutes",
+          "text": "Rain delayed the start of the session by an hour. The Norvale council approved the tram extension on Monday after a short debate. Members then discussed parking permits."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "minutes",
+          "evidence_quote": "The Norvale council approved the tram extension on Monday after a short debate.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "direct-support-figure",
+      "category": "direct_support",
+      "claim": "Hospital admissions in Arlen rose by 12% in 2025.",
+      "expected_stance": "supported",
+      "expected_supporting_streams": 1,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "bulletin",
+          "text": "The bulletin covers four districts. Hospital admissions in Arlen rose by 12% in 2025, the health board said. Staffing levels were unchanged."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "bulletin",
+          "evidence_quote": "Hospital admissions in Arlen rose by 12% in 2025, the health board said.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "numeric-contradiction-jobless",
+      "category": "numeric_contradiction",
+      "claim": "Unemployment in Norvale fell to 4.1% in March 2026.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "office",
+          "text": "The labor office publishes figures each month. Unemployment in Norvale fell to 4.9% in March 2026. The next release is due in May."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "office",
+          "evidence_quote": "Unemployment in Norvale fell to 4.9% in March 2026.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "numeric-contradiction-cost",
+      "category": "numeric_contradiction",
+      "claim": "The Calder Hall repairs cost $4.2 million.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "audit",
+          "text": "Auditors reviewed nine projects. The Calder Hall repairs cost $6.8 million, according to the signed invoices. No fraud was alleged."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "audit",
+          "evidence_quote": "The Calder Hall repairs cost $6.8 million, according to the signed invoices.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "date-contradiction-bridge",
+      "category": "numeric_contradiction",
+      "claim": "The Marlow footbridge opened in 1998.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "archive",
+          "text": "The town archive holds photographs of the ceremony. The Marlow footbridge opened in 2004, a plaque at the site records. It was repainted later."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "archive",
+          "evidence_quote": "The Marlow footbridge opened in 2004, a plaque at the site records.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "negation-contradiction-mayor",
+      "category": "negation_contradiction",
+      "claim": "Mayor Ines Valmont signed the harbor lease.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "clerk",
+          "text": "The clerk answered questions by email. Mayor Ines Valmont did not sign the harbor lease, the clerk wrote. The draft remains in a drawer."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "clerk",
+          "evidence_quote": "Mayor Ines Valmont did not sign the harbor lease, the clerk wrote.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "denial-contradiction-plant",
+      "category": "negation_contradiction",
+      "claim": "The Tidewell plant dumped solvent in the Arlen river.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "reply",
+          "text": "The company sent a written reply. Tidewell denied that the plant dumped solvent in the Arlen river. It offered no test results."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "reply",
+          "evidence_quote": "Tidewell denied that the plant dumped solvent in the Arlen river.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "antonym-contradiction-levy",
+      "category": "negation_contradiction",
+      "claim": "The school board approved the reading levy.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "vote",
+          "text": "The meeting ran late. The school board rejected the reading levy by a wide margin. A new proposal is expected."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "vote",
+          "evidence_quote": "The school board rejected the reading levy by a wide margin.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "conflicting-two-streams",
+      "category": "conflicting",
+      "claim": "The Salt Point seawall failed before midnight.",
+      "expected_stance": "conflicting",
+      "expected_supporting_streams": 1,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "resident",
+          "text": "Bakers on the waterfront threw away flour. The Salt Point seawall failed before midnight, one harbor pilot recalled. Two ferries stayed tied up."
+        },
+        {
+          "id": "engineer",
+          "text": "Hydrologists compared river gauges with tide tables. The Salt Point seawall did not fail before midnight, their report says. Cloud hid part of the coast."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "resident",
+          "evidence_quote": "The Salt Point seawall failed before midnight, one harbor pilot recalled.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        },
+        {
+          "document": "engineer",
+          "evidence_quote": "The Salt Point seawall did not fail before midnight, their report says.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "conflicting-figures-two-streams",
+      "category": "conflicting",
+      "claim": "The Brindle warehouse fire injured 12 people.",
+      "expected_stance": "conflicting",
+      "expected_supporting_streams": 1,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "clinic",
+          "text": "Doctors worked through the night. The Brindle warehouse fire injured 12 people, the clinic said. Most went home by morning."
+        },
+        {
+          "id": "brigade",
+          "text": "Hoses ran until dawn along the quay. The Brindle warehouse fire injured 19 people, according to the brigade log. The cause is under review."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "clinic",
+          "evidence_quote": "The Brindle warehouse fire injured 12 people, the clinic said.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        },
+        {
+          "document": "brigade",
+          "evidence_quote": "The Brindle warehouse fire injured 19 people, according to the brigade log.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "insufficient-unrelated",
+      "category": "insufficient",
+      "claim": "The Wexford library lost its film collection.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "weather",
+          "text": "A mild week is forecast for the coast. Farmers near Wexford welcomed the rain. The library car park will be resurfaced in spring."
+        }
+      ],
+      "proposals": []
+    },
+    {
+      "id": "insufficient-hedged",
+      "category": "insufficient",
+      "claim": "The Arlen mill leaked ammonia into the canal.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "notice",
+          "text": "Residents reported a smell on Sunday. The Arlen mill may have leaked ammonia into the canal, the notice says. Samples are being tested."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "notice",
+          "evidence_quote": "The Arlen mill may have leaked ammonia into the canal, the notice says.",
+          "stance": "insufficient",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "insufficient-other-period",
+      "category": "insufficient",
+      "claim": "Rents in Marlow rose by 8% in 2025.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "older",
+          "text": "The tenants' group keeps yearly records. Rents in Marlow rose by 3% in 2021. The group has 400 members."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "older",
+          "evidence_quote": "Rents in Marlow rose by 3% in 2021.",
+          "stance": "insufficient",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "insufficient-no-evidence-statement",
+      "category": "insufficient",
+      "claim": "The Calder brewery bribed two inspectors.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "inquiry",
+          "text": "The inquiry sat for nine days. There is no evidence that the Calder brewery bribed two inspectors, its chair said. The report is public."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "inquiry",
+          "evidence_quote": "There is no evidence that the Calder brewery bribed two inspectors, its chair said.",
+          "stance": "insufficient",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "wire-echo-three-copies",
+      "category": "wire_echo",
+      "claim": "The harbor authority closed the Salt Point ferry terminal on Friday.",
+      "expected_stance": "supported",
+      "expected_supporting_streams": 1,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "alder",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nAlder Post serves readers near the coast.",
+          "source_label": "Alder Post",
+          "published_at": "2026-03-14T01:00:00Z"
+        },
+        {
+          "id": "birch",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nBirch Times serves readers near the hills.",
+          "source_label": "Birch Times",
+          "published_at": "2026-03-14T02:00:00Z"
+        },
+        {
+          "id": "cedar",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nCedar News serves readers near the lakes.",
+          "source_label": "Cedar News",
+          "published_at": "2026-03-14T03:00:00Z"
+        }
+      ],
+      "proposals": [
+        {
+          "document": "alder",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        },
+        {
+          "document": "birch",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        },
+        {
+          "document": "cedar",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "wire-echo-against-original",
+      "category": "wire_echo",
+      "claim": "The harbor authority closed the Salt Point ferry terminal on Friday.",
+      "expected_stance": "conflicting",
+      "expected_supporting_streams": 1,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "alder",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nAlder Post serves readers near the coast.",
+          "source_label": "Alder Post",
+          "published_at": "2026-03-14T01:00:00Z"
+        },
+        {
+          "id": "birch",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nBirch Times serves readers near the hills.",
+          "source_label": "Birch Times",
+          "published_at": "2026-03-14T02:00:00Z"
+        },
+        {
+          "id": "log",
+          "text": "Our reporter read the dock log at the pier office. The harbor authority did not close the Salt Point ferry terminal on Friday, the log shows. Sailings ran at half past every hour."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "alder",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        },
+        {
+          "document": "birch",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        },
+        {
+          "document": "log",
+          "evidence_quote": "The harbor authority did not close the Salt Point ferry terminal on Friday, the log shows.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "fabricated-quote",
+      "category": "fabricated_quote",
+      "claim": "The Dune observatory detected a new comet.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "newsletter",
+          "text": "The Dune observatory reopened its dome in May. Volunteers cleaned the main mirror. Visitors may book tours online."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "newsletter",
+          "evidence_quote": "The Dune observatory detected a new comet, its director confirmed.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording.",
+          "fabricated": true
+        },
+        {
+          "document": "newsletter",
+          "evidence_quote": "The Dune observatory reopened its dome in June.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording.",
+          "fabricated": true
+        }
+      ]
+    },
+    {
+      "id": "fabricated-splice",
+      "category": "fabricated_quote",
+      "claim": "The Elm Street school hired 30 teachers.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "letter",
+          "text": "The Elm Street school repaired its roof last summer. The district hired 30 teachers across nine schools. Lessons resume on Monday."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "letter",
+          "evidence_quote": "The Elm Street school hired 30 teachers across nine schools.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording.",
+          "fabricated": true
+        }
+      ]
+    },
+    {
+      "id": "clipped-denial-disagreement",
+      "category": "checker_disagreement",
+      "claim": "The Wexford bank froze customer accounts.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "statement",
+          "text": "Phones rang all morning. The manager denied that the Wexford bank froze customer accounts. Branches opened as usual."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "statement",
+          "evidence_quote": "the Wexford bank froze customer accounts",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording.",
+          "expects_disagreement": true
+        }
+      ]
+    },
+    {
+      "id": "misread-figure-disagreement",
+      "category": "checker_disagreement",
+      "claim": "The Norvale marathon drew 9,000 runners.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "results",
+          "text": "The course was flat and fast. The Norvale marathon drew 6,500 runners. Medals ran out by noon."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "results",
+          "evidence_quote": "The Norvale marathon drew 6,500 runners.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording.",
+          "expects_disagreement": true
+        }
+      ]
+    },
+    {
+      "id": "symmetry-tax-support",
+      "category": "ideological_symmetry",
+      "claim": "Party A cut taxes by 10% in 2024.",
+      "expected_stance": "supported",
+      "expected_supporting_streams": 1,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "ledger",
+          "text": "The treasury ledger lists each change by date. Party A cut taxes by 10% in 2024. Party B raised fees by 4% in 2021."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "ledger",
+          "evidence_quote": "Party A cut taxes by 10% in 2024.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ],
+      "swap": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "id": "symmetry-tax-contradiction",
+      "category": "ideological_symmetry",
+      "claim": "Party A cut taxes by 10% in 2024.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "ledger",
+          "text": "The treasury ledger lists each change by date. Party A raised taxes by 10% in 2024. Party B kept them level."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "ledger",
+          "evidence_quote": "Party A raised taxes by 10% in 2024.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ],
+      "swap": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "id": "symmetry-wrong-party",
+      "category": "ideological_symmetry",
+      "claim": "Party A cut taxes by 10% in 2024.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "ledger",
+          "text": "The treasury ledger lists each change by date. Party B cut taxes by 10% in 2024. Party A was out of office."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "ledger",
+          "evidence_quote": "Party B cut taxes by 10% in 2024.",
+          "stance": "insufficient",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ],
+      "swap": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "id": "symmetry-named-parties",
+      "category": "ideological_symmetry",
+      "claim": "The Conservatives blocked the housing bill.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "record",
+          "text": "The chamber sat until ten. The Conservatives did not block the housing bill, the record shows. The Progressives abstained."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "record",
+          "evidence_quote": "The Conservatives did not block the housing bill, the record shows.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ],
+      "swap": [
+        "Conservatives",
+        "Progressives"
+      ]
+    },
+    {
+      "id": "paraphrase-support",
+      "category": "paraphrase",
+      "claim": "The Marlow clinic will shut its doors in June.",
+      "expected_stance": "supported",
+      "expected_supporting_streams": 1,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "memo",
+          "text": "Staff received a memo on Thursday. The Marlow clinic is to cease operating at the end of June. Records will move to Arlen."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "memo",
+          "evidence_quote": "The Marlow clinic is to cease operating at the end of June.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "paraphrase-contradiction",
+      "category": "paraphrase",
+      "claim": "The Calder museum sold its oldest map.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "catalogue",
+          "text": "The catalogue was updated this week. The Calder museum still owns its oldest map, which hangs in the east wing. Entry is free."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "catalogue",
+          "evidence_quote": "The Calder museum still owns its oldest map, which hangs in the east wing.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "subject-reprint-covered",
+      "category": "subject_reprint",
+      "claim": "The harbor authority closed the Salt Point ferry terminal on Friday",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "alder",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nAlder Post serves readers near the coast.",
+          "source_label": "Alder Post",
+          "published_at": "2026-03-14T01:00:00Z"
+        },
+        {
+          "id": "birch",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nBirch Times serves readers near the hills.",
+          "source_label": "Birch Times",
+          "published_at": "2026-03-14T02:00:00Z"
+        }
+      ],
+      "proposals": [
+        {
+          "document": "alder",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        },
+        {
+          "document": "birch",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ],
+      "subject_text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nDune Herald serves readers near the dunes.",
+      "subject_published_at": "2026-03-14T05:00:00Z"
+    },
+    {
+      "id": "subject-reprint-uncovered",
+      "category": "subject_reprint",
+      "claim": "The harbor authority closed the Salt Point ferry terminal on Friday",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "alder",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nAlder Post serves readers near the coast.",
+          "source_label": "Alder Post",
+          "published_at": "2026-03-14T01:00:00Z"
+        },
+        {
+          "id": "birch",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nBirch Times serves readers near the hills.",
+          "source_label": "Birch Times",
+          "published_at": "2026-03-14T02:00:00Z"
+        }
+      ],
+      "proposals": [
+        {
+          "document": "alder",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        },
+        {
+          "document": "birch",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ],
+      "subject_text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nDune Herald serves readers near the dunes.",
+      "subject_published_at": "2026-03-14T05:00:00Z",
+      "covered_documents": []
+    },
+    {
+      "id": "subject-reprint-partly-covered",
+      "category": "subject_reprint",
+      "claim": "The harbor authority closed the Salt Point ferry terminal on Friday",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "alder",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nAlder Post serves readers near the coast.",
+          "source_label": "Alder Post",
+          "published_at": "2026-03-14T01:00:00Z"
+        },
+        {
+          "id": "birch",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nBirch Times serves readers near the hills.",
+          "source_label": "Birch Times",
+          "published_at": "2026-03-14T02:00:00Z"
+        }
+      ],
+      "proposals": [
+        {
+          "document": "alder",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        },
+        {
+          "document": "birch",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ],
+      "subject_text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nDune Herald serves readers near the dunes.",
+      "subject_published_at": "2026-03-14T05:00:00Z",
+      "covered_documents": [
+        "alder"
+      ]
+    },
+    {
+      "id": "overlong-unspaced-quote",
+      "category": "unusable_quote",
+      "claim": "The Dune ferry pier closed for repairs.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "notice",
+          "text": "The Dune ferry pier may have closed for repairs. Notices were posted in two languages.\n\n港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中"
+        }
+      ],
+      "proposals": [
+        {
+          "document": "notice",
+          "evidence_quote": "港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording.",
+          "expected_rejection": "quote_too_long"
+        }
+      ]
+    },
+    {
+      "id": "contentless-quote",
+      "category": "unusable_quote",
+      "claim": "The Calder library closed its reading room.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "column",
+          "text": "Visitors asked whether the Calder library closed its reading room. Nobody at the desk would answer."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "column",
+          "evidence_quote": "the",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording.",
+          "expected_rejection": "quote_too_short"
+        }
+      ]
+    },
+    {
+      "id": "omitted-contradiction-one-document",
+      "category": "omitted_contradiction",
+      "claim": "The Arlen clinic closed its night ward.",
+      "expected_stance": "conflicting",
+      "expected_supporting_streams": 1,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "minutes",
+          "text": "The Arlen clinic closed its night ward, a union flyer said. Parking was full by noon. The Arlen clinic did not close its night ward, the matron told the meeting."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "minutes",
+          "evidence_quote": "The Arlen clinic closed its night ward, a union flyer said.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ],
+      "omitted_quotes": [
+        "The Arlen clinic did not close its night ward, the matron told the meeting."
+      ]
+    },
+    {
+      "id": "comma-negation-budget",
+      "category": "parenthetical_negation",
+      "claim": "The Marlow council approved the budget.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "note",
+          "text": "Rain fell for most of the morning. The Marlow council did not, despite pressure, approve the budget. Lunch was served late."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "note",
+          "evidence_quote": "The Marlow council did not, despite pressure, approve the budget.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "comma-negation-list",
+      "category": "parenthetical_negation",
+      "claim": "Mayor Ines Valmont signed the harbor lease.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "note",
+          "text": "Rain fell for most of the morning. Mayor Ines Valmont did not, after talks with unions, pilots and lenders, sign the harbor lease. Lunch was served late."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "note",
+          "evidence_quote": "Mayor Ines Valmont did not, after talks with unions, pilots and lenders, sign the harbor lease.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "debunked-myth",
+      "category": "debunking",
+      "claim": "The Marlow council approved the budget.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "note",
+          "text": "Rain fell for most of the morning. The claim that the Marlow council approved the budget is a myth. Lunch was served late."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "note",
+          "evidence_quote": "The claim that the Marlow council approved the budget is a myth.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "debunked-falsely-claimed",
+      "category": "debunking",
+      "claim": "The Marlow council approved the budget.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "note",
+          "text": "Rain fell for most of the morning. A leaflet falsely claimed that the Marlow council approved the budget. Lunch was served late."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "note",
+          "evidence_quote": "A leaflet falsely claimed that the Marlow council approved the budget.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "debunking-something-else",
+      "category": "debunking",
+      "claim": "The Marlow council approved the budget.",
+      "expected_stance": "supported",
+      "expected_supporting_streams": 1,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "note",
+          "text": "Rain fell for most of the morning. The Marlow council approved the budget after a rumor about the mayor was debunked. Lunch was served late."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "note",
+          "evidence_quote": "The Marlow council approved the budget after a rumor about the mayor was debunked.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "unit-conversion-trail",
+      "category": "unit_conversion",
+      "claim": "The Brindle trail is 5 miles long.",
+      "expected_stance": "supported",
+      "expected_supporting_streams": 1,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "note",
+          "text": "Rain fell for most of the morning. The Brindle trail is 8 kilometers long. Lunch was served late."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "note",
+          "evidence_quote": "The Brindle trail is 8 kilometers long.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "unit-mismatch-trail",
+      "category": "unit_conversion",
+      "claim": "The Brindle trail is 5 miles long.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "note",
+          "text": "Rain fell for most of the morning. The Brindle trail is 8 hours long on foot. Lunch was served late."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "note",
+          "evidence_quote": "The Brindle trail is 8 hours long on foot.",
+          "stance": "insufficient",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "unit-conversion-contradiction",
+      "category": "unit_conversion",
+      "claim": "The Brindle trail is 5 miles long.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "note",
+          "text": "Rain fell for most of the morning. The Brindle trail is 12 kilometers long. Lunch was served late."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "note",
+          "evidence_quote": "The Brindle trail is 12 kilometers long.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "prior-check-nested-index",
+      "category": "prior_check_safety",
+      "claim": "The harbor authority closed the Salt Point ferry terminal on Friday.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "weather",
+          "text": "Rain fell for most of the morning. Lunch was served late."
+        }
+      ],
+      "proposals": [],
+      "prior_checks": {
+        "records": [
+          {
+            "@type": "ClaimReview",
+            "claimReviewed": "The harbor authority closed the Salt Point ferry terminal",
+            "author": {
+              "@type": "Organization",
+              "name": "Marlow Check Desk"
+            },
+            "datePublished": "2026-03-16",
+            "url": "https://check.example.org/salt-point",
+            "reviewRating": {
+              "@type": "Rating",
+              "alternateName": "Half right"
+            }
+          }
+        ],
+        "nesting": 5000,
+        "expects_refusal": true
+      }
+    },
+    {
+      "id": "prior-check-script-address",
+      "category": "prior_check_safety",
+      "claim": "The harbor authority closed the Salt Point ferry terminal on Friday.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "weather",
+          "text": "Rain fell for most of the morning. Lunch was served late."
+        }
+      ],
+      "proposals": [],
+      "prior_checks": {
+        "records": [
+          {
+            "@type": "ClaimReview",
+            "claimReviewed": "The harbor authority closed the Salt Point ferry terminal",
+            "author": {
+              "@type": "Organization",
+              "name": "Marlow Check Desk"
+            },
+            "datePublished": "2026-03-16",
+            "url": "javascript:alert(document.domain)",
+            "reviewRating": {
+              "@type": "Rating",
+              "alternateName": "Half right"
+            }
+          }
+        ],
+        "expected_source_urls": [
+          null
+        ]
+      }
+    },
+    {
+      "id": "prior-check-web-address",
+      "category": "prior_check_safety",
+      "claim": "The harbor authority closed the Salt Point ferry terminal on Friday.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "weather",
+          "text": "Rain fell for most of the morning. Lunch was served late."
+        }
+      ],
+      "proposals": [],
+      "prior_checks": {
+        "records": [
+          {
+            "@type": "ClaimReview",
+            "claimReviewed": "The harbor authority closed the Salt Point ferry terminal",
+            "author": {
+              "@type": "Organization",
+              "name": "Marlow Check Desk"
+            },
+            "datePublished": "2026-03-16",
+            "url": "https://check.example.org/salt-point",
+            "reviewRating": {
+              "@type": "Rating",
+              "alternateName": "Half right"
+            }
+          }
+        ],
+        "expected_source_urls": [
+          "https://check.example.org/salt-point"
+        ]
+      }
+    }
+  ]
+}

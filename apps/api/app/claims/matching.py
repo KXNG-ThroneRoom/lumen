@@ -241,3 +241,20 @@ def sentence_containing(paragraph: str, start: int, end: int) -> str:
             cut = match.end()
             break
     return paragraph[first:cut].strip()
+
+
+def sentence_spans(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    for paragraph_start, paragraph_end in paragraph_spans(text):
+        paragraph = text[paragraph_start:paragraph_end]
+        cuts = [0]
+        for match in _BOUNDARY.finditer(paragraph):
+            before = re.search(r"\S*\Z", paragraph[max(cuts[-1], match.start() - 60) : match.start()])
+            if spans_multiple_sentences(before.group() + paragraph[match.start() : match.end() + 2]):
+                cuts.append(match.end())
+        for start, end in zip(cuts, [*cuts[1:], len(paragraph)], strict=True):
+            sentence = paragraph[start:end]
+            if sentence.strip():
+                lead = len(sentence) - len(sentence.lstrip())
+                spans.append((paragraph_start + start + lead, paragraph_start + start + len(sentence.rstrip())))
+    return spans

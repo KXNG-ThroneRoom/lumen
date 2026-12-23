@@ -24,9 +24,15 @@ Stored document + related articles
   -> Shared text, credits, posts, bylines and citations found by fixed rules (apps/api/app/coverage)
   -> Articles with a common origin grouped into one evidence stream
   -> Independence report with quoted receipts
+
+Extracted claims + other stored documents
+  -> Closest passages picked by shared names, words and figures (apps/api/app/evidence)
+  -> Model proposes passages and stances; code rejects any quote not in the document
+  -> Fixed-rule checker reads each passage again; opposite readings are flagged
+  -> Evidence run with support, contradiction and context, counted by independent stream
 ```
 
-Each step is written to a persistent, append-only ledger. The independence report is available through the API only: `/inspect` does not show it, and it does not change any claim's status. Evidence search and scoring are not connected to this path yet. `docs/PLAN.md` sets what comes next, and `API_CONTRACT.md` documents the routes.
+Each step is written to a persistent, append-only ledger. The independence report and evidence run are available through the API only: `/inspect` does not show them, and they do not change any claim's status. Evidence search and scoring are not connected to this path yet. `docs/PLAN.md` sets what comes next, and `API_CONTRACT.md` documents the routes.
 
 ### Coverage modules
 

@@ -16,6 +16,8 @@ Real-article routes:
 - `GET /documents/{document_id}/claims` — the most recently stored extraction run.
 - `POST /documents/{document_id}/coverage` — groups related articles by common origin and counts separate evidence streams. No model is used.
 - `GET /documents/{document_id}/coverage` — the most recently stored independence report.
+- `POST /documents/{document_id}/evidence` — compares claims with exact passages from other stored documents, using a model and a fixed-rule checker, or the rules alone.
+- `GET /documents/{document_id}/evidence` — the most recently stored evidence run.
 - `GET /ledger/verify` — verifies the persistent audit ledger.
 
 ### Checking source independence
@@ -32,6 +34,22 @@ curl -X POST http://127.0.0.1:8000/documents/<document_id>/coverage \
 - Set `discover` to `true` to search for related articles. This sends up to six words from the title, or from a claim, to GDELT and Google News. Neither needs a key.
 - Search coverage is thin. GDELT limits how often it can be called, and most Google News links hide the publisher's address, so Lumen skips them.
 - Rules, thresholds and response fields are in `docs/architecture/API_CONTRACT.md`.
+
+### Checking claims against other articles
+
+Extract claims and run the coverage check first. Then, with no model and no key:
+
+```bash
+curl -X POST http://127.0.0.1:8000/documents/<document_id>/evidence \
+  -H 'content-type: application/json' \
+  -d '{"deterministic_only": true}'
+```
+
+- Leave out `deterministic_only` to have the selected model propose passages and the fixed rules check them. This sends the claims and the closest sentences to that provider.
+- Without `evidence_document_ids`, the documents from the latest coverage report are used.
+- Results are stances on quoted passages, not verdicts. Real articles still have no confidence band.
+- To show earlier fact-checks as context, set `LUMEN_CLAIMREVIEW_INDEX` to a local JSON or JSON Lines file of schema.org `ClaimReview` records. Nothing is downloaded.
+- Offline scoring: `python scripts/eval_evidence.py --deterministic`. See `evals/evidence/README.md`.
 
 ### Choosing a model provider
 
@@ -136,7 +154,7 @@ python -m compileall apps/api/app
 Limitations:
 
 - Pasted text is stored as the user supplied it. Its source, author and completeness are unverified.
-- On the real-article path, claims are proposed by a model, can be incomplete or misstated, and are not checked against evidence.
+- On the real-article path, claims are proposed by a model, can be incomplete or misstated. The evidence check covers only documents you supply or the coverage check found, and its error rate on real news is unmeasured.
 - On the controlled demo path, claim extraction is a transparent placeholder and returns limitation metadata.
 - Independence is counted by fixed rules that miss paraphrased copying, shared ownership and common unnamed sources. The rules have no measured error rate.
 - Contradiction detection is fixture/rule based only and does not run on real articles.

@@ -23,7 +23,7 @@ from .discovery import (
     ingest_candidates,
 )
 from .documents import CoverageDocument, load_document, share_entities
-from .origin import COPY_KINDS, build_origin_graph
+from .origin import COPY_KINDS, OriginGraph, build_origin_graph
 from .similarity import compare
 from .types import (
     COVERAGE_LIMITATIONS,
@@ -56,6 +56,12 @@ def _overlaps(documents: Iterable[CoverageDocument]) -> list[OverlapReceipt]:
                 )
             )
     return receipts
+
+
+def group_documents(documents: Iterable[CoverageDocument]) -> tuple[list[OverlapReceipt], OriginGraph]:
+    listed = list(documents)
+    receipts = _overlaps(listed)
+    return receipts, build_origin_graph(listed, receipts)
 
 
 def _claim_texts(run: dict[str, Any]) -> list[str]:
@@ -208,8 +214,7 @@ def analyze_coverage(
         warnings.extend(notes)
 
     documents = [subject, *related]
-    receipts = _overlaps(documents)
-    graph = build_origin_graph(documents, receipts)
+    receipts, graph = group_documents(documents)
     total, streams = len(documents), len(graph.clusters)
     if total > streams:
         warnings.insert(

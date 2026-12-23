@@ -40,7 +40,7 @@ Two paths exist side by side. The real pipeline is partly built, per `docs/PLAN.
 - A language model then proposes claims. Code accepts a claim only if its quote is found in the article, and rejected proposals are kept and counted.
 - Every step and every model call is recorded in a persistent, tamper-evident ledger.
 - Through the API, Lumen can compare related articles and count how many separate origins they have. Reprints of one wire story count as one. The `/inspect` page does not show this yet.
-- No claim is checked against evidence yet. Every claim is shown as "unchecked", with no confidence band.
+- Every claim is shown as "unchecked", with no confidence band. The API can compare claims with other stored articles, but the page does not show that yet.
 - By default, claim extraction needs Anthropic credentials and sends the article text to Anthropic. It can use a model on your own machine instead; see `apps/api/README.md`. Local model quality has not been measured. Fetching and reading an article needs no model.
 
 **Controlled demo (the home page).** Local, deterministic, no network or model calls:

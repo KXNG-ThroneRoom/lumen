@@ -37,3 +37,4 @@ logs/
 
 # Eval run outputs (publish chosen reports deliberately)
 evals/claims/results/
+evals/evidence/results/

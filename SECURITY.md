@@ -23,6 +23,13 @@ Model calls (`apps/api/app/llm/`):
 - article text is untrusted and may contain instructions aimed at the model. The model has no tools and can only propose claims, and code rejects any claim whose quote is not in the article. This limits prompt injection but does not rule it out;
 - prompt and article text are not written to logs. Successful calls, including the model's output, are kept in the local store so they can be replayed.
 
+Evidence comparison (`apps/api/app/evidence/`):
+
+- reads only documents already stored and makes no fetches or searches;
+- unless `deterministic_only` is set, sends the claims and the closest sentences from each evidence document to the same model provider;
+- treats evidence text and model output as untrusted. Code rejects any quote that is not in the document, and a model cannot set a status, a confidence or an overall stance;
+- reads one optional local file, named by the operator in `LUMEN_CLAIMREVIEW_INDEX`. A request cannot choose it.
+
 Coverage search (`apps/api/app/coverage/`):
 
 - runs only when a request sets `discover` to true;

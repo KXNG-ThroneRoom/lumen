@@ -2,6 +2,25 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-23 — Fixes from the review of evidence comparison
+
+- **Reprints of the article never count as support.** They add 0 streams on either side. Documents missing from the coverage report are now grouped by the same rules before anything is counted.
+- **Quotes are capped at 360 characters** as well as 50 words, so text without spaces cannot leak an article. Quotes with no content, such as "the", are rejected.
+- **Contradictions the model skips are shown.** The fixed-rule checker reads every related sentence in each document, and more kinds of disagreement are flagged.
+- **Better reading of wording.** "Did not, despite pressure, approve" is a denial. "Is a myth" and "falsely claimed" count against a claim. Miles and kilometers are converted before figures are compared.
+- **Safer fact-check files.** Deeply nested files are refused, only web links are kept, and long wording is cut.
+- **Evaluation set grown to 43 cases** covering each of these faults.
+
+## 2026-12-23 — Evidence for and against claims
+
+- **Claims can be compared with other stored articles.** `POST /documents/{id}/evidence` lists passages that support, contradict or give context to each claim. Every quote is checked word for word by code; invented ones are rejected and counted.
+- **Two checkers.** A model proposes and a separate fixed-rule checker reads the same sentence. If they reach opposite readings, the passage is marked "checkers disagree" and the claim shows as conflicting. Neither reading is dropped.
+- **Support is counted by independent stream.** Three copies of one wire story are one stream, and an article or its reprints cannot settle its own claims.
+- **Works without a model.** `deterministic_only` uses the rules alone.
+- **Earlier fact-checks appear as context** in the publisher's own words, from a local file or earlier Lumen runs. They never affect a stance.
+- **Offline evaluation** in `evals/evidence/`: 26 synthetic cases. A development signal, not a benchmark.
+- **Known gaps:** no confidence band yet, so disagreement is flagged but nothing is widened; no real model has been scored on this step; the rules miss paraphrase; and the inspect page does not show the results.
+
 ## 2026-12-23 — Fixes from the review of source independence
 
 - **A roundup no longer joins the sources it cites.** It is counted with the earliest one and the others stay separate. A link to an unrelated article is no longer treated as a dependency.
