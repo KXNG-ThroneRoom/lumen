@@ -2,6 +2,14 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-23 — Source independence
+
+- **Article count is no longer mistaken for independent support.** `POST /documents/{id}/coverage` groups articles that share an origin and counts separate evidence streams. Five reprints of one wire story count as one.
+- **What it detects:** copied and trimmed text, wire and press-release credits, republication notices, shared social posts, shared bylines, citations between articles, and circular reporting.
+- **Every grouping shows its evidence:** a quoted passage, credit line or link. Passages shared across separate streams are disclosed too.
+- **Optional search** for related articles through GDELT and Google News, off by default.
+- **Known gaps:** no measured error rate, paraphrased copying and shared ownership are missed, and the inspect page does not show the report yet.
+
 ## 2026-12-23 — Fixes from the review of model choice and claim signals
 
 - **Invented speakers are rejected.** The "who says so" field must now use names and words from the article. If a sentence credits an unnamed group, such as "officials said", naming someone else no longer hides that: the name is replaced with a warning, or the claim is rejected if it drops the attribution.

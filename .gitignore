@@ -21,6 +21,7 @@ node_modules/
 .next/
 out/
 coverage/
+!apps/api/app/coverage/
 
 # Local runtime data
 .env

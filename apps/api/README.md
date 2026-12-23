@@ -14,7 +14,24 @@ Real-article routes:
 - `GET /documents/{document_id}` — stored article details and audit events.
 - `POST /documents/{document_id}/claims` — model-assisted claim extraction. Every accepted claim quotes the article exactly.
 - `GET /documents/{document_id}/claims` — the most recently stored extraction run.
+- `POST /documents/{document_id}/coverage` — groups related articles by common origin and counts separate evidence streams. No model is used.
+- `GET /documents/{document_id}/coverage` — the most recently stored independence report.
 - `GET /ledger/verify` — verifies the persistent audit ledger.
+
+### Checking source independence
+
+Compare documents that are already stored. This makes no network calls:
+
+```bash
+curl -X POST http://127.0.0.1:8000/documents/<document_id>/coverage \
+  -H 'content-type: application/json' \
+  -d '{"related_document_ids": ["<other_id>", "<another_id>"]}'
+```
+
+- Add `related_urls` to fetch and compare other articles.
+- Set `discover` to `true` to search for related articles. This sends up to six words from the title, or from a claim, to GDELT and Google News. Neither needs a key.
+- Search coverage is thin. GDELT limits how often it can be called, and most Google News links hide the publisher's address, so Lumen skips them.
+- Rules, thresholds and response fields are in `docs/architecture/API_CONTRACT.md`.
 
 ### Choosing a model provider
 
@@ -121,6 +138,7 @@ Limitations:
 - Pasted text is stored as the user supplied it. Its source, author and completeness are unverified.
 - On the real-article path, claims are proposed by a model, can be incomplete or misstated, and are not checked against evidence.
 - On the controlled demo path, claim extraction is a transparent placeholder and returns limitation metadata.
+- Independence is counted by fixed rules that miss paraphrased copying, shared ownership and common unnamed sources. The rules have no measured error rate.
 - Contradiction detection is fixture/rule based only and does not run on real articles.
 - Confidence scores are deterministic method signals, not truth verdicts. Real articles are not scored yet.
 - The demo audit chain is in-memory. The real-article ledger is persistent and append-only: tamper-evident, not tamper-proof.

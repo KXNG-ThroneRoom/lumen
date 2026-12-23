@@ -6,7 +6,7 @@ Lumen is a tool for inspecting claims, evidence, uncertainty, provenance, and au
 
 This file has two parts:
 
-- **Part A — True today.** Limits of the code that exists now: the v0.6 controlled demo, and the real-article path (fetching, pasted text and claim extraction).
+- **Part A — True today.** Limits of the code that exists now: the v0.6 controlled demo, and the real-article path (fetching, pasted text, claim extraction and source independence).
 - **Part B — Will apply once the rest of the pipeline ships.** Limits of the stages still being built per `docs/PLAN.md`. These do not describe current behavior.
 
 Some limits apply in both cases and are listed under "Applies in both".
@@ -20,9 +20,9 @@ Related references:
 
 ## Part A — True today
 
-### Real articles (`/inspect`, `POST /ingest/url`, `POST /ingest/text`, `POST /documents/{id}/claims`)
+### Real articles (`/inspect`, `POST /ingest/url`, `POST /ingest/text`, `POST /documents/{id}/claims`, `POST /documents/{id}/coverage`)
 
-- **Nothing is checked against evidence yet.** Claims are listed as "unchecked". There is no evidence search, source-independence check, contradiction check, or confidence band for real articles.
+- **Nothing is checked against evidence yet.** Claims are listed as "unchecked". There is no evidence search, contradiction check, or confidence band for real articles. The source-independence check counts common origins; it does not check whether a claim is true.
 - **Claims are proposed by a language model.** It can miss claims, split or merge them badly, misread who is making a claim, or misstate its type. Code rejects any claim whose quote is not in the article, which blocks invented quotes but not every misreading. It also rejects a restatement that uses a number, name or acronym the article never uses. That check looks only for whether the name appears somewhere in the article, so it does not catch a real name attached to the wrong action or an invented name written in lowercase. The "who says so" field is checked the same way, including lowercase words, and a name is hidden when the sentence credits an unnamed group instead. It can still be wrong when it names a different person or organization from the article, or combines parts of two names. It can also reject a fair paraphrase. A restatement can still distort the quote it comes from, and this is not measured yet.
 - **Error rates are not published yet.** An early evaluation set exists in `evals/claims/`. It is eight short synthetic articles labeled by one person, so it is a development signal, not a measure of accuracy on real news.
 - **Extraction is not deterministic.** A fresh run on the same article can give a slightly different list. Recorded model calls replay exactly.
@@ -35,6 +35,18 @@ Related references:
 - **Text extraction is imperfect.** It can miss parts of an article or include text that is not part of it, such as a stray headline.
 - **Page details are not verified.** Title, author, date, and publisher come from the page itself.
 - **Full article copies are kept locally.** Lumen stores the original page or pasted text and the extracted text on the machine it runs on. The article and claims API responses return details and quotes, never the full text.
+
+### Source independence on real articles (`POST /documents/{id}/coverage`)
+
+- **"Independent" means no dependency was found.** It does not prove the articles have separate sources. The count can be too high.
+- **Some copying is invisible to it.** Paraphrased or translated copying, shared ownership or funding, coordinated publication, and a common unnamed source are not detected.
+- **It can also group too much.** Articles that quote the same post, cite each other or share a wire credit are counted as one stream even if each adds its own reporting. The reasons and quoted receipts are shown so you can disagree.
+- **Only listed services are recognized.** Wire credits cover Associated Press, Reuters, Agence France-Presse, Bloomberg News and Storyful. Press releases cover PR Newswire, Business Wire and GlobeNewswire. Other agencies are missed unless the text was copied.
+- **The rules are written for English.** Credits, attribution wording and names are found with English patterns. Copied text is found in any language that puts spaces between words.
+- **Dates and credits come from the pages or the user.** They are not verified, so the article shown as the origin may not be the true first report.
+- **Thresholds are judgment calls.** They were tested on synthetic articles, not on labeled real news. No error rate has been measured.
+- **Search finds only part of the coverage.** GDELT limits requests, most Google News links hide the publisher's address and are skipped, and many sites block automated reading. Finding few articles does not mean few were published.
+- **Searching sends words to outside services.** When you turn search on, up to six words from the title or a claim go to GDELT and Google News.
 
 ### Controlled demo (v0.6)
 
