@@ -381,6 +381,77 @@ Failures: 404 for an unknown document, 422 with code `related_document_not_found
 
 Returns `latest`, `report_count` and `limitations`. `latest` is null and `report_count` is 0 if no analysis has run. 404 if the document is unknown. `latest` is the report stored most recently. Repeating an older, already stored analysis does not make it the latest.
 
+### POST /documents/{document_id}/evidence
+
+Compares a document's extracted claims with passages quoted from other stored documents. It fetches nothing and does not search the web: it reads only documents already stored. Claims must have been extracted first.
+
+| Field | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `evidence_document_ids` | list of strings | `[]` | Up to 30 stored documents. |
+| `use_latest_coverage` | boolean | `true` | When no IDs are given, uses the documents in the latest coverage report. |
+| `deterministic_only` | boolean | `false` | Uses fixed rules only. Needs no model and no key. |
+| `model`, `effort` | string or null | `null` | Passed to the model provider. |
+
+Unless `deterministic_only` is true, the claims and the closest sentences from each document are sent to the selected model provider, one call per document for every 20 claims. This may cost money. Identical calls already recorded are replayed.
+
+Response: an `EvidenceRun`. It quotes single passages of at most 50 words and never includes full article text.
+
+| Field | Meaning |
+| --- | --- |
+| `run_id` | `evid-` plus 16 hex characters, a fingerprint of the content, the texts compared, the prompt and each call's settings and output. |
+| `claims_run_id`, `coverage_report_id` | The stored claim list and independence report that were used. |
+| `method`, `deterministic` | `model_assisted` and `false`, or `deterministic_rule` and `true`. |
+| `model`, `prompt_id`, `prompt_version` | Null when no model was used. |
+| `rule_version` | `lumen.evidence.v0.1`. |
+| `claim_summaries[]` | One per claim, described below. |
+| `rejected_edges[]` | Proposals code refused: `claim_id`, `evidence_document_id`, `proposed_quote` (cut to 300 characters), `proposed_stance`, `reason`. |
+| `llm_calls`, `limitations`, `created_at` | As for claim extraction. `limitations` ends with notes specific to the run. |
+
+**Stances.** `supported`, `contradicted`, `conflicting` and `insufficient`. They describe how a passage relates to a claim, not whether the claim is true. No confidence or claim status is set here, and stored claims keep `status: "unchecked"`.
+
+**Claim summary.**
+
+| Field | Meaning |
+| --- | --- |
+| `overall_stance` | Set by code from the edges. `conflicting` when any passage supports the claim and another contradicts it, when one passage does both, or when the two checkers read a passage in opposite ways. |
+| `supporting_edges`, `contradicting_edges`, `context_edges` | The passages. `context_edges` holds `conflicting` and `insufficient` ones. |
+| `supporting_independent_streams`, `contradicting_independent_streams` | Distinct streams from the independence report, never article counts. Documents the report does not cover count as one stream together, and only if no known stream is on that side. |
+| `has_primary_support`, `has_primary_contradiction` | A passage on that side comes from a `primary_document`. |
+| `any_checker_disagreement` | At least one passage was read in opposite ways. Any later confidence step must widen its band and show "checkers disagree". |
+| `prior_checks` | Earlier examinations, shown as context. |
+
+**Evidence edge.** `evidence_quote` is an exact slice of the evidence document at `evidence_quote_start` to `evidence_quote_end`, computed by code. `rationale` is at most 280 characters. A model rationale that is empty or uses verdict words is replaced.
+
+**Two checkers.** With a model, `checker_method` is `dual_checked`: the model's stance is in `stance`, and the fixed-rule checker's reading of the full sentence around the quote is in `second_checker_stance`. If one says `supported` and the other `contradicted`, `checkers_disagree` is true and `disagreement_note` says so. The model's stance is kept, not overridden. `insufficient` from the rules means they could not tell, so it is not a disagreement. Without a model, `checker_method` is `deterministic_rule` and `second_checker_stance` is null. `model_assisted` is reserved for passages the second checker did not read; none are produced today.
+
+**Rejections.** `quote_not_found`, `quote_too_long` (over 50 words), `quote_multi_sentence`, `empty_quote`, `unknown_claim` (the model named a claim it was not given) and `self_reference` (the article itself, or a stored copy with identical text, was offered as its own evidence). Repeated proposals for one passage are merged. If they carry opposite labels, the passage is `conflicting`.
+
+**Reprints of the article.** Documents in the same stream as the article being checked are listed and their stream is counted, but they do not affect `overall_stance`. `limitations` names them.
+
+**Source proximity.** Fixed rules, first match wins:
+
+| `source_proximity` | `primary_hop_distance` | Found from |
+| --- | --- | --- |
+| `social_post` | 2 | Submitted as a social post, or a social network address |
+| `primary_document` | 0 | Court, statute, SEC filing or official data address; a court caption, filing form or enactment wording; or text submitted as a transcript |
+| `wire_copy` | 2 | A wire credit, as in the coverage check |
+| `official_statement` | 1 | Government address, press-release address or service, or "FOR IMMEDIATE RELEASE" |
+| `secondhand` | 2 | Cites another outlet, a press release, a social post or another analyzed article |
+| `direct_reporting` | 1 | A named author and none of the above |
+| `unknown` | 3 | Anything else |
+
+**Prior checks.** Matched by names, figures and shared words (Jaccard of at least 0.5), at most three per claim. `display_text` always reads "previously examined — <publisher>, <date>, publisher wording: <verbatim>", and `disclaimer` is fixed. They never change a stance or a count. `claimreview_local_index` entries come from a local file named in `LUMEN_CLAIMREVIEW_INDEX`. `prior_lumen_run` entries are matching claims from other stored articles, and their wording is that claim's stored status.
+
+Opinions and claims that nothing could settle are listed but not compared.
+
+The run is stored as an `evidence_run` record with an `evidence_checked` ledger event. Repeating an identical run returns the stored one, with `replayed: true` on its calls, and adds no `evidence_checked` event. A missing event from an interrupted run is added next time.
+
+Failures return `detail` with `code`, `stage: "evidence"` and `message`: 404 for an unknown document or `not_extracted`, 422 for `evidence_document_not_found` or a malformed request, and the same model errors as claim extraction. Model errors are recorded in the ledger as `evidence_check_failed`, and no run is stored.
+
+### GET /documents/{document_id}/evidence
+
+Returns `latest`, `run_count` and `limitations`. `latest` is null and `run_count` is 0 if no check has run. 404 if the document is unknown. `latest` is the run stored most recently. Repeating an older, already stored run does not make it the latest.
+
 ### GET /ledger/verify
 
 Returns `AuditVerification` for the persistent ledger. `GET /audit/verify` covers only the in-memory demo ledger. The verification rules above apply to both.

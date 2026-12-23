@@ -6,7 +6,7 @@ Lumen is a tool for inspecting claims, evidence, uncertainty, provenance, and au
 
 This file has two parts:
 
-- **Part A — True today.** Limits of the code that exists now: the v0.6 controlled demo, and the real-article path (fetching, pasted text, claim extraction and source independence).
+- **Part A — True today.** Limits of the code that exists now: the v0.6 controlled demo, and the real-article path (fetching, pasted text, claim extraction, source independence and evidence comparison).
 - **Part B — Will apply once the rest of the pipeline ships.** Limits of the stages still being built per `docs/PLAN.md`. These do not describe current behavior.
 
 Some limits apply in both cases and are listed under "Applies in both".
@@ -20,9 +20,9 @@ Related references:
 
 ## Part A — True today
 
-### Real articles (`/inspect`, `POST /ingest/url`, `POST /ingest/text`, `POST /documents/{id}/claims`, `POST /documents/{id}/coverage`)
+### Real articles (`/inspect`, `POST /ingest/url`, `POST /ingest/text`, `POST /documents/{id}/claims`, `POST /documents/{id}/coverage`, `POST /documents/{id}/evidence`)
 
-- **Nothing is checked against evidence yet.** Claims are listed as "unchecked". There is no evidence search, contradiction check, or confidence band for real articles. The source-independence check counts common origins; it does not check whether a claim is true.
+- **No confidence band exists for real articles yet.** Claims stay listed as "unchecked", including on `/inspect`. The API can compare them with other stored documents, but there is no evidence search and no score. The source-independence check counts common origins; it does not check whether a claim is true.
 - **Claims are proposed by a language model.** It can miss claims, split or merge them badly, misread who is making a claim, or misstate its type. Code rejects any claim whose quote is not in the article, which blocks invented quotes but not every misreading. It also rejects a restatement that uses a number, name or acronym the article never uses. That check looks only for whether the name appears somewhere in the article, so it does not catch a real name attached to the wrong action or an invented name written in lowercase. The "who says so" field is checked the same way, including lowercase words, and a name is hidden when the sentence credits an unnamed group instead. It can still be wrong when it names a different person or organization from the article, or combines parts of two names. It can also reject a fair paraphrase. A restatement can still distort the quote it comes from, and this is not measured yet.
 - **Error rates are not published yet.** An early evaluation set exists in `evals/claims/`. It is eight short synthetic articles labeled by one person, so it is a development signal, not a measure of accuracy on real news.
 - **Extraction is not deterministic.** A fresh run on the same article can give a slightly different list. Recorded model calls replay exactly.
@@ -48,6 +48,21 @@ Related references:
 - **Search finds only part of the coverage.** GDELT limits requests, most Google News links hide the publisher's address and are skipped, and many sites block automated reading. Finding few articles does not mean few were published.
 - **Searching sends words to outside services.** When you turn search on, up to six words from the title or a claim go to GDELT and Google News.
 
+### Evidence comparison on real articles (`POST /documents/{id}/evidence`)
+
+- **A stance is not a verdict.** It says how one quoted passage relates to one claim. Many supporting passages do not make a claim true.
+- **It reads only the documents it is given.** Those are the ones you list or the ones in the latest coverage report. `insufficient` often means the right document was not there.
+- **Error rates on real news are unknown.** The set in `evals/evidence/` is small and synthetic, written by the same author as the rules. No real model has been scored on this step.
+- **The fixed-rule checker is narrow.** It compares English names, actions, figures, dates and negation, one sentence at a time. It misses paraphrase, sarcasm, pronouns and context from nearby sentences. When unsure it answers `insufficient`, so it misses real support and real contradictions. It can still be wrong when it does answer.
+- **A model can miss or misread evidence.** Code confirms that every quote is really in the document, not that it was read correctly. The second checker catches only opposite readings it can recognize; if it cannot tell, the model's stance stands with `second_checker_stance: "insufficient"`.
+- **Disagreement is flagged, not resolved.** When the checkers read a passage in opposite ways, the claim shows `conflicting`. No confidence band exists yet to widen.
+- **Reported speech counts as a passage.** "The owner said the mine is safe" can support "The mine is safe". The source type and quote are shown so you can judge it.
+- **Long sentences are skipped by the rules.** Passages over 50 words are not used without a model, and only the three closest passages per claim and document are compared.
+- **Source types are inferred.** They come from addresses, credits and wording. For pasted text the user typed those details, so a pasted "court filing" is not proof of one.
+- **Stream counts inherit the coverage check's errors.** A document the latest coverage report does not include never adds a stream.
+- **Prior fact-checks are matched by word overlap.** A match may concern a slightly different claim. They come from a file on this machine that you choose, and Lumen does not check it.
+- **Text may leave your machine.** Unless `deterministic_only` is set or a local model is used, claims and selected sentences go to the model provider.
+
 ### Controlled demo (v0.6)
 
 - The home page shows one controlled, fixture-backed claim story with four tabs: Story, Evidence, Why uncertain, and Audit.
@@ -70,7 +85,7 @@ These apply to the controlled demo, not to the real-article path. Every demo flo
 
 ## Part B — Will apply once the rest of the pipeline ships
 
-### Evidence-checker error
+### Evidence-checker error in confidence bands
 
 Deciding whether a piece of evidence supports or contradicts a claim is hard. On hard public benchmarks, the best available automated checkers are wrong roughly one time in four. Lumen's checkers will make errors of this kind. Lumen will publish its own measured error rates for each pipeline stage, and will widen the displayed confidence when its checkers disagree with each other. Treat every evidence link as something to inspect, not a settled finding.
 

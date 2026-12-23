@@ -28,6 +28,16 @@ from .coverage import (
     failure_warnings,
     ingest_candidates,
 )
+from .evidence import (
+    EVIDENCE_LIMITATIONS,
+    RECORD_KIND as EVIDENCE_RECORD_KIND,
+    EvidenceError,
+    EvidenceLookup,
+    EvidenceRequest,
+    EvidenceRun,
+    check_evidence,
+    latest_coverage_report,
+)
 from .llm import create_llm_client
 from .llm.types import LLMClient, LLMError
 from .contradiction import detect_contradictions
@@ -429,4 +439,51 @@ def get_document_coverage(document_id: str, store: Store = Depends(get_store)) -
         latest=IndependenceReport.model_validate(reports[-1]) if reports else None,
         report_count=len(reports),
         limitations=COVERAGE_LIMITATIONS,
+    )
+
+
+@app.post("/documents/{document_id}/evidence", response_model=EvidenceRun)
+def check_document_evidence(
+    document_id: str, request: EvidenceRequest, store: Store = Depends(get_store)
+) -> EvidenceRun:
+    if store.get_document(document_id) is None:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "No such document."})
+    evidence_ids = list(request.evidence_document_ids)
+    if not evidence_ids and request.use_latest_coverage:
+        report = latest_coverage_report(store, document_id)
+        evidence_ids = [item for item in report.analyzed_document_ids if item != document_id] if report else []
+    llm: LLMClient | None = None
+    if not request.deterministic_only:
+        llm = app.dependency_overrides.get(get_llm, get_llm)()
+    try:
+        return check_evidence(document_id, evidence_ids, store, llm=llm, model=request.model, effort=request.effort)
+    except EvidenceError as exc:
+        raise HTTPException(
+            status_code=404 if exc.code == "not_extracted" else 422,
+            detail={"code": exc.code, "stage": "evidence", "message": exc.message},
+        ) from exc
+    except LLMError as exc:
+        store.append_event(
+            operation="evidence_check_failed",
+            reason="The model-assisted evidence step did not complete.",
+            input_payload={"evidence_document_ids": sorted(set(evidence_ids))},
+            output_payload={"code": exc.code},
+            subject_id=document_id,
+            metadata={"code": exc.code},
+        )
+        raise HTTPException(
+            status_code=_LLM_STATUS.get(exc.code, 502),
+            detail={"code": exc.code, "stage": "evidence", "message": exc.message},
+        ) from exc
+
+
+@app.get("/documents/{document_id}/evidence", response_model=EvidenceLookup)
+def get_document_evidence(document_id: str, store: Store = Depends(get_store)) -> EvidenceLookup:
+    if store.get_document(document_id) is None:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "No such document."})
+    runs = store.list_records(EVIDENCE_RECORD_KIND, subject_id=document_id)
+    return EvidenceLookup(
+        latest=EvidenceRun.model_validate(runs[-1]) if runs else None,
+        run_count=len(runs),
+        limitations=EVIDENCE_LIMITATIONS,
     )

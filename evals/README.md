@@ -8,6 +8,7 @@ Files:
 - `golden_cases.json` — canonical edge cases the MVP should satisfy.
 - `eval_plan.md` — evaluation goals, invariants, suggested checks, and non-goals.
 - `claims/` — labeled synthetic articles for measuring model-assisted claim extraction. Unlike the rest of this directory, real runs call a paid model. See `claims/README.md`.
+- `evidence/` — labeled synthetic claim and evidence pairs for the evidence step. Runs offline with `scripts/eval_evidence.py`; no model is called. See `evidence/README.md`.
 
 Test-backed MVP invariants:
 - Audit ledger starts with a genesis event and detects tampering.
