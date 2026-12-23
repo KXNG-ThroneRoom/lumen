@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -16,7 +17,9 @@ from .types import Effort, LLMCallRecord, LLMError, LLMUsage, PromptSpec, T
 PROVIDER = "claude_cli"
 DEFAULT_BINARY = "claude"
 DEFAULT_TIMEOUT_SECONDS = 600.0
-COST_BASIS = "claude_cli_reported_estimate"
+COST_REPORTED = "claude_cli_reported_estimate"
+COST_FALLBACK = "published_price_table_fallback"
+COST_UNKNOWN = "unknown"
 
 Runner = Callable[..., Any]
 
@@ -81,7 +84,7 @@ class ClaudeCLILLM:
             prompt=prompt,
             user_content=user_content,
             schema=schema,
-            params={"effort": effort, "max_tokens": max_tokens, "cost_basis": COST_BASIS},
+            params={"effort": effort, "max_tokens": max_tokens},
             store=self.store,
         )
         replayed = call.replay(schema)
@@ -169,22 +172,42 @@ def _reply(envelope: dict[str, Any], requested_model: str) -> ProviderReply:
         cache_creation_input_tokens=count(raw.get("cache_creation_input_tokens")),
     )
     served_model = _served_model(envelope, requested_model)
-    reported = envelope.get("total_cost_usd")
-    has_cost = isinstance(reported, (int, float)) and not isinstance(reported, bool)
+    served_models = _served_models(envelope)
+    cost_usd, cost_basis = _cost(envelope, served_model, served_models, usage)
+    response_params: dict[str, Any] = {"cost_basis": cost_basis}
+    if served_models:
+        response_params["served_models"] = served_models
     structured = envelope.get("structured_output")
     result = envelope.get("result")
     return ProviderReply(
         served_model=served_model,
         stop_reason=envelope["stop_reason"] if isinstance(envelope.get("stop_reason"), str) else None,
         usage=usage,
-        cost_usd=float(reported) if has_cost else estimate_cost(served_model, usage),
+        cost_usd=cost_usd,
         text=json.dumps(structured, sort_keys=True) if structured is not None else (result if isinstance(result, str) else ""),
+        response_params=response_params,
     )
 
 
-def _served_model(envelope: dict[str, Any], requested_model: str) -> str:
+def _cost(
+    envelope: dict[str, Any], served_model: str, served_models: list[str], usage: LLMUsage
+) -> tuple[float | None, str]:
+    reported = envelope.get("total_cost_usd")
+    if isinstance(reported, (int, float)) and not isinstance(reported, bool) and math.isfinite(reported) and reported >= 0:
+        return float(reported), COST_REPORTED
+    if len(served_models) > 1 or usage == LLMUsage():
+        return None, COST_UNKNOWN
+    estimate = estimate_cost(served_model, usage)
+    return estimate, COST_UNKNOWN if estimate is None else COST_FALLBACK
+
+
+def _served_models(envelope: dict[str, Any]) -> list[str]:
     by_model = envelope.get("modelUsage")
-    names = sorted(by_model) if isinstance(by_model, dict) else []
+    return sorted(by_model) if isinstance(by_model, dict) else []
+
+
+def _served_model(envelope: dict[str, Any], requested_model: str) -> str:
+    names = _served_models(envelope)
     if not names or requested_model in names:
         return requested_model
     return ",".join(names)

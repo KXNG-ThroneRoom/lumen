@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import hashlib
 import socket
+from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from app import main
-from app.ingest import MAX_TEXT_CHARS, IngestError, ingest_text
+from app.ingest import MAX_TEXT_CHARS, IngestError, ingest_text, ingest_url
 from app.llm import FakeLLM
 from app.storage import Store
 
@@ -46,7 +49,7 @@ def test_text_is_stored_with_its_provenance(client, store):
     body = response.json()
     document = body["document"]
     assert body["schema_version"] == "lumen.ingest.text.v1" and body["already_stored"] is False
-    assert document["document_id"] == f"doc-{document['raw_sha256'][:16]}"
+    assert document["document_id"] == "doc-" + hashlib.sha256(b"manual_text\x00" + POST.encode()).hexdigest()[:16]
     assert document["input_method"] == "manual_text"
     assert document["requested_url"] is None and document["final_url"] is None
     assert document["title"] == "Bridge news" and document["authors"] == ["J. Doe"]
@@ -165,3 +168,35 @@ def test_malformed_requests_never_echo_the_submission(client, body):
     response = client.post("/ingest/text", json=body)
     assert response.status_code == 422
     assert "Halden" not in response.text
+
+
+@pytest.mark.parametrize("paste_first", [True, False])
+def test_pasted_page_source_never_shares_a_document_with_the_fetched_page(store, paste_first):
+    page = (Path(__file__).parent / "fixtures" / "articles" / "jsonld_article.html").read_bytes()
+
+    def serve(request):
+        if request.url.path != "/story":
+            return httpx.Response(404)
+        return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, content=page)
+
+    def fetch():
+        return ingest_url(
+            "https://news.example.com/story",
+            store=store,
+            transport=httpx.MockTransport(serve),
+            resolver=lambda host, port: ["93.184.216.34"],
+        )
+
+    def paste():
+        return ingest_text(page.decode("utf-8"), store=store, title="Fake title")
+
+    if paste_first:
+        pasted, fetched = paste(), fetch()
+    else:
+        fetched, pasted = fetch(), paste()
+    assert pasted.document.raw_sha256 == fetched.document.raw_sha256
+    assert pasted.document.document_id != fetched.document.document_id
+    assert pasted.already_stored is False and fetched.already_stored is False
+    assert fetched.document.input_method == "url" and fetched.document.title != "Fake title"
+    assert pasted.document.input_method == "manual_text"
+    assert store.verify_ledger().valid is True

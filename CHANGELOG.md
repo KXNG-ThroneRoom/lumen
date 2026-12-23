@@ -2,6 +2,16 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-23 — Fixes from the review of model choice and claim signals
+
+- **Invented speakers are rejected.** The "who says so" field must now use names and words from the article. If a sentence credits an unnamed group, such as "officials said", naming someone else no longer hides that: the name is replaced with a warning, or the claim is rejected if it drops the attribution.
+- **"Party A" is no longer confused with the word "a".** Single-letter names must match the article together with their label, so "Party A" is rejected when the article only mentions Party B.
+- **Unknown cost is no longer shown as $0.00.** Only a model server on the same machine is recorded as free. The cost and its label now both follow the model that answered. For the `claude` command, estimates are labeled as such and every model that took part is listed.
+- **An "opinion" label no longer hides a checkable number.** "Crime doubled." is flagged for its missing baseline whatever type the model gives it. The missing-baseline rule for exact figures uses text alone; the checkability label and looser words such as "surged" combine text with the model's claim type. The API contract lists which is which.
+- **Pasted text gets its own document IDs,** so pasting a page's source can never collide with the fetched page.
+- **Rejected proposals are cut to 300 characters** in stored runs and responses.
+- **A key typed into `LUMEN_LLM_API_KEY_ENV` by mistake is never repeated** in an error message.
+
 ## 2026-12-23 — Model choice, pasted text and claim signals
 
 - **Model choice.** Claim extraction can use the Anthropic API (default), the installed `claude` command, a model server on the same machine, or any OpenAI-compatible endpoint. Lumen never switches provider on its own.

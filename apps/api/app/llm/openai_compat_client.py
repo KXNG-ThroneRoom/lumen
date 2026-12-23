@@ -3,13 +3,14 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
 
 from .anthropic_client import MODEL_ENV_VAR
-from .pricing import estimate_cost, price_for
+from .pricing import estimate_cost
 from .recorded import ProviderReply, RecordedCall, count, extract_json_object
 from .types import Effort, LLMCallRecord, LLMError, LLMUsage, PromptSpec, T
 
@@ -18,9 +19,11 @@ LOCAL_PROVIDER = "local"
 DEFAULT_LOCAL_BASE_URL = "http://localhost:11434/v1"
 DEFAULT_TIMEOUT_SECONDS = 600.0
 
-COST_LOCAL = "zero_local_endpoint"
-COST_UNPRICED = "zero_assumed_unpriced_model"
+COST_LOCAL = "local_zero_assumed"
+COST_UNPRICED = "unpriced_remote_unknown"
+COST_NO_USAGE = "usage_not_reported_unknown"
 COST_PRICED = "published_price_table"
+_ENV_VAR_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
 
 ResponseFormat = Literal["json_schema", "json_object", "none"]
 RESPONSE_FORMATS: tuple[str, ...] = ("json_schema", "json_object", "none")
@@ -77,9 +80,15 @@ class OpenAICompatibleLLM:
         self._transport = transport
         self._client = client
         if api_key is None and api_key_env:
+            if not _ENV_VAR_NAME.fullmatch(api_key_env):
+                raise ValueError(
+                    "LUMEN_LLM_API_KEY_ENV must be the name of an environment variable (capital letters, digits and "
+                    "underscores), not the key itself."
+                )
             api_key = os.environ.get(api_key_env)
             if not api_key:
-                raise LLMError("no_credentials", f"The environment variable {api_key_env} is not set or is empty.")
+                message = "The environment variable named in LUMEN_LLM_API_KEY_ENV is not set or is empty."
+                raise LLMError("no_credentials", message)
         if api_key and not (api_key.isascii() and api_key.isprintable()):
             raise ValueError("The model endpoint API key contains characters that cannot be sent in a header.")
         self._api_key = api_key
@@ -94,10 +103,15 @@ class OpenAICompatibleLLM:
             )
         return self._client
 
-    def _cost_basis(self, model: str) -> str:
+    def _cost(self, served_model: str, usage: LLMUsage) -> tuple[float | None, str]:
         if self.is_local:
-            return COST_LOCAL
-        return COST_UNPRICED if price_for(model) is None else COST_PRICED
+            return 0.0, COST_LOCAL
+        estimate = estimate_cost(served_model, usage)
+        if estimate is None:
+            return None, COST_UNPRICED
+        if usage == LLMUsage():
+            return None, COST_NO_USAGE
+        return estimate, COST_PRICED
 
     def _request_body(
         self, prompt: PromptSpec, user_content: str, schema: type[T], model: str, max_tokens: int
@@ -136,7 +150,6 @@ class OpenAICompatibleLLM:
         requested_model = model or self.default_model
         if not requested_model:
             raise ValueError(f"No model is selected. Set {MODEL_ENV_VAR} to a model the endpoint serves.")
-        cost_basis = self._cost_basis(requested_model)
         call = RecordedCall.begin(
             provider=self.provider,
             requested_model=requested_model,
@@ -149,7 +162,6 @@ class OpenAICompatibleLLM:
                 "max_tokens": max_tokens,
                 "base_url": self.base_url,
                 "response_format": self.response_format,
-                "cost_basis": cost_basis,
             },
             store=self.store,
         )
@@ -189,12 +201,14 @@ class OpenAICompatibleLLM:
         finish_reason = choice.get("finish_reason") if isinstance(choice.get("finish_reason"), str) else None
         served_model = body["model"] if isinstance(body.get("model"), str) and body["model"] else requested_model
         usage = _usage(body)
+        cost_usd, cost_basis = self._cost(served_model, usage)
         reply = ProviderReply(
             served_model=served_model,
             stop_reason=finish_reason,
             usage=usage,
-            cost_usd=estimate_cost(served_model, usage) if cost_basis == COST_PRICED else 0.0,
+            cost_usd=cost_usd,
             text=content,
+            response_params={"cost_basis": cost_basis},
         )
 
         if finish_reason == "content_filter" or message.get("refusal"):

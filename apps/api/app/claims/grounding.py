@@ -62,6 +62,22 @@ GENERIC_OPENERS = frozenset(
     """.split()
 )
 
+SPEAKER_PLACEHOLDERS = frozenset(
+    """
+    anonymous article author individual individuals people person persons publication quoted reporter someone
+    source sources speaker speakers undisclosed unidentified unknown unnamed unspecified writer
+    """.split()
+)
+_ATTRIBUTION_GLUE = frozenset(
+    "cited cites citing mentions names quotes quoting relayed relaying report reported reporting reports uses via".split()
+)
+_SPOKES_ROLES = frozenset({"spokesman", "spokeswoman", "spokesperson", "spokesmen", "spokeswomen", "spokespeople"})
+_LETTER_GAP = r"[\s.,\-‐‑–/“”\"'‘’(]+"
+_LETTER_JOINERS = frozenset({"and", "or"})
+_LIST_GAP = re.compile(r"[\s.,\-‐‑–/]+")
+_WORD_GAP = re.compile(r"(?:['’‘ʼ]s)?[\s\-‐‑–/]+")
+_QUOTED_GAP = re.compile(r"[\s\-‐‑–/“”\"'‘’(]+")
+
 
 def strip_marks(value: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFKD", value) if not unicodedata.combining(ch))
@@ -115,9 +131,28 @@ class SourceVocabulary:
             return folded not in FUNCTION_WORDS and folded in self.folded
         return folded in self.folded or self._has_inflection_of(folded)
 
+    def mentions(self, word: str) -> bool:
+        if self.supports(word):
+            return True
+        folded = _fold(word)
+        if folded in _SPOKES_ROLES:
+            return not _SPOKES_ROLES.isdisjoint(self.folded)
+        parts = _parts(word)
+        return len(parts) > 1 and all(self.supports(part) for part in parts)
+
     def mentions_all(self, phrase: str) -> bool:
-        names = [_clean(match.group()) for match in _WORD.finditer(phrase)]
-        return bool(names) and all(self.supports(name) for name in names)
+        words = content_words(phrase)
+        return bool(words) and all(self.mentions(word) for word in words) and not unsupported_letters(phrase, self)
+
+    def mentions_any(self, phrase: str) -> bool:
+        return any(self.mentions(word) for word in content_words(phrase))
+
+    def has_labeled_letter(self, head: str, letter: str) -> bool:
+        folded = _fold(head)
+        forms = {folded, folded + "s", folded.removesuffix("s")}
+        heads = "|".join(re.escape(form) for form in sorted(forms, key=len, reverse=True) if form)
+        listed = rf"(?:[A-Z]\b{_LETTER_GAP}(?:(?:and|or)\s+)?)*"
+        return re.search(rf"\b(?i:{heads}){_LETTER_GAP}{listed}{letter}\b", self.text) is not None
 
     def supports_opener(self, name: str) -> bool:
         folded = _fold(name)
@@ -144,8 +179,70 @@ class SourceVocabulary:
         return False
 
 
-def unsupported_names(claim_text: str, source: SourceVocabulary) -> list[str]:
+def content_words(phrase: str) -> list[str]:
+    words = [_clean(match.group()) for match in _WORD.finditer(phrase)]
+    return [word for word in words if len(word) > 1 and (_is_acronym(word) or _fold(word) not in FUNCTION_WORDS)]
+
+
+def _letter_label(plain: str, spans: list[tuple[int, int]], index: int) -> str | None:
+    head = index
+    while head > 0:
+        start, end = spans[head - 1]
+        before, gap = plain[start:end], plain[end : spans[head][0]]
+        if before in _LETTER_JOINERS or (len(before) == 1 and before.isupper()):
+            if not _LIST_GAP.fullmatch(gap):
+                return None
+            head -= 1
+            continue
+        if len(before) == 1 or _fold(before) in FUNCTION_WORDS:
+            return None
+        joined = _WORD_GAP.fullmatch(gap) or (before[0].isupper() and _QUOTED_GAP.fullmatch(gap))
+        return before if joined else None
+    return None
+
+
+def unsupported_letters(text: str, source: SourceVocabulary) -> list[str]:
+    plain = strip_marks(text)
+    spans: list[tuple[int, int]] = []
+    for match in _WORD.finditer(plain):
+        if _fold(_clean(match.group())) in source.folded and _HYPHENS.search(match.group()):
+            spans.append(match.span())
+            continue
+        offset = match.start()
+        for part in _HYPHENS.split(match.group()):
+            if part:
+                spans.append((offset, offset + len(_POSSESSIVE.sub("", part))))
+            offset += len(part) + 1
     missing: list[str] = []
+    for index, (start, end) in enumerate(spans):
+        letter = plain[start:end]
+        if len(letter) != 1 or not letter.isupper():
+            continue
+        label = _letter_label(plain, spans, index)
+        if label is not None and not (letter == "I" and label.islower()):
+            supported = source.has_labeled_letter(label, letter)
+        elif letter.isascii():
+            supported = letter in ("A", "I") or letter in source.exact
+        else:
+            supported = _fold(letter) in source.folded
+        if not supported:
+            missing.append(letter)
+    return missing
+
+
+def unsupported_speaker_words(speaker: str, source: SourceVocabulary) -> list[str]:
+    missing = [
+        word
+        for word in content_words(speaker)
+        if not source.mentions(word)
+        and _fold(word) not in SPEAKER_PLACEHOLDERS
+        and not (word.islower() and word in _ATTRIBUTION_GLUE)
+    ]
+    return missing + unsupported_letters(speaker, source)
+
+
+def unsupported_names(claim_text: str, source: SourceVocabulary) -> list[str]:
+    missing: list[str] = unsupported_letters(claim_text, source)
     for match in _WORD.finditer(claim_text):
         name = _clean(match.group())
         if sum(ch.isalnum() for ch in name) < 2 or not any(ch.isupper() for ch in name):

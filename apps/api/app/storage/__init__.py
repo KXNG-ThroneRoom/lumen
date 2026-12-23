@@ -8,6 +8,7 @@ from .store import (
     StoredDocument,
     compute_event_hash,
     default_data_dir,
+    manual_text_document_id,
 )
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "StoredDocument",
     "compute_event_hash",
     "default_data_dir",
+    "manual_text_document_id",
 ]

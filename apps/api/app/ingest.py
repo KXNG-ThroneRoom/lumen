@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .article import ArticleExtractionError, ExtractedArticle, extract_article
 from .fetch import FetchError, FetchLimits, Resolver, fetch_url
 from .models import AuditVerification
-from .storage import LedgerEvent, StorageError, Store, StoredDocument
+from .storage import LedgerEvent, StorageError, Store, StoredDocument, manual_text_document_id
 
 URL_INGEST_LIMITATIONS = [
     "A fetched article is a container of claims. Fetching it does not verify anything it says.",
@@ -332,9 +332,10 @@ def ingest_text(
 
     submitted = text.replace("\x00", "")
     readable = _normalize_text(submitted)
-    raw_sha256 = store.put_blob(submitted.encode("utf-8"))
+    raw_bytes = submitted.encode("utf-8")
+    raw_sha256 = store.put_blob(raw_bytes)
     text_sha256 = store.put_blob(readable.encode("utf-8"))
-    document_id = _document_id(raw_sha256)
+    document_id = manual_text_document_id(raw_bytes)
     cleaned_author = _clean_detail(author)
     metadata: dict[str, Any] = {
         "provenance": "user_supplied_unverified",

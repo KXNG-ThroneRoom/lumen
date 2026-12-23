@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
@@ -25,6 +25,7 @@ class ProviderReply:
     usage: LLMUsage
     cost_usd: float | None
     text: str
+    response_params: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -100,7 +101,7 @@ class RecordedCall:
                 prompt=self.prompt,
                 input_sha256=self.input_sha256,
                 schema_sha256=self.schema_sha256,
-                params=self.params,
+                params=self.params if record is None else record.params,
                 latency_ms=self._elapsed_ms(),
                 record=record,
                 provider=self.provider,
@@ -129,7 +130,7 @@ class RecordedCall:
             prompt_sha256=self.prompt.sha256,
             input_sha256=self.input_sha256,
             schema_sha256=self.schema_sha256,
-            params=self.params,
+            params={**self.params, **reply.response_params},
             output_sha256=output_hash,
             stop_reason=reply.stop_reason,
             usage=reply.usage,

@@ -13,6 +13,9 @@ from app.audit import canonical_json
 from app.claims.extract import (
     ATTRIBUTION_WARNING,
     MAX_QUOTE_WORDS,
+    MAX_REJECTED_CHARS,
+    SPEAKER_CONFLICT_WARNING,
+    UNCONFIRMED_SPEAKER,
     UNNAMED_SPEAKER,
     ClaimProposals,
     ProposedClaim,
@@ -685,7 +688,7 @@ def test_verifiability_is_set_by_code(text, kind, expected):
         ("Kestrel Rail has reportedly held talks.", "the article"),
         ("A fire was reported near the depot.", "the article"),
         ("Officials in Kyiv said the bridge fell.", "unnamed officials"),
-        ("Officials said Russia attacked.", "Lena Hartigan"),
+        ("Officials said Russia attacked.", "Russia"),
     ],
 )
 def test_unnamed_sources_are_flagged(text, asserted_by):
@@ -869,3 +872,132 @@ def test_separate_context_is_never_merged_into_the_claim():
 @pytest.mark.parametrize("text, expected", [("Party A will cut taxes.", True), ("A will was found.", False), ("He left a will.", False)])
 def test_a_party_named_a_is_not_read_as_the_noun_will(text, expected):
     assert is_about_future(text) is expected
+
+
+def _reason(text, claim, quote=None, **kwargs):
+    run, _ = _run([[_claim(1, quote or text, claim, **kwargs)]], text=text)
+    assert run.claims == []
+    return run.rejected[0].reason
+
+
+OFFICIALS = "Officials said the bridge is safe."
+RUSSIA = "Russia criticized the bridge. Officials said the bridge is unsafe."
+RUSSIA_QUOTE = "Officials said the bridge is unsafe."
+
+
+@pytest.mark.parametrize("claim", ["The bridge is safe.", OFFICIALS])
+@pytest.mark.parametrize(
+    "speaker",
+    ["Jane Goodall", "jane goodall", "Officials, quoting Jane Goodall", "the president", "experts", "WHO", "the G7", "Party A"],
+)
+def test_speaker_missing_from_the_article_is_rejected(speaker, claim):
+    assert _reason(OFFICIALS, claim, asserted_by=speaker) == "unsupported_restatement"
+
+
+def test_invented_speaker_is_rejected_when_the_sentence_mentions_someone_else():
+    text = "Officials said Russia attacked."
+    assert _reason(text, text, asserted_by="Lena Hartigan") == "unsupported_restatement"
+
+
+@pytest.mark.parametrize("speaker", ["someone", "he", "the article's author", "the article"])
+def test_a_speaker_that_names_no_one_cannot_hide_lost_attribution(speaker):
+    assert _reason(OFFICIALS, "The bridge is safe.", asserted_by=speaker) == "attribution_lost"
+
+
+@pytest.mark.parametrize("speaker", ["Russia", "Russian officials"])
+@pytest.mark.parametrize("quote", [RUSSIA_QUOTE, "the bridge is unsafe"])
+def test_unrelated_entity_cannot_take_over_an_unnamed_sources_claim(speaker, quote):
+    assert _reason(RUSSIA, "The bridge is unsafe.", quote=quote, asserted_by=speaker) == "attribution_lost"
+    claim = _only(RUSSIA, quote=quote, claim=RUSSIA_QUOTE, asserted_by=speaker)
+    assert claim.anonymous_attribution is True
+    assert claim.asserted_by == UNCONFIRMED_SPEAKER and claim.attribution_warning == SPEAKER_CONFLICT_WARNING
+
+
+def test_unrelated_entity_does_not_clear_a_passive_unnamed_source():
+    text = "Russia criticized the bridge. The bridge was reported unsafe."
+    quote = "The bridge was reported unsafe."
+    assert _only(text, quote=quote, claim=quote, asserted_by="Russia").anonymous_attribution is True
+
+
+@pytest.mark.parametrize(
+    "text, speaker",
+    [
+        ("Officials at the Interior Ministry said the road closed.", "the Interior Ministry"),
+        ("The road closed, according to officials at the Interior Ministry.", "the Interior Ministry"),
+        ("The minister said critics argue the plan is flawed.", "the minister"),
+        ("The minister said critics argue the plan is flawed.", "the minister, as reported by the article"),
+    ],
+)
+def test_speaker_named_in_the_attribution_is_kept(text, speaker):
+    claim = _only(text, asserted_by=speaker)
+    assert claim.asserted_by == speaker and claim.attribution_warning is None
+
+
+def test_speaker_role_may_be_reworded():
+    text = "A spokeswoman for Kestrel Rail said talks ended."
+    assert _only(text, asserted_by="Kestrel Rail spokesperson").asserted_by == "Kestrel Rail spokesperson"
+
+
+@pytest.mark.parametrize(
+    "text, claim",
+    [
+        ("A plan by Party B will raise rates.", "Party A will raise rates."),
+        ("A plan by Party B will raise rates.", "Party-A will raise rates."),
+        ("A plan by Party B will raise rates.", 'Party "A" will raise rates.'),
+        ("A plan by Party B will raise rates.", "Party \u0410 will raise rates."),
+        ("A deal by Company Y closed.", "Company X closed a deal."),
+        ("Plan A failed.", "Plan B failed."),
+        ("Party A and Company B merged.", "Party B merged."),
+        ("Mr. A. Smith left Party B.", "Party A left."),
+        ("The firm closed.", "X closed."),
+    ],
+)
+def test_single_letter_names_must_match_the_article(text, claim):
+    assert _reason(text, claim) == "unsupported_restatement"
+
+
+@pytest.mark.parametrize(
+    "text, claim",
+    [
+        ("A plan by Party B will raise rates.", "Party B will raise rates."),
+        ("A plan by Party B will raise rates.", "A plan by Party B will raise rates."),
+        ("Party A\u2019s plan passed.", "The plan of Party A passed."),
+        ("Party A, B and C met.", "Party C met."),
+        ("Option A or B is open.", "Options A and B are open."),
+        ("Hepatitis-B spread.", "Hepatitis B spread."),
+        ("John F. Kennedy spoke.", "John F. Kennedy spoke."),
+        ("An X-ray showed it.", "An X-ray showed it."),
+    ],
+)
+def test_single_letter_names_from_the_article_are_accepted(text, claim):
+    assert _only(text, quote=text, claim=claim).text == claim
+
+
+@pytest.mark.parametrize(
+    "text, expected, missing",
+    [
+        ("Crime doubled.", VerifiabilityKind.CHECKABLE_WITH_MISSING_CONTEXT, True),
+        ("Crime rose 12% in April.", VerifiabilityKind.CHECKABLE, False),
+        ("The bridge is 40 metres long.", VerifiabilityKind.CHECKABLE, False),
+        ("Crime will double.", VerifiabilityKind.NOT_CHECKABLE_FUTURE, True),
+        ("The plan is a mess.", VerifiabilityKind.NOT_CHECKABLE_OPINION, False),
+        ("The 2019 plan is a mess.", VerifiabilityKind.NOT_CHECKABLE_OPINION, False),
+        ("The $4 million plan is a mess.", VerifiabilityKind.NOT_CHECKABLE_OPINION, False),
+        ("Crime doubled, which is shameful.", VerifiabilityKind.NOT_CHECKABLE_OPINION, True),
+        ("Fares should rise by 5%.", VerifiabilityKind.NOT_CHECKABLE_OPINION, True),
+    ],
+)
+def test_opinion_label_cannot_hide_a_measured_claim(text, expected, missing):
+    claim = _only(text, kind="opinion")
+    assert claim.kind is ClaimKind.OPINION
+    assert claim.verifiability is expected and claim.missing_denominator is missing
+
+
+def test_rejected_proposals_are_shortened():
+    text = "word " * 400
+    run, _ = _run([[_claim(1, text, text), _claim(1, "x" * MAX_REJECTED_CHARS, "Short.")]], text=text)
+    long, exact = run.rejected
+    assert long.reason == "quote_too_long"
+    for value in (long.quote, long.text):
+        assert len(value) == MAX_REJECTED_CHARS and value.endswith("...")
+    assert exact.quote == "x" * MAX_REJECTED_CHARS

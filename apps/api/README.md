@@ -31,7 +31,7 @@ Set `LUMEN_LLM_PROVIDER` before starting the server. Lumen uses only the provide
 | --- | --- |
 | `LUMEN_MODEL` | Model name. Defaults to `claude-haiku-5-5` for `anthropic` and `claude_cli`. Required for the other two. |
 | `LUMEN_LLM_BASE_URL` | Endpoint address up to, but not including, `/chat/completions`. `local` defaults to `http://localhost:11434/v1` (Ollama) and accepts only addresses on this machine. |
-| `LUMEN_LLM_API_KEY_ENV` | Name of the environment variable that holds the endpoint's key, if it needs one. |
+| `LUMEN_LLM_API_KEY_ENV` | Name of the environment variable that holds the endpoint's key, if it needs one. Capital letters, digits and underscores only. Never put the key itself here. |
 | `LUMEN_LLM_RESPONSE_FORMAT` | `json_schema` (default), `json_object` or `none`. Use the last two if the server does not support JSON schemas. |
 
 Example with Ollama:
@@ -42,8 +42,8 @@ LUMEN_LLM_PROVIDER=local LUMEN_MODEL=<installed model> uvicorn --app-dir apps/ap
 
 - The model server's context window must fit the prompt plus about 1,200 words of article. Some servers cut longer input without an error, which leads to missed claims.
 - `local` and `openai_compat` record the `effort` setting but do not send it (`effort_sent: false`).
-- Cost is recorded as zero for a local endpoint (`cost_basis: zero_local_endpoint`). It is also recorded as zero when Lumen has no price for the model (`cost_basis: zero_assumed_unpriced_model`); in that case the provider may still charge you.
-- `claude_cli` runs with tools, project instructions and session history turned off. It records the cost Claude Code reports, which on a subscription is an estimate, not a charge.
+- Cost is recorded as zero only for an endpoint on this machine (`cost_basis: local_zero_assumed`). For a remote model Lumen has no price for, `cost_usd` is null (`cost_basis: unpriced_remote_unknown`) and the page shows "unknown"; the provider may still charge you. All values are listed in `docs/architecture/API_CONTRACT.md`.
+- `claude_cli` runs with tools, project instructions and session history turned off. It records the cost Claude Code reports, which on a subscription is an estimate, not a charge. If none is reported, Lumen estimates it and labels it `published_price_table_fallback`. `served_models` lists every model that took part.
 - Every provider records its calls and replays identical ones without a new request. Tests make no model or network calls.
 
 Controlled demo routes:

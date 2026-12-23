@@ -18,9 +18,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..audit import canonical_json
 from ..llm.types import Effort, LLMCallRecord, LLMClient, PromptSpec
-from .grounding import SourceVocabulary, unsupported_names
+from .grounding import SPEAKER_PLACEHOLDERS, SourceVocabulary, content_words, unsupported_names, unsupported_speaker_words
 from .matching import locate_quote, paragraph_of, paragraph_spans, sentence_containing, spans_multiple_sentences
-from .signals import classify_verifiability, has_anonymous_attribution, lacks_denominator
+from .signals import classify_verifiability, contradicts_unnamed_group, credits_unnamed_group, has_anonymous_attribution, lacks_denominator
 from .types import (
     ClaimKind,
     ExtractedClaim,
@@ -33,6 +33,7 @@ from .types import (
 
 CHUNK_WORDS = 1200
 MAX_QUOTE_WORDS = 50
+MAX_REJECTED_CHARS = 300
 
 EXTRACTION_LIMITATIONS: list[str] = [
     "Claims were proposed by a language model and may miss claims the article makes or state some of them imperfectly.",
@@ -40,7 +41,8 @@ EXTRACTION_LIMITATIONS: list[str] = [
     "Proposals whose quote could not be found in the article, that named someone or something the article never mentions, "
     "or that repeated another claim, were rejected and are counted.",
     "Notes on whether a claim can be checked, whether its source is unnamed, and whether a statistic lacks a comparison "
-    "base come from fixed word rules. They can be wrong and say nothing about whether the claim is true.",
+    "base come from fixed word rules, some of which also use the claim type or speaker the model proposed. They can be "
+    "wrong and say nothing about whether the claim is true.",
     "No claim has been checked against evidence at this stage, and listing a claim says nothing about whether it is true.",
     "Lumen is measuring how often this step misses or misstates claims and will publish those error rates.",
     "This step uses a language model and is not deterministic: a fresh run on the same article can give a slightly "
@@ -72,6 +74,10 @@ def is_attributed(asserted_by: str) -> bool:
 
 UNNAMED_SPEAKER = "someone quoted in the article (not named by the model)"
 ATTRIBUTION_WARNING = "The quoted sentence reports what someone said, but no speaker was named for this claim."
+UNCONFIRMED_SPEAKER = "an unnamed source quoted in the article"
+SPEAKER_CONFLICT_WARNING = (
+    "The model named a speaker, but the quoted sentence credits an unnamed group instead, so that name is not shown."
+)
 
 _REPORTING_VERBS = re.compile(
     r"\b(said|says|told|stated|claimed|argued|warned|announced|insisted|denied|acknowledged)\b", re.I
@@ -208,6 +214,20 @@ def _served_model(records: list[LLMCallRecord]) -> str:
     return ",".join(seen)
 
 
+def _capped(value: str) -> str:
+    return value if len(value) <= MAX_REJECTED_CHARS else value[: MAX_REJECTED_CHARS - 3] + "..."
+
+
+def _rejection(prop: ProposedClaim, reason: str) -> RejectedClaim:
+    return RejectedClaim(text=_capped(prop.claim), quote=_capped(prop.quote), reason=reason)
+
+
+def _names_no_one(asserted_by: str, sentence: str) -> bool:
+    if any(word.casefold() not in SPEAKER_PLACEHOLDERS for word in content_words(asserted_by)):
+        return False
+    return not SourceVocabulary.from_text(sentence).mentions_any(asserted_by)
+
+
 @dataclass
 class _Accepted:
     start: int
@@ -250,9 +270,24 @@ def _decide(
     if unsupported_names(claim_text, vocabulary):
         return "unsupported_restatement"
 
+    paragraph_start, paragraph_end = spans[paragraph_of(spans, start) - 1]
+    paragraph = text[paragraph_start:paragraph_end]
+    sentence = sentence_containing(paragraph, start - paragraph_start, end - paragraph_start)
+
     asserted_by = prop.asserted_by.strip() or "the article"
     warning: str | None = None
-    if not is_attributed(asserted_by) and reads_as_reported_speech(quote):
+    if is_attributed(asserted_by):
+        if any(d not in article_digits for d in _DIGITS.findall(asserted_by)):
+            return "unsupported_restatement"
+        if unsupported_speaker_words(asserted_by, vocabulary):
+            return "unsupported_restatement"
+        if contradicts_unnamed_group(sentence, asserted_by):
+            if not keeps_reporting(claim_text) and not credits_unnamed_group(claim_text):
+                return "attribution_lost"
+            asserted_by, warning = UNCONFIRMED_SPEAKER, SPEAKER_CONFLICT_WARNING
+        elif _names_no_one(asserted_by, sentence) and reads_as_reported_speech(quote) and not keeps_reporting(claim_text):
+            return "attribution_lost"
+    elif reads_as_reported_speech(quote):
         if not keeps_reporting(claim_text):
             return "attribution_lost"  # reported speech restated as the article's own bare fact
         asserted_by, warning = UNNAMED_SPEAKER, ATTRIBUTION_WARNING
@@ -266,9 +301,6 @@ def _decide(
     if note is None and pronoun:
         note = f'The claim begins with "{pronoun.group(1)}", and the claim text does not say who or what that refers to.'
 
-    paragraph_start, paragraph_end = spans[paragraph_of(spans, start) - 1]
-    paragraph = text[paragraph_start:paragraph_end]
-    sentence = sentence_containing(paragraph, start - paragraph_start, end - paragraph_start)
     missing_denominator = lacks_denominator(quote, paragraph, kind)
 
     return _Accepted(
@@ -290,9 +322,8 @@ def _decide(
         ),
         anonymous_attribution=has_anonymous_attribution(
             sentence,
-            identified_speaker=(
-                asserted_by if is_attributed(asserted_by) and vocabulary.mentions_all(asserted_by) else None
-            ),
+            identified_speaker=asserted_by if is_attributed(asserted_by) and warning is None else None,
+            paragraph=paragraph,
         ),
         missing_denominator=missing_denominator,
         normalized=quote != prop.quote,
@@ -367,11 +398,11 @@ def extract_claims(
     for order, prop in enumerate(proposals):
         decision = _decide(prop, text, article_digits, vocabulary, spans)
         if isinstance(decision, str):
-            rejected.append(RejectedClaim(text=prop.claim, quote=prop.quote, reason=decision))
+            rejected.append(_rejection(prop, decision))
             continue
         key = (decision.start, decision.end, _norm_claim(decision.text))
         if key in seen:
-            rejected.append(RejectedClaim(text=prop.claim, quote=prop.quote, reason="duplicate"))
+            rejected.append(_rejection(prop, "duplicate"))
             continue
         seen.add(key)
         decision.order = order

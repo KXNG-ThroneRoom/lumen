@@ -191,14 +191,14 @@ def test_http_errors_are_mapped_and_audited(store, reply, code):
 @pytest.mark.parametrize(
     "base_url, model, cost, basis",
     [
-        (LOCAL_URL, "claude-haiku-5-5", 0.0, "zero_local_endpoint"),
-        ("http://127.0.0.1:8080/v1", "m", 0.0, "zero_local_endpoint"),
-        ("http://[::1]:8080/v1", "m", 0.0, "zero_local_endpoint"),
-        (REMOTE_URL, "m", 0.0, "zero_assumed_unpriced_model"),
-        ("https://localhost.example.com/v1", "m", 0.0, "zero_assumed_unpriced_model"),
+        (LOCAL_URL, "claude-haiku-5-5", 0.0, "local_zero_assumed"),
+        ("http://127.0.0.1:8080/v1", "m", 0.0, "local_zero_assumed"),
+        ("http://[::1]:8080/v1", "m", 0.0, "local_zero_assumed"),
+        (REMOTE_URL, "m", None, "unpriced_remote_unknown"),
+        ("https://localhost.example.com/v1", "m", None, "unpriced_remote_unknown"),
     ],
 )
-def test_zero_costs_are_labeled(base_url, model, cost, basis):
+def test_only_local_endpoints_are_recorded_as_free(base_url, model, cost, basis):
     _, record = ask(http_llm(Endpoint(completion(json.dumps(GOOD))), base_url=base_url), model=model)
     assert record.cost_usd == cost
     assert record.params["cost_basis"] == basis
@@ -425,3 +425,91 @@ def test_app_uses_the_selected_provider_and_reports_bad_settings(store, monkeypa
     finally:
         main._default_llm.cache_clear()
         main.app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize(
+    "requested, served, basis",
+    [
+        ("my-alias", "claude-haiku-5-5", "published_price_table"),
+        ("claude-haiku-5-5", "mystery-model", "unpriced_remote_unknown"),
+    ],
+)
+def test_remote_cost_and_label_both_follow_the_served_model(store, requested, served, basis):
+    endpoint = Endpoint(completion(json.dumps(GOOD), model=served))
+    llm = http_llm(endpoint, store, base_url=REMOTE_URL)
+    _, record = ask(llm, model=requested)
+    assert record.params["cost_basis"] == basis
+    assert (record.cost_usd is None) is (basis == "unpriced_remote_unknown")
+    _, replayed = ask(llm, model=requested)
+    assert replayed.replayed is True and len(endpoint.requests) == 1
+    assert (replayed.cost_usd, replayed.params) == (record.cost_usd, record.params)
+
+
+def test_remote_cost_is_unknown_when_usage_is_not_reported():
+    reply = completion(json.dumps(GOOD), model="claude-haiku-5-5")
+    reply["usage"] = None
+    _, record = ask(http_llm(Endpoint(reply), base_url=REMOTE_URL))
+    assert record.cost_usd is None and record.params["cost_basis"] == "usage_not_reported_unknown"
+
+
+def test_failed_remote_call_records_its_cost_basis(store):
+    with pytest.raises(LLMError):
+        ask(http_llm(Endpoint(completion("oops")), store, base_url=REMOTE_URL))
+    metadata = store.head().metadata
+    assert metadata["cost_usd"] is None and metadata["params"]["cost_basis"] == "unpriced_remote_unknown"
+
+
+@pytest.mark.parametrize("name", ["sk-RawCredential123", "lower_case", "1ABC", "MY VAR", "MY_VAR\n", "RAWCREDENTIAL123"])
+def test_a_credential_given_as_a_variable_name_is_never_repeated(store, monkeypatch, name):
+    with pytest.raises((ValueError, LLMError)) as caught:
+        http_llm(Endpoint(), api_key_env=name)
+    assert name.strip() not in str(caught.value)
+
+    monkeypatch.setenv("LUMEN_LLM_PROVIDER", "openai_compat")
+    monkeypatch.setenv("LUMEN_LLM_BASE_URL", REMOTE_URL)
+    monkeypatch.setenv("LUMEN_MODEL", "m")
+    monkeypatch.setenv("LUMEN_LLM_API_KEY_ENV", name.strip())
+    monkeypatch.setattr(main, "_default_store", lambda: store)
+    main._default_llm.cache_clear()
+    main.app.dependency_overrides[main.get_store] = lambda: store
+    try:
+        response = TestClient(main.app).post("/documents/doc-0000000000000000/claims")
+        assert response.status_code == 503
+        assert name.strip() not in response.text
+    finally:
+        main._default_llm.cache_clear()
+        main.app.dependency_overrides.clear()
+
+
+def test_cli_reported_cost_is_labeled():
+    _, record = ask(ClaudeCLILLM(runner=Runner(json.dumps(envelope()))))
+    assert record.params["cost_basis"] == "claude_cli_reported_estimate"
+    assert record.params["served_models"] == ["claude-haiku-5-5"]
+
+
+@pytest.mark.parametrize("reported", [None, "0.1", True, -1, float("nan")])
+def test_cli_cost_from_the_price_table_is_labeled_as_a_fallback(reported):
+    _, record = ask(ClaudeCLILLM(runner=Runner(json.dumps(envelope(total_cost_usd=reported)))))
+    assert record.cost_usd > 0
+    assert record.params["cost_basis"] == "published_price_table_fallback"
+
+
+def test_cli_partial_fallback_is_visible(store):
+    models = {"claude-haiku-5-5": {"outputTokens": 9}, "claude-opus-5-5": {"outputTokens": 170}}
+    runner = Runner(json.dumps(envelope(modelUsage=models)))
+    _, record = ask(ClaudeCLILLM(store=store, runner=runner))
+    assert record.params["served_models"] == ["claude-haiku-5-5", "claude-opus-5-5"]
+    assert store.head().metadata["params"]["served_models"] == record.params["served_models"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"modelUsage": {"claude-haiku-5-5": {}, "claude-opus-5-5": {}}},
+        {"modelUsage": {"mystery-model": {}}},
+        {"usage": None},
+    ],
+)
+def test_cli_cost_is_unknown_when_it_cannot_be_estimated(changes):
+    _, record = ask(ClaudeCLILLM(runner=Runner(json.dumps(envelope(total_cost_usd=None, **changes)))))
+    assert record.cost_usd is None and record.params["cost_basis"] == "unknown"
