@@ -1,5 +1,10 @@
-import type { LedgerEvent, UrlIngestResponse } from './types';
-import { describeStep, formatCount, formatPublished, formatTime, splitParagraphs } from './format';
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { getDocumentEvents, getLedgerStatus } from './api';
+import { ClaimsSection } from './ClaimsSection';
+import type { AuditVerification, LedgerEvent, UrlIngestResponse } from './types';
+import { describeStep, formatCount, formatPublished, formatTime } from './format';
 import styles from './inspect.module.css';
 
 function metaString(value: unknown): string | null {
@@ -44,13 +49,30 @@ function TechnicalDetails({ event }: { event: LedgerEvent }) {
 }
 
 export function InspectResultView({ data }: { data: UrlIngestResponse }) {
-  const { article, document, audit_events: events, audit_verification: ledger } = data;
+  const { article, document } = data;
+  const [events, setEvents] = useState<LedgerEvent[]>(data.audit_events);
+  const [ledger, setLedger] = useState<AuditVerification>(data.audit_verification);
+  const refreshAbort = useRef<AbortController | null>(null);
+
+  useEffect(() => () => refreshAbort.current?.abort(), []);
+
+  // After a claims step, pull the fresh audit steps and ledger status so the new step shows up.
+  const refreshRecord = useCallback(() => {
+    refreshAbort.current?.abort();
+    const abort = new AbortController();
+    refreshAbort.current = abort;
+    void getDocumentEvents(document.document_id, abort.signal).then((fresh) => {
+      if (fresh && !abort.signal.aborted) setEvents(fresh);
+    });
+    void getLedgerStatus(abort.signal).then((fresh) => {
+      if (fresh && !abort.signal.aborted) setLedger(fresh);
+    });
+  }, [document.document_id]);
   const title = article.title ?? document.title;
   const publisher = article.site_name ?? document.site_name;
   const authors = article.authors.length > 0 ? article.authors : document.authors;
   const published = article.published_at ?? document.published_at;
   const originalUrl = document.final_url ?? document.requested_url;
-  const paragraphs = splitParagraphs(article.text);
 
   return (
     <div className={styles.result}>
@@ -99,6 +121,17 @@ export function InspectResultView({ data }: { data: UrlIngestResponse }) {
           These details come from the page itself. Lumen has not independently checked them.
         </p>
 
+        <p className={styles.note}>
+          Lumen keeps an exact copy for its own checking and shows only short quotes.{' '}
+          {originalUrl ? (
+            <a href={originalUrl} target="_blank" rel="noopener noreferrer" className={styles.link}>
+              Read the full article at the source.
+            </a>
+          ) : (
+            'Read the full article at the source.'
+          )}
+        </p>
+
         {article.warnings.length > 0 ? (
           <div className={`${styles.callout} ${styles.toneMiddle}`} role="note">
             <p className={styles.calloutTitle}>
@@ -113,35 +146,7 @@ export function InspectResultView({ data }: { data: UrlIngestResponse }) {
         ) : null}
       </article>
 
-      <section className={styles.section} aria-labelledby="claims-heading">
-        <h2 id="claims-heading" className={styles.sectionTitle}>
-          Claims
-        </h2>
-        <div className={styles.empty}>
-          <p className={styles.emptyTitle}>Not built yet</p>
-          <p>
-            Lumen cannot pull claims out of an article yet. When it can, each claim the article makes will appear here,
-            with the evidence for it and against it, and what is still unclear.
-          </p>
-          <p className={styles.muted}>Nothing in this article has been checked.</p>
-        </div>
-      </section>
-
-      <section className={styles.section} aria-labelledby="text-heading">
-        <h2 id="text-heading" className={styles.sectionTitle}>
-          Article text
-        </h2>
-        <details className={styles.textDetails}>
-          <summary className={styles.summaryButton}>
-            Show the text Lumen pulled out ({formatCount(article.word_count)} words)
-          </summary>
-          <div className={styles.articleText}>
-            {paragraphs.map((para, index) => (
-              <p key={index}>{para}</p>
-            ))}
-          </div>
-        </details>
-      </section>
+      <ClaimsSection documentId={document.document_id} onExtracted={refreshRecord} />
 
       <section className={styles.section} aria-labelledby="steps-heading">
         <h2 id="steps-heading" className={styles.sectionTitle}>
@@ -167,26 +172,18 @@ export function InspectResultView({ data }: { data: UrlIngestResponse }) {
 
         {ledger.valid ? (
           <p className={`${styles.badge} ${styles.toneGood}`}>
-            <span className={styles.badgeLabel}>Record intact:</span> {formatCount(ledger.event_count)} entries checked across Lumen&apos;s whole record.
-            None of Lumen&apos;s recorded steps has been changed or removed since it was written. This is about Lumen&apos;s
-            own record, not about the article.
+            <span className={styles.badgeLabel}>Record consistent:</span> {formatCount(ledger.event_count)} entries
+            checked. Each recorded step still matches the one before it. This checks Lumen&apos;s own record for internal
+            consistency; it cannot detect a record that was cut short or rebuilt, and it says nothing about whether the
+            article is accurate.
           </p>
         ) : (
           <div className={`${styles.callout} ${styles.toneBad}`} role="alert">
             <p className={styles.calloutTitle}>
-              <span className={styles.badgeLabel}>Warning</span> Lumen&apos;s record of its own steps failed its integrity
-              check
+              <span className={styles.badgeLabel}>Warning</span> Lumen&apos;s record of its own steps is not consistent
             </p>
-            <p>Some recorded steps may have been changed or lost. Treat this result with extra care.</p>
-            {ledger.errors.length > 0 ? (
-              <ul className={styles.plainList}>
-                {ledger.errors.map((err) => (
-                  <li key={err} className={styles.wrap}>
-                    {err}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+            <p>A recorded step no longer matches the one before it. Treat this result with extra care.</p>
+            {ledger.errors.length > 0 ? <p className={styles.wrap}>{ledger.errors[0]}</p> : null}
           </div>
         )}
       </section>
@@ -200,6 +197,28 @@ export function InspectResultView({ data }: { data: UrlIngestResponse }) {
             <li key={limit}>{limit}</li>
           ))}
         </ul>
+      </section>
+
+      <section className={styles.section} aria-labelledby="about-heading">
+        <h2 id="about-heading" className={styles.sectionTitle}>
+          About Lumen
+        </h2>
+        <div className={styles.about}>
+          <p>Lumen exposes methods, evidence, claims, uncertainty, and provenance.</p>
+          <p>Lumen helps humans reason; it does not replace judgment.</p>
+          <p>Unknown, unresolved, and contested are valid outcomes.</p>
+          <p className={styles.muted}>An audit trail shows what Lumen did. It does not prove that any claim is true.</p>
+          <p>
+            <a
+              href="https://github.com/KXNG-ThroneRoom/lumen/blob/main/LIMITATIONS.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`${styles.link} ${styles.tapLink}`}
+            >
+              Read Lumen&apos;s limitations
+            </a>
+          </p>
+        </div>
       </section>
     </div>
   );

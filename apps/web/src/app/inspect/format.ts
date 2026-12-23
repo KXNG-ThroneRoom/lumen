@@ -17,13 +17,6 @@ export function formatTime(raw: string): string {
   return parsed.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 }
 
-export function splitParagraphs(text: string): string[] {
-  return text
-    .split(/\n\s*\n/)
-    .map((para) => para.trim())
-    .filter(Boolean);
-}
-
 const STEP_SENTENCES: Record<string, string> = {
   url_fetched: 'Fetched the page and saved an exact copy',
   article_extracted: 'Pulled out the article text',
@@ -31,6 +24,11 @@ const STEP_SENTENCES: Record<string, string> = {
   document_seen_again: 'Recognized a page it had already saved',
   url_fetch_failed: 'Tried to fetch the page, but could not',
   article_extraction_failed: 'Could not pull out the article text',
+  claims_extracted: 'Listed the claims the article makes, keeping only those that quote it exactly',
+  claims_extraction_failed: "Tried to list the article's claims, but that step did not finish",
+  schema_migration: "Upgraded Lumen's own record store",
+  model_call_recorded: 'Recorded a call to the language model',
+  model_call_failed: 'A call to the language model did not produce a usable answer',
 };
 
 export function describeStep(operation: string, reason: string): string {
@@ -39,4 +37,62 @@ export function describeStep(operation: string, reason: string): string {
 
 export function formatCount(value: number): string {
   return value.toLocaleString();
+}
+
+const KIND_LABELS: Record<string, string> = {
+  factual: 'Statement of fact',
+  statistical: 'Number or statistic',
+  quote: 'Someone said this',
+  causal: 'Cause and effect',
+  prediction: 'Prediction',
+  opinion: 'Opinion',
+};
+
+export function kindLabel(kind: string): string {
+  return KIND_LABELS[kind] ?? kind;
+}
+
+/** Opinions and predictions are not statements about what is; they get the uncertain tone. */
+export function isJudgmentKind(kind: string): boolean {
+  return kind === 'opinion' || kind === 'prediction';
+}
+
+const REJECTION_REASONS: Record<string, string> = {
+  quote_not_found: 'Its quote was not in the article',
+  quote_too_long: 'Its quote was too long to be one claim',
+  duplicate: 'It repeated another claim',
+  empty_claim: 'It was empty',
+  unsupported_number: 'It contained a number the article does not state',
+  attribution_lost: 'It stated as fact something the article only reported someone as saying',
+  quote_multi_sentence: 'Its quote ran over more than one sentence',
+};
+
+export function rejectionReason(reason: string): string {
+  return REJECTION_REASONS[reason] ?? reason;
+}
+
+function plural(count: number, one: string, many: string): string {
+  return `${formatCount(count)} ${count === 1 ? one : many}`;
+}
+
+export function claimsSummary(accepted: number, rejected: number, reasons: string[]): string {
+  const found = accepted === 0 ? 'No claims found.' : `${plural(accepted, 'claim', 'claims')} found.`;
+  if (rejected <= 0) return found;
+  const verb = rejected === 1 ? 'was' : 'were';
+  const why =
+    reasons.length > 0 && reasons.every((reason) => reason === 'quote_not_found')
+      ? `because ${rejected === 1 ? 'its quote was' : 'their quotes were'} not in the article word for word`
+      : 'for the reasons listed below';
+  return `${found} ${formatCount(rejected)} more ${verb} proposed and thrown out ${why}.`;
+}
+
+/** Sum of estimated model costs, or "unknown" if any call has no price. */
+export function formatCost(costs: Array<number | null>): string {
+  if (costs.length === 0) return '$0.00';
+  if (costs.some((cost) => cost === null)) return 'unknown';
+  const total = (costs as number[]).reduce((sum, cost) => sum + cost, 0);
+  if (total === 0) return '$0.00';
+  if (total >= 0.01) return `$${total.toFixed(2)}`;
+  if (total >= 0.0001) return `$${total.toFixed(4)}`;
+  return 'less than $0.0001';
 }

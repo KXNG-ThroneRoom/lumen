@@ -33,3 +33,6 @@ logs/
 # Generated artifacts
 *.log
 *.tsbuildinfo
+
+# Eval run outputs (publish chosen reports deliberately)
+evals/claims/results/

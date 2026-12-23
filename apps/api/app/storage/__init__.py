@@ -1,4 +1,4 @@
-"""Persistent append-only storage: documents, content-addressed blobs, audit ledger."""
+"""Persistent append-only storage: documents, records, content-addressed blobs, audit ledger."""
 
 from .store import (
     SCHEMA_VERSION,

@@ -8,6 +8,11 @@ Three things live under one data directory:
 * ``blobs/<first 2 hex>/<full sha256 hex>`` - content-addressed raw bytes, written
   atomically and re-hashed on every read.
 
+Since schema version 2 the database also holds ``records``: generic insert-only
+JSON records addressed by ``(kind, record_id)`` (for example recorded model
+calls, kind ``llm_call``). Older databases are migrated in place on open; the
+migration only adds tables and appends a ``schema_migration`` ledger event.
+
 Thread safety: each thread gets its own sqlite3 connection (``threading.local``).
 Appends run inside ``BEGIN IMMEDIATE`` with a busy timeout and read the chain
 head inside that same transaction, so concurrent appends from threads *or*
@@ -37,7 +42,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from ..audit import GENESIS_PREVIOUS_HASH, RULE_VERSION, canonical_json, hash_payload
 from ..models import AuditVerification
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 CODE_VERSION = "lumen-api/0.2.0"
 DB_FILENAME = "lumen.db"
 BLOB_DIRNAME = "blobs"
@@ -45,6 +50,7 @@ BUSY_TIMEOUT_MS = 30_000
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
+# Version-1 schema. Frozen: never edit it; add a migration to MIGRATIONS instead.
 SCHEMA_SQL = f"""
 CREATE TABLE IF NOT EXISTS schema_meta (
     key   TEXT PRIMARY KEY,
@@ -108,6 +114,32 @@ WHEN NEW.seq != (SELECT COALESCE(MAX(seq), -1) + 1 FROM ledger_events)
         (SELECT event_hash FROM ledger_events WHERE seq = NEW.seq - 1))
 BEGIN SELECT RAISE(ABORT, 'ledger_events chain violation: bad seq or previous_event_hash'); END;
 """
+
+# Version 2: generic insert-only records (e.g. recorded model calls).
+RECORDS_SQL = """
+CREATE TABLE IF NOT EXISTS records (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind       TEXT NOT NULL,
+    record_id  TEXT NOT NULL,
+    subject_id TEXT,
+    created_at TEXT NOT NULL,
+    body_json  TEXT NOT NULL,
+    UNIQUE (kind, record_id)
+);
+
+CREATE INDEX IF NOT EXISTS records_kind_subject ON records (kind, subject_id, seq);
+
+CREATE TRIGGER IF NOT EXISTS records_no_update
+BEFORE UPDATE ON records
+BEGIN SELECT RAISE(ABORT, 'records is insert-only: UPDATE forbidden'); END;
+
+CREATE TRIGGER IF NOT EXISTS records_no_delete
+BEFORE DELETE ON records
+BEGIN SELECT RAISE(ABORT, 'records is insert-only: DELETE forbidden'); END;
+"""
+
+# target version -> SQL that upgrades a database from (target - 1). Additive only.
+MIGRATIONS: dict[int, str] = {2: RECORDS_SQL}
 
 _EVENT_COLUMNS = (
     "seq",
@@ -283,6 +315,12 @@ class Store:
         conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA foreign_keys = ON")
+        # INSERT OR REPLACE / REPLACE INTO delete the conflicting row without
+        # firing DELETE triggers unless recursive triggers are on. With this on,
+        # REPLACE on a protected table hits its delete-blocking trigger. An
+        # outside connection can still turn it off; verify_ledger's record_refs
+        # check is what makes replaced record bodies detectable.
+        conn.execute("PRAGMA recursive_triggers = ON")
         # FULL rather than NORMAL: in WAL mode NORMAL may lose the most recent
         # commits on power loss. An audit ledger whose head hash may already have
         # been published externally must not silently lose committed events, so
@@ -300,14 +338,19 @@ class Store:
             for statement in _split_sql(SCHEMA_SQL):
                 conn.execute(statement)
             row = conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
-            if row is None:
+            fresh = row is None
+            current = SCHEMA_VERSION if fresh else int(row["value"])
+            if current > SCHEMA_VERSION:
+                raise StorageError(
+                    f"database schema version {row['value']} is newer than supported {SCHEMA_VERSION}"
+                )
+            if fresh:
+                for version in sorted(MIGRATIONS):
+                    for statement in _split_sql(MIGRATIONS[version]):
+                        conn.execute(statement)
                 conn.execute(
                     "INSERT INTO schema_meta (key, value) VALUES ('schema_version', ?)",
                     (str(SCHEMA_VERSION),),
-                )
-            elif int(row["value"]) > SCHEMA_VERSION:
-                raise StorageError(
-                    f"database schema version {row['value']} is newer than supported {SCHEMA_VERSION}"
                 )
             if self._head_fields(conn) is None:
                 self._insert_event(
@@ -315,7 +358,7 @@ class Store:
                     operation="genesis",
                     reason="Initialize persistent Lumen audit ledger.",
                     input_payload={"genesis": True},
-                    output_payload={"ledger": "initialized", "schema_version": SCHEMA_VERSION},
+                    output_payload={"ledger": "initialized", "schema_version": current},
                     subject_id=None,
                     metadata={"rule_version": RULE_VERSION},
                     actor_type="system",
@@ -323,10 +366,37 @@ class Store:
                     model_version="none",
                     prompt_hash="none",
                 )
+            if current < SCHEMA_VERSION:
+                self._migrate(conn, current)
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
             raise
+
+    def _migrate(self, conn: sqlite3.Connection, from_version: int) -> None:
+        """Apply additive migrations inside the caller's write transaction."""
+
+        for version in range(from_version + 1, SCHEMA_VERSION + 1):
+            if version not in MIGRATIONS:
+                raise StorageError(f"no migration to schema version {version}")
+            for statement in _split_sql(MIGRATIONS[version]):
+                conn.execute(statement)
+        conn.execute(
+            "UPDATE schema_meta SET value = ? WHERE key = 'schema_version'", (str(SCHEMA_VERSION),)
+        )
+        self._insert_event(
+            conn,
+            operation="schema_migration",
+            reason=f"Migrate storage schema from version {from_version} to {SCHEMA_VERSION}.",
+            input_payload={"schema_version": from_version},
+            output_payload={"schema_version": SCHEMA_VERSION},
+            subject_id=None,
+            metadata={"from_version": from_version, "to_version": SCHEMA_VERSION},
+            actor_type="system",
+            actor_id="lumen.storage",
+            model_version="none",
+            prompt_hash="none",
+        )
 
     def schema_version(self) -> int:
         row = self._connect().execute(
@@ -441,6 +511,87 @@ class Store:
         if row is None:
             return None
         return StoredDocument.model_validate_json(row["content_json"])
+
+    # ---------------------------------------------------------------- records
+
+    def put_record(
+        self,
+        kind: str,
+        record_id: str,
+        body: dict[str, Any],
+        *,
+        subject_id: str | None = None,
+    ) -> None:
+        """Insert one record. Re-putting an identical record is a no-op; a different one raises."""
+
+        if not isinstance(kind, str) or not kind:
+            raise StorageError("record kind must be a non-empty string")
+        if not isinstance(record_id, str) or not record_id:
+            raise StorageError("record_id must be a non-empty string")
+        if subject_id is not None and not isinstance(subject_id, str):
+            raise StorageError("subject_id must be a string or None")
+        if not isinstance(body, dict):
+            raise StorageError("record body must be a dict")
+        body_json = _canonical(body, "record body")
+
+        conn = self._connect()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = conn.execute(
+                "SELECT body_json, subject_id FROM records WHERE kind = ? AND record_id = ?",
+                (kind, record_id),
+            ).fetchone()
+            if row is None:
+                conn.execute(
+                    "INSERT INTO records (kind, record_id, subject_id, created_at, body_json)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (kind, record_id, subject_id, format_timestamp(datetime.now(timezone.utc)), body_json),
+                )
+            elif row["body_json"] != body_json or row["subject_id"] != subject_id:
+                raise StorageError(
+                    f"record {kind}/{record_id} already exists with different content (records are insert-only)"
+                )
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+
+    def record_sha256(self, kind: str, record_id: str) -> str | None:
+        """sha256 hex of the stored canonical body, or None if the record does not exist."""
+
+        row = self._connect().execute(
+            "SELECT body_json FROM records WHERE kind = ? AND record_id = ?", (kind, record_id)
+        ).fetchone()
+        return None if row is None else sha256(row["body_json"].encode("utf-8")).hexdigest()
+
+    def record_ref(self, kind: str, record_id: str) -> dict[str, str]:
+        """A ``record_refs`` entry for an existing record, for ledger event metadata."""
+
+        digest = self.record_sha256(kind, record_id)
+        if digest is None:
+            raise StorageError(f"record {kind}/{record_id} not found")
+        return {"kind": kind, "record_id": record_id, "sha256": digest}
+
+    def get_record(self, kind: str, record_id: str) -> dict[str, Any] | None:
+        row = self._connect().execute(
+            "SELECT body_json FROM records WHERE kind = ? AND record_id = ?", (kind, record_id)
+        ).fetchone()
+        return None if row is None else json.loads(row["body_json"])
+
+    def list_records(self, kind: str, *, subject_id: str | None = None) -> list[dict[str, Any]]:
+        """Bodies of every record of ``kind`` (optionally for one subject), in insertion order."""
+
+        conn = self._connect()
+        if subject_id is None:
+            rows = conn.execute(
+                "SELECT body_json FROM records WHERE kind = ? ORDER BY seq", (kind,)
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT body_json FROM records WHERE kind = ? AND subject_id = ? ORDER BY seq",
+                (kind, subject_id),
+            ).fetchall()
+        return [json.loads(row["body_json"]) for row in rows]
 
     # ----------------------------------------------------------------- ledger
 
@@ -574,14 +725,41 @@ class Store:
         fields = self._head_fields(self._connect())
         return None if fields is None else _fields_to_event(fields)
 
-    def verify_ledger(self) -> AuditVerification:
-        """Re-read every ledger row and check hashes, seq continuity and linkage.
+    @staticmethod
+    def _verify_record_refs(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[str]:
+        def lookup(kind: str, record_id: str) -> str | None:
+            row = conn.execute(
+                "SELECT body_json FROM records WHERE kind = ? AND record_id = ?", (kind, record_id)
+            ).fetchone()
+            return None if row is None else row["body_json"]
 
-        Detects edited fields, deleted or reordered rows anywhere except the end,
-        and a forged genesis. It CANNOT detect truncation of the tail (removing
-        the newest N events leaves a self-consistent shorter chain). To detect
-        that, publish ``latest_event_hash`` externally (e.g. in a signed release
-        note or a separate log) and compare it against the ledger later.
+        errors: list[str] = []
+        for row in rows:
+            try:
+                metadata = json.loads(row["metadata_json"])
+            except (ValueError, TypeError):
+                continue  # already reported as malformed
+            errors.extend(_check_record_refs(row["seq"], metadata, lookup))
+        return errors
+
+    def verify_ledger(self) -> AuditVerification:
+        """Re-read every ledger row and check hashes, seq continuity, linkage and record refs.
+
+        Checks: every event hash, seq continuity, previous-hash linkage, the
+        genesis event, and, for each event whose ``metadata`` carries
+        ``record_refs`` ([{"kind", "record_id", "sha256"}, ...]), that the record
+        still exists and its canonical body hashes to the recorded value. Since
+        metadata is inside the event hash, referenced record bodies are
+        tamper-evident up to the ledger head.
+
+        A valid result proves only that the chain and the records it references
+        are internally consistent up to the current head. It does NOT prove:
+        that the tail was not truncated (removing the newest N events leaves a
+        shorter self-consistent chain); that the database was not rebuilt
+        wholesale with a fresh, self-consistent chain; or anything about records
+        no event references. Detecting the first two needs ``latest_event_hash``
+        published outside this database (e.g. a signed release note or a
+        separate log) and compared later.
         """
 
         conn = self._connect()
@@ -615,6 +793,7 @@ class Store:
                 errors.append(f"event seq {seq} hash mismatch")
             previous_hash = fields["event_hash"]
 
+        errors.extend(self._verify_record_refs(conn, rows))
         return AuditVerification(
             valid=not errors,
             event_count=len(rows),
@@ -622,6 +801,26 @@ class Store:
             genesis_event_hash=rows[0]["event_hash"],
             latest_event_hash=rows[-1]["event_hash"],
         )
+
+
+def _check_record_refs(seq: int, metadata: Any, lookup) -> list[str]:
+    if not isinstance(metadata, dict) or "record_refs" not in metadata:
+        return []
+    refs = metadata["record_refs"]
+    if not isinstance(refs, list):
+        return [f"event {seq}: record_refs is not a list"]
+    errors: list[str] = []
+    for ref in refs:
+        if not isinstance(ref, dict) or not all(isinstance(ref.get(k), str) for k in ("kind", "record_id", "sha256")):
+            errors.append(f"event {seq}: malformed record ref")
+            continue
+        label = f"{ref['kind']}/{ref['record_id']}"
+        body_json = lookup(ref["kind"], ref["record_id"])
+        if body_json is None:
+            errors.append(f"event {seq}: record {label} is missing")
+        elif sha256(body_json.encode("utf-8")).hexdigest() != ref["sha256"]:
+            errors.append(f"event {seq}: record {label} does not match its recorded hash")
+    return errors
 
 
 def _split_sql(script: str) -> list[str]:

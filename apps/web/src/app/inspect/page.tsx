@@ -117,7 +117,7 @@ export default function InspectPage() {
             </div>
           ) : null}
 
-          {status.kind === 'done' ? <InspectResultView data={status.data} /> : null}
+          {status.kind === 'done' ? <InspectResultView key={status.data.document.document_id} data={status.data} /> : null}
         </div>
       </div>
     </main>

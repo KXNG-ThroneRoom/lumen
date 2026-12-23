@@ -13,6 +13,10 @@ const nextConfig = {
   turbopack: {
     root: repoRoot,
   },
+  experimental: {
+    // Claim extraction calls a model and can take up to a minute; the default proxy wait is 30 s.
+    proxyTimeout: 120_000,
+  },
   async rewrites() {
     return [
       {

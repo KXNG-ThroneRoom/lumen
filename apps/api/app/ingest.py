@@ -22,7 +22,7 @@ URL_INGEST_LIMITATIONS = [
     "Text extraction can miss parts of an article or include text that is not part of it.",
     "Author, date and publisher are taken from the page's own metadata and are not independently checked.",
     "Lumen does not bypass paywalls or logins. A blocked or partial page yields a partial or failed result.",
-    "No claims have been extracted or checked at this stage.",
+    "Reading an article checks nothing. Its claims are listed in a separate step, and none are checked against evidence yet.",
 ]
 
 
@@ -44,6 +44,49 @@ class UrlIngestResponse(BaseModel):
     audit_verification: AuditVerification
     limitations: list[str] = Field(min_length=1)
     limitations_ref: str = "LIMITATIONS.md"
+
+
+class PublicArticle(BaseModel):
+    """Article details safe to send to a reader: everything except the full text.
+
+    Lumen keeps the full text for its own checking and shows only short quotes
+    with a link to the source (plan section 4.8).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None
+    authors: list[str]
+    published_at: str | None
+    site_name: str | None
+    language: str | None
+    canonical_url: str | None
+    text_sha256: str
+    word_count: int
+    extractor: str
+    extractor_version: str
+    metadata_sources: dict[str, str]
+    warnings: list[str]
+
+
+class UrlIngestPublicResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = "lumen.ingest.url.v1"
+    mode: str = "url_ingest"
+    already_stored: bool
+    document: StoredDocument
+    article: PublicArticle
+    audit_events: list[LedgerEvent]
+    audit_verification: AuditVerification
+    limitations: list[str] = Field(min_length=1)
+    limitations_ref: str = "LIMITATIONS.md"
+
+
+def to_public(response: "UrlIngestResponse") -> UrlIngestPublicResponse:
+    data = response.model_dump()
+    data["article"] = {key: value for key, value in data["article"].items() if key != "text"}
+    return UrlIngestPublicResponse.model_validate(data)
 
 
 class IngestError(Exception):

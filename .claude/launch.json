@@ -4,13 +4,24 @@
     {
       "name": "lumen-api",
       "runtimeExecutable": ".venv/bin/uvicorn",
-      "runtimeArgs": ["app.main:app", "--app-dir", "apps/api", "--port", "8000"],
+      "runtimeArgs": [
+        "app.main:app",
+        "--app-dir",
+        "apps/api",
+        "--port",
+        "8000"
+      ],
       "port": 8000
     },
     {
       "name": "lumen-web",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--prefix", "apps/web"],
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--prefix",
+        "apps/web"
+      ],
       "port": 3000
     }
   ]

@@ -21,12 +21,12 @@ from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 import re
-from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import certifi
 import httpx
 
-from .url_guard import DEFAULT_PORTS, CheckedUrl, FetchError, Resolver, check_url
+from .url_guard import _QUERY_SAFE, DEFAULT_PORTS, CheckedUrl, FetchError, Resolver, _normalize_percent, check_url
 
 __all__ = [
     "ALLOWED_CONTENT_TYPES",
@@ -334,6 +334,11 @@ def _send(
             },
             extensions=extensions,
         )
+        if request.url.raw_path.decode("ascii") != _robots_target(checked.url):
+            # Never send a request target other than the one that was checked.
+            if owns:
+                client.close()
+            raise FetchError("invalid_url", "The web address could not be read.")
         try:
             response = client.send(request, stream=True, follow_redirects=False)
         except httpx.ConnectError as exc:
@@ -386,7 +391,7 @@ def _follow(
         if redirects > limits.max_redirects:
             raise FetchError("too_many_redirects", "The site redirected too many times.")
         next_url = urljoin(checked.url, location.strip())
-        checked = check_url(next_url, resolver=resolver)
+        checked = check_url(next_url, resolver=resolver, timeout=deadline.remaining())
         if checked.url in chain:
             raise FetchError("too_many_redirects", "The site redirected in a loop.")
         chain.append(checked.url)
@@ -402,8 +407,16 @@ _ROBOTS_AGENT_NAME = "lumenbot"
 
 
 def _normalize_robots_path(value: str) -> str:
-    # Compare in one canonical percent-encoding so "%7E" and "~" are the same octets.
-    return quote(unquote(value), safe="/?=&;:@!$'()*+,~-._")
+    # Same percent-normalization check_url applies to paths ("%7E" == "~", hex
+    # upper-cased, "%2F" kept encoded), so rules and targets compare as octets.
+    return _normalize_percent(value, _QUERY_SAFE, decode_unreserved=True)
+
+
+def _robots_target(url: str) -> str:
+    """The exact path+query the robots decision is made on: the canonical request target."""
+
+    parts = urlsplit(url)
+    return (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
 
 
 @dataclass(frozen=True)
@@ -445,8 +458,7 @@ class _RobotsRules:
         return cls(rules=tuple(compiled))
 
     def allows(self, url: str) -> bool:
-        parts = urlsplit(url)
-        target = _normalize_robots_path((parts.path or "/") + (f"?{parts.query}" if parts.query else ""))
+        target = _normalize_robots_path(_robots_target(url))
         if target == "/robots.txt":
             return True
         best: tuple[int, bool] | None = None
@@ -491,7 +503,9 @@ def _load_robots(
 
     robots_url = f"{_robots_key(checked)}/robots.txt"
     try:
-        robots_checked = check_url(robots_url, resolver=resolver)
+        robots_checked = check_url(
+            robots_url, resolver=resolver, timeout=min(limits.robots_timeout, deadline.remaining())
+        )
         robots_deadline = _Deadline(min(limits.robots_timeout, deadline.remaining()))
         robots_limits = replace(
             limits,
@@ -548,7 +562,11 @@ def _enforce_robots(
             while len(_robots_cache) > _ROBOTS_CACHE_MAX:
                 _robots_cache.popitem(last=False)
     if parser is not None and not parser.allows(checked.url):
-        raise FetchError("robots_disallowed", "The site's robots.txt asks automated tools not to fetch this page.")
+        raise FetchError(
+            "robots_disallowed",
+            "This site asks automated tools not to read this page, and Lumen respects that. "
+            "You can still share the page from your own browser or paste the article text instead.",
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -569,7 +587,7 @@ def fetch_url(
     requested_url = url
     limits = limits or FetchLimits()
     deadline = _Deadline(limits.total_deadline)
-    checked = check_url(url, resolver=resolver)
+    checked = check_url(url, resolver=resolver, timeout=deadline.remaining())
     chain = [checked.url]
 
     hop, final = _follow(

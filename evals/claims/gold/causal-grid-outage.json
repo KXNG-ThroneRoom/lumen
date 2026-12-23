@@ -1,0 +1,174 @@
+{
+  "id": "causal-grid-outage",
+  "title": "Grid failure leaves 60,000 homes without power",
+  "text": "DUNMERE, November 14 — A power failure at the Dunmere grid station on Friday left about 60,000 homes without electricity for up to nine hours, the regional utility said.\n\nUtility engineers said the outage began when a transformer overheated and tripped a protective switch. The overheating was caused by a failed cooling pump, spokesperson Ben Aldous said. The pump had not been replaced since 2009.\n\nBecause of the loss of power, three water pumping stations stopped working. This led to low water pressure in the hillside suburb of Corvale for most of the evening. Residents were told to boil water as a precaution.\n\nThe outage forced the Dunmere Rail Company to cancel 42 trains. Rail spokesperson Imogen Tarr said the cancellations were due to signal systems that lost power. Commuters faced delays that continued into Saturday morning.\n\nCold weather contributed to the problem, the utility said. Temperatures fell to minus 6 degrees Celsius overnight, which increased demand for heating and put extra strain on the station.\n\nA grocery chain, Fenwick Foods, said it threw away fresh stock worth about 250,000 dinars because refrigeration failed at three stores. A company manager, Oleg Prust, said the losses were a direct result of the outage.\n\nRegional minister Carla Stenn said the failure was the result of years of delayed maintenance. The utility disputed that and said maintenance had been carried out on schedule. The regulator has opened an inquiry into the cause.\n\nThe utility said repairs to the cooling system would be finished by Tuesday.",
+  "notes": "Causal chains (pump failure -> overheating -> trip -> outage -> water pressure, rail cancellations, lost stock). Contested cause (minister vs utility): attribution matters. Extractor must keep the causal link, and must not state a contested cause as the article's own fact.",
+  "expected": [
+    {
+      "id": "e1",
+      "sentence": "A power failure at the Dunmere grid station on Friday left about 60,000 homes without electricity for up to nine hours, the regional utility said.",
+      "kind": "statistical",
+      "asserted_by_contains": "utility",
+      "must_keep": [
+        "60,000",
+        "nine hours"
+      ]
+    },
+    {
+      "id": "e2",
+      "sentence": "Utility engineers said the outage began when a transformer overheated and tripped a protective switch.",
+      "kind": "causal",
+      "asserted_by_contains": "engineers",
+      "must_keep": [
+        "overheated",
+        "tripped"
+      ]
+    },
+    {
+      "id": "e3",
+      "sentence": "The overheating was caused by a failed cooling pump, spokesperson Ben Aldous said.",
+      "kind": "causal",
+      "asserted_by_contains": "aldous",
+      "must_keep": [
+        "cooling pump"
+      ]
+    },
+    {
+      "id": "e4",
+      "sentence": "The pump had not been replaced since 2009.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "2009"
+      ]
+    },
+    {
+      "id": "e5",
+      "sentence": "Because of the loss of power, three water pumping stations stopped working.",
+      "kind": "causal",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "three",
+        "pumping stations"
+      ]
+    },
+    {
+      "id": "e6",
+      "sentence": "This led to low water pressure in the hillside suburb of Corvale for most of the evening.",
+      "kind": "causal",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "low water pressure",
+        "corvale"
+      ]
+    },
+    {
+      "id": "e7",
+      "sentence": "Residents were told to boil water as a precaution.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "boil"
+      ]
+    },
+    {
+      "id": "e8",
+      "sentence": "The outage forced the Dunmere Rail Company to cancel 42 trains.",
+      "kind": "causal",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "42"
+      ]
+    },
+    {
+      "id": "e9",
+      "sentence": "Rail spokesperson Imogen Tarr said the cancellations were due to signal systems that lost power.",
+      "kind": "causal",
+      "asserted_by_contains": "tarr",
+      "must_keep": [
+        "signal"
+      ]
+    },
+    {
+      "id": "e10",
+      "sentence": "Cold weather contributed to the problem, the utility said.",
+      "kind": "causal",
+      "asserted_by_contains": "utility",
+      "must_keep": [
+        "cold weather"
+      ]
+    },
+    {
+      "id": "e11",
+      "sentence": "Temperatures fell to minus 6 degrees Celsius overnight, which increased demand for heating and put extra strain on the station.",
+      "kind": "causal",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "minus 6",
+        "strain"
+      ]
+    },
+    {
+      "id": "e12",
+      "sentence": "A grocery chain, Fenwick Foods, said it threw away fresh stock worth about 250,000 dinars because refrigeration failed at three stores.",
+      "kind": "causal",
+      "asserted_by_contains": "fenwick",
+      "must_keep": [
+        "250,000",
+        "refrigeration"
+      ]
+    },
+    {
+      "id": "e13",
+      "sentence": "A company manager, Oleg Prust, said the losses were a direct result of the outage.",
+      "kind": "causal",
+      "asserted_by_contains": "prust",
+      "must_keep": [
+        "direct result"
+      ]
+    },
+    {
+      "id": "e14",
+      "sentence": "Regional minister Carla Stenn said the failure was the result of years of delayed maintenance.",
+      "kind": "causal",
+      "asserted_by_contains": "stenn",
+      "must_keep": [
+        "delayed maintenance"
+      ]
+    },
+    {
+      "id": "e15",
+      "sentence": "The utility disputed that and said maintenance had been carried out on schedule.",
+      "kind": "factual",
+      "asserted_by_contains": "utility",
+      "must_keep": [
+        "on schedule"
+      ]
+    },
+    {
+      "id": "e16",
+      "sentence": "The regulator has opened an inquiry into the cause.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "regulator",
+        "inquiry"
+      ]
+    },
+    {
+      "id": "e17",
+      "sentence": "The utility said repairs to the cooling system would be finished by Tuesday.",
+      "kind": "prediction",
+      "asserted_by_contains": "utility",
+      "must_keep": [
+        "tuesday"
+      ]
+    }
+  ],
+  "non_claims": [
+    {
+      "sentence": "DUNMERE, November 14 —",
+      "why": "Dateline residue."
+    }
+  ]
+}

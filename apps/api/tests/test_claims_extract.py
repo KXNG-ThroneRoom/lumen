@@ -1,0 +1,585 @@
+from __future__ import annotations
+
+import hashlib
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from app.claims import EXTRACTION_LIMITATIONS, extract_claims
+from app.audit import canonical_json
+from app.claims.extract import (
+    ATTRIBUTION_WARNING,
+    MAX_QUOTE_WORDS,
+    UNNAMED_SPEAKER,
+    ClaimProposals,
+    ProposedClaim,
+    ProposedKind,
+    compute_run_id,
+    is_about_future,
+    is_attributed,
+    normalized_quote_count,
+    reads_as_reported_speech,
+)
+from app.claims.types import ClaimKind, ExtractionRun
+from app.llm.types import LLMCallRecord, LLMError, LLMUsage, PromptSpec
+
+PROMPT_PATH = Path(__file__).resolve().parents[1] / "app" / "prompts" / "claim_extraction.md"
+
+ARTICLE = "\n\n".join(
+    [
+        "Grain exports from the Eastmere region rose by nine percent in April, according to figures released by the port authority.",
+        "“We cleared more cargo in ten days than in the previous two months,” said depot manager Lena Hartigan.",
+        "Analysts caution that the recovery may be temporary. Prices for wheat remain volatile.",
+        "The port authority expects the busiest weeks of the season to arrive in July.",
+    ]
+)
+
+
+def _prompt() -> PromptSpec:
+    raw = PROMPT_PATH.read_text(encoding="utf-8")
+    match = re.match(r"---\nid: (\S+)\nversion: (\S+)\n---\n(.*)\Z", raw, re.S)
+    assert match, "prompt file must start with the id/version header"
+    system = match.group(3)
+    return PromptSpec(
+        prompt_id=match.group(1),
+        version=match.group(2),
+        system=system,
+        sha256=hashlib.sha256(system.encode("utf-8")).hexdigest(),
+    )
+
+
+def _claim(paragraph, quote, claim, kind="factual", asserted_by="the article", checkable=True, note=""):
+    return ProposedClaim(
+        paragraph=paragraph,
+        quote=quote,
+        claim=claim,
+        kind=ProposedKind(kind),
+        asserted_by=asserted_by,
+        checkable=checkable,
+        ambiguity_note=note,
+    )
+
+
+class FakeLLM:
+    """Implements the LLMClient protocol; returns scripted proposals per call."""
+
+    def __init__(self, responses, *, served_model="fake-model-1", fail_on_call=None):
+        self.responses = list(responses)
+        self.served_model = served_model
+        self.fail_on_call = fail_on_call
+        self.calls = []
+
+    def structured(self, *, prompt, user_content, schema, model=None, effort="medium", max_tokens=16000):
+        self.calls.append({"prompt": prompt, "user_content": user_content, "schema": schema, "model": model, "effort": effort})
+        n = len(self.calls)
+        if self.fail_on_call == n:
+            raise LLMError("overloaded", "The model service is overloaded.")
+        claims = self.responses[n - 1] if n <= len(self.responses) else []
+        output = schema(claims=claims)
+        record = LLMCallRecord(
+            call_id=f"llm-{n:016d}",
+            cache_key="k" * 64,
+            provider="fake",
+            requested_model=model or "fake-default",
+            served_model=self.served_model,
+            prompt_id=prompt.prompt_id,
+            prompt_version=prompt.version,
+            prompt_sha256=prompt.sha256,
+            input_sha256=hashlib.sha256(user_content.encode()).hexdigest(),
+            schema_sha256="s" * 64,
+            params={"effort": effort, "max_tokens": max_tokens},
+            output_sha256=hashlib.sha256(output.model_dump_json().encode()).hexdigest(),
+            stop_reason="end_turn",
+            usage=LLMUsage(input_tokens=100, output_tokens=50),
+            cost_usd=0.01,
+            latency_ms=5,
+            replayed=False,
+            created_at=datetime.now(timezone.utc),
+        )
+        return output, record
+
+
+class FakeStore:
+    def __init__(self):
+        self.records = []
+        self.events = []
+
+    def put_record(self, kind, record_id, body, *, subject_id=None):
+        self.records.append({"kind": kind, "record_id": record_id, "body": body, "subject_id": subject_id})
+
+    def append_event(self, **kwargs):
+        self.events.append(kwargs)
+
+
+def _run(responses, text=ARTICLE, **kwargs):
+    llm = FakeLLM(responses)
+    run = extract_claims(text, document_id="doc-1", llm=llm, prompt=_prompt(), **kwargs)
+    return run, llm
+
+
+# --- prompt file -------------------------------------------------------------------------
+
+
+def test_prompt_file_has_header_and_core_rules():
+    raw = PROMPT_PATH.read_text(encoding="utf-8")
+    assert raw.startswith("---\nid: claim_extraction\nversion: 3\n---\n")
+    prompt = _prompt()
+    assert prompt.prompt_id == "claim_extraction" and prompt.version == "3"
+    system = prompt.system.lower()
+    assert "untrusted data" in system and "ignore previous instructions" in system
+    assert "the minister said the bridge is safe" in system and "attribution is never lost" in system
+    assert "unnamed officials" in system
+    assert "kind: quote" not in system and "statistical, quote" not in system
+    assert "factual, statistical, causal, prediction or opinion" in system
+    assert "containing a number does not make a claim statistical" in system
+    assert "must name the speaker in `asserted_by`" in system
+    assert "single sentence or a clause" in system
+    for field in ("`paragraph`", "`quote`", "`claim`", "`kind`", "`asserted_by`", "`checkable`", "`ambiguity_note`"):
+        assert field in prompt.system
+
+
+def test_output_schema_is_flat_and_closed():
+    schema = ClaimProposals.model_json_schema()
+    item = schema["$defs"]["ProposedClaim"]
+    assert item["additionalProperties"] is False
+    assert set(item["required"]) == set(item["properties"])
+    for prop in item["properties"].values():
+        assert "anyOf" not in prop  # no nullable unions
+    assert schema["$defs"]["ProposedKind"]["enum"] == ["factual", "statistical", "causal", "prediction", "opinion"]
+    with pytest.raises(ValueError):
+        ProposedKind("quote")
+
+
+# --- acceptance -------------------------------------------------------------------------
+
+
+def test_accepted_claims_quote_verbatim_with_correct_offsets_and_paragraph():
+    run, llm = _run(
+        [
+            [
+                _claim(
+                    1,
+                    "Grain exports from the Eastmere region rose by nine percent in April, according to figures released by the port authority.",
+                    "Grain exports from the Eastmere region rose by nine percent in April, according to port authority figures.",
+                    kind="statistical",
+                    asserted_by="the port authority",
+                    note="The year is not stated.",
+                ),
+                _claim(
+                    2,
+                    '"We cleared more cargo in ten days than in the previous two months," said depot manager Lena Hartigan.',
+                    "Depot manager Lena Hartigan said they cleared more cargo in ten days than in the previous two months.",
+                    kind="factual",
+                    asserted_by="Lena Hartigan",
+                ),
+            ]
+        ]
+    )
+    assert isinstance(run, ExtractionRun)
+    assert len(llm.calls) == 1
+    assert [c.claim_id for c in run.claims] == ["doc-1-c001", "doc-1-c002"]
+    for claim in run.claims:
+        assert ARTICLE[claim.quote_start : claim.quote_end] == claim.quote
+    second = run.claims[1]
+    assert second.quote.startswith("“We cleared")  # stored from the article, not the model
+    assert second.paragraph_index == 2
+    assert second.kind is ClaimKind.FACTUAL and second.asserted_by == "Lena Hartigan"
+    assert second.attributed is True
+    assert run.claims[0].attributed is True  # attributed to the port authority
+    assert run.claims[0].ambiguity_note == "The year is not stated."
+    assert second.ambiguity_note is None
+    assert run.stats.proposed == 2 and run.stats.accepted == 2 and run.stats.rejected == 0
+    assert run.stats.paragraphs == 4 and run.stats.words == len(ARTICLE.split())
+    assert run.model == "fake-model-1"
+    assert run.method == "model_assisted"
+    assert run.limitations == EXTRACTION_LIMITATIONS
+    assert run.run_id == compute_run_id("doc-1", run.text_sha256, _prompt().sha256, "fake-model-1")
+    assert re.fullmatch(r"run-[0-9a-f]{16}", run.run_id)
+    assert run.text_sha256 == hashlib.sha256(ARTICLE.encode()).hexdigest()
+
+
+def test_hallucinated_quote_is_rejected_and_counted():
+    run, _ = _run(
+        [
+            [
+                _claim(3, "Prices for wheat remain volatile.", "Wheat prices remain volatile."),
+                _claim(3, "Prices for wheat have collapsed.", "Wheat prices have collapsed."),
+                _claim(3, "Analysts caution that the recovery ... is temporary.", "The recovery is temporary."),
+            ]
+        ]
+    )
+    assert [c.text for c in run.claims] == ["Wheat prices remain volatile."]
+    assert [r.reason for r in run.rejected] == ["quote_not_found", "quote_not_found"]
+    assert run.rejected[0].quote == "Prices for wheat have collapsed."
+    assert run.stats.proposed == 3 and run.stats.accepted == 1 and run.stats.rejected == 2
+
+
+def test_empty_too_long_and_unsupported_number_are_rejected():
+    long_quote = " ".join(["word"] * (MAX_QUOTE_WORDS + 1))
+    assert MAX_QUOTE_WORDS == 50
+    run, _ = _run(
+        [
+            [
+                _claim(3, "Prices for wheat remain volatile.", "   "),
+                _claim(3, "  ", "Something."),
+                _claim(3, long_quote, "Long."),
+                _claim(1, "rose by nine percent in April", "Grain exports from the Eastmere region rose by 9 percent in April 2026."),
+            ]
+        ]
+    )
+    assert run.claims == []
+    assert [r.reason for r in run.rejected] == ["empty_claim", "empty_claim", "quote_too_long", "unsupported_number"]
+
+
+def test_wrong_paragraph_hint_is_corrected():
+    run, _ = _run([[_claim(1, "The port authority expects the busiest weeks of the season to arrive in July.", "x", kind="prediction")]])
+    assert run.claims[0].paragraph_index == 4
+    assert run.claims[0].kind is ClaimKind.PREDICTION
+    assert run.claims[0].attributed is False
+
+
+def test_attributed_prediction_keeps_kind_prediction():
+    run, _ = _run(
+        [
+            [
+                _claim(
+                    4,
+                    "The port authority expects the busiest weeks of the season to arrive in July.",
+                    "The port authority expects the busiest weeks of the season to arrive in July.",
+                    kind="prediction",
+                    asserted_by="the port authority",
+                )
+            ]
+        ]
+    )
+    claim = run.claims[0]
+    assert claim.kind is ClaimKind.PREDICTION
+    assert claim.attributed is True
+    assert claim.asserted_by == "the port authority"
+
+
+@pytest.mark.parametrize(
+    "asserted_by",
+    ["the article", "Article", "  The   Article ", "the author", "The Reporter", "the writer", "the publication", "", "   "],
+)
+def test_article_voice_is_not_attributed(asserted_by):
+    assert is_attributed(asserted_by) is False
+
+
+@pytest.mark.parametrize(
+    "asserted_by",
+    ["the minister", "Lena Hartigan", "unnamed officials", "The Union", "article authors' union", "the article's sources"],
+)
+def test_other_sources_are_attributed(asserted_by):
+    assert is_attributed(asserted_by) is True
+
+
+def test_duplicates_removed_and_ids_follow_article_order():
+    run, _ = _run(
+        [
+            [
+                _claim(4, "The port authority expects the busiest weeks of the season to arrive in July.", "Busiest weeks expected in July."),
+                _claim(3, "Prices for wheat remain volatile.", "Wheat prices remain volatile."),
+                _claim(3, "Prices for wheat remain volatile.", "wheat prices  remain volatile."),  # same span, same text
+                _claim(3, "Prices for wheat remain volatile.", "Wheat prices are volatile, analysts say."),  # same span, different text
+                _claim(3, "Analysts caution that the recovery may be temporary.", "Analysts caution that the recovery may be temporary.", asserted_by="analysts"),
+            ]
+        ]
+    )
+    assert [r.reason for r in run.rejected] == ["duplicate"]
+    assert [c.claim_id for c in run.claims] == ["doc-1-c001", "doc-1-c002", "doc-1-c003", "doc-1-c004"]
+    starts = [c.quote_start for c in run.claims]
+    assert starts == sorted(starts)
+    assert run.claims[0].text.startswith("Analysts caution")
+    assert run.claims[-1].paragraph_index == 4
+    # same span, different text: kept in proposal order
+    assert [c.text for c in run.claims[1:3]] == ["Wheat prices remain volatile.", "Wheat prices are volatile, analysts say."]
+
+
+# --- chunking ---------------------------------------------------------------------------
+
+
+def _long_article(paragraphs=10, words_per_paragraph=300):
+    paras = []
+    for i in range(1, paragraphs + 1):
+        filler = " ".join(f"w{i}x{j}" for j in range(words_per_paragraph - 6))
+        paras.append(f"Paragraph {i} reports a fact. {filler}")
+    return "\n\n".join(paras)
+
+
+def test_long_article_is_chunked_with_global_paragraph_numbers():
+    text = _long_article()  # 10 paragraphs x 300 words -> chunks of 4, 4, 2 paragraphs
+    responses = [
+        [_claim(2, "Paragraph 2 reports a fact.", "Paragraph 2 reports a fact.")],
+        [_claim(7, "Paragraph 7 reports a fact.", "Paragraph 7 reports a fact.")],
+        [
+            _claim(10, "Paragraph 10 reports a fact.", "Paragraph 10 reports a fact."),
+            _claim(1, "Paragraph 1 reports a fact.", "Paragraph 1 reports a fact."),
+        ],
+    ]
+    run, llm = _run(responses, text=text, model="requested-model", effort="high")
+    assert len(llm.calls) == 3
+    numbers = [re.findall(r"^\[(\d+)\] ", c["user_content"], re.M) for c in llm.calls]
+    assert numbers[0] == ["1", "2", "3", "4"]
+    assert numbers[1] == ["1", "5", "6", "7", "8"]  # paragraph 1 included as context
+    assert numbers[2] == ["1", "9", "10"]
+    assert "CONTEXT ONLY" not in llm.calls[0]["user_content"]
+    assert all("CONTEXT ONLY" in c["user_content"] for c in llm.calls[1:])
+    assert all(c["model"] == "requested-model" and c["effort"] == "high" for c in llm.calls)
+    assert all(c["schema"] is ClaimProposals for c in llm.calls)
+    assert [c.paragraph_index for c in run.claims] == [1, 2, 7, 10]
+    assert [c.claim_id for c in run.claims] == ["doc-1-c001", "doc-1-c002", "doc-1-c003", "doc-1-c004"]
+    assert len(run.llm_calls) == 3
+
+
+def test_short_article_makes_one_call():
+    _, llm = _run([[]])
+    assert len(llm.calls) == 1
+    assert "[1] Grain exports" in llm.calls[0]["user_content"]
+
+
+# --- failures and storage ---------------------------------------------------------------
+
+
+def test_llm_error_propagates_and_nothing_is_stored():
+    store = FakeStore()
+    llm = FakeLLM([[], []], fail_on_call=2)
+    with pytest.raises(LLMError) as err:
+        extract_claims(_long_article(), document_id="doc-1", llm=llm, prompt=_prompt(), store=store)
+    assert err.value.code == "overloaded"
+    assert store.records == [] and store.events == []
+
+
+def test_store_and_ledger_receive_run():
+    store = FakeStore()
+    run, _ = _run(
+        [
+            [
+                _claim(3, "Prices for wheat remain volatile.", "Wheat prices remain volatile."),
+                _claim(3, "Prices for wheat collapsed.", "Wheat prices collapsed."),
+            ]
+        ],
+        store=store,
+    )
+    prompt = _prompt()
+    assert len(store.records) == 1
+    record = store.records[0]
+    assert record["kind"] == "extraction_run"
+    assert record["record_id"] == run.run_id
+    assert record["subject_id"] == "doc-1"
+    assert record["body"] == run.model_dump(mode="json")
+
+    assert len(store.events) == 1
+    event = store.events[0]
+    assert event["operation"] == "claims_extracted"
+    assert event["reason"]
+    assert event["input_payload"] == {"text_sha256": run.text_sha256}
+    assert event["output_payload"] == {"run_id": run.run_id, "accepted": 1, "rejected": 1}
+    assert event["subject_id"] == "doc-1"
+    assert event["model_version"] == "fake-model-1"
+    assert event["prompt_hash"] == prompt.sha256
+    meta = event["metadata"]
+    assert meta["stats"]["proposed"] == 2
+    assert meta["model"] == "fake-model-1"
+    assert meta["prompt_id"] == "claim_extraction" and meta["prompt_version"] == "3"
+    assert meta["llm_call_ids"] == [r.call_id for r in run.llm_calls]
+    assert meta["estimated_cost_usd"] == pytest.approx(0.01)
+    assert meta["rejection_reasons"] == {"quote_not_found": 1}
+    assert meta["normalized_quotes"] == 0
+    assert meta["run_id"] == run.run_id
+    body_sha = hashlib.sha256(canonical_json(record["body"]).encode("utf-8")).hexdigest()
+    assert meta["record_refs"] == [{"kind": "extraction_run", "record_id": run.run_id, "sha256": body_sha}]
+
+
+class HashingStore(FakeStore):
+    def record_sha256(self, kind, record_id):
+        return None if record_id.endswith("2") else hashlib.sha256(f"{kind}:{record_id}".encode()).hexdigest()
+
+
+def test_record_refs_include_llm_calls_when_store_can_hash_them():
+    store = HashingStore()
+    run, _ = _run([[], []], text=_long_article(paragraphs=5), store=store)  # 2 calls; call 2 has no stored record
+    refs = store.events[0]["metadata"]["record_refs"]
+    assert [r["kind"] for r in refs] == ["extraction_run", "llm_call"]
+    assert refs[1]["record_id"] == run.llm_calls[0].call_id
+    assert refs[1]["sha256"] == hashlib.sha256(f"llm_call:{run.llm_calls[0].call_id}".encode()).hexdigest()
+
+
+class LedgerEvent:
+    def __init__(self, operation, metadata):
+        self.operation, self.metadata = operation, metadata
+
+
+class ReadableStore:
+    """Fake store whose ledger can be read back, like Store.events()."""
+
+    def __init__(self):
+        self.records = []
+        self.events_log = []
+
+    def put_record(self, kind, record_id, body, *, subject_id=None):
+        self.records.append((kind, record_id, body, subject_id))
+
+    def append_event(self, **kwargs):
+        self.events_log.append(kwargs)
+
+    def events(self, *, subject_id=None):
+        return [LedgerEvent(e["operation"], e["metadata"]) for e in self.events_log if e["subject_id"] == subject_id]
+
+
+def test_empty_text_is_refused():
+    with pytest.raises(ValueError):
+        extract_claims("  \n\n ", document_id="doc-1", llm=FakeLLM([]), prompt=_prompt())
+
+
+# --- deterministic rules over model fields ---------------------------------------------
+
+PROBE = "The minister said the bridge is safe. It will close in March."
+
+
+def test_audit_probe_regression():
+    store = ReadableStore()
+    llm = FakeLLM(
+        [
+            [
+                _claim(1, "The minister said the bridge is safe.", "The bridge is safe."),
+                _claim(1, "It will close in March.", "It will close in March."),
+                _claim(1, PROBE, "The minister said the bridge is safe and it will close in March."),
+                _claim(1, '"The minister said the bridge is safe."', "The minister said the bridge is safe.", asserted_by="the minister"),
+            ]
+        ]
+    )
+    run = extract_claims(PROBE, document_id="doc-1", llm=llm, prompt=_prompt(), store=store)
+    assert [r.reason for r in run.rejected] == ["attribution_lost", "quote_multi_sentence"]
+    assert run.rejected[0].text == "The bridge is safe."
+    said, close = run.claims
+    assert said.quote == "The minister said the bridge is safe."  # exact source slice, no added quote marks
+    assert (said.quote_start, said.quote_end) == (0, len(said.quote))
+    assert said.attributed is True and said.attribution_warning is None
+    assert close.kind is ClaimKind.PREDICTION
+    assert close.ambiguity_note and '"It"' in close.ambiguity_note
+    assert store.events_log[0]["metadata"]["normalized_quotes"] == 1
+    assert normalized_quote_count(store, run) == 1
+
+
+def test_reported_speech_with_article_voice_is_flagged_when_claim_keeps_the_report():
+    text = "The minister said the bridge is safe."
+    run, _ = _run([[_claim(1, text, "The minister said the bridge is safe.", asserted_by="the article")]], text=text)
+    claim = run.claims[0]
+    assert claim.attribution_warning == ATTRIBUTION_WARNING
+    assert claim.asserted_by == UNNAMED_SPEAKER
+    assert claim.attributed is True
+
+
+def test_named_speaker_with_bare_fact_is_not_rejected_by_attribution_rule():
+    text = "The minister said the bridge is safe."
+    run, _ = _run([[_claim(1, text, "The minister said the bridge is safe.", asserted_by="the minister")]], text=text)
+    assert run.claims[0].attribution_warning is None and run.claims[0].asserted_by == "the minister"
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "The minister said the bridge is safe.",
+        "Officials told reporters the road was closed.",
+        "Prices will rise, the company warned.",
+        "Sales fell 3%, according to the company.",
+        "In a statement, the firm denied wrongdoing.",
+        "\u201cWe are ready,\u201d she added.",
+        "The mayor added that the vote was final.",
+        "Smith argued the plan was flawed.",
+        "The council acknowledged delays.",
+    ],
+)
+def test_reported_speech_detected(quote):
+    assert reads_as_reported_speech(quote) is True
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "The report was published on Tuesday.",
+        "The aforesaid property was sold.",
+        "The firm added 200 jobs last year.",
+        "The stated aim of the plan is lower fares.",
+        "He was denied bail on Monday.",
+        "The works were completed according to plan.",
+        "The United States imposed tariffs.",
+        "Insurance claims rose in May.",
+        "The bridge is safe.",
+    ],
+)
+def test_reported_speech_not_detected(quote):
+    assert reads_as_reported_speech(quote) is False
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "It will close in March.",
+        "The clinic won't reopen.",
+        "Fares are going to rise.",
+        "The merger is expected to cut 200 jobs.",
+        "The bridge is due to reopen in May.",
+        "The council plans to raise fares.",
+        "Prices are set to climb.",
+        "The scheme would collapse if funding were cut.",
+    ],
+)
+def test_future_detected(quote):
+    assert is_about_future(quote) is True
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "The bridge closed on Tuesday.",
+        "The delay is due to bad weather.",
+        "The bill reflects the will of voters.",
+        "Free will is debated.",
+        "The plan was expected to fail but passed.",
+        "Sales rose 4% in April.",
+    ],
+)
+def test_future_not_detected(quote):
+    assert is_about_future(quote) is False
+
+
+@pytest.mark.parametrize(
+    "kind, expected",
+    [("factual", ClaimKind.PREDICTION), ("statistical", ClaimKind.PREDICTION), ("opinion", ClaimKind.OPINION), ("causal", ClaimKind.CAUSAL)],
+)
+def test_future_rule_only_relabels_factual_and_statistical(kind, expected):
+    text = "Fares will rise by 5% next year."
+    run, _ = _run([[_claim(1, text, "Fares will rise by 5% next year.", kind=kind)]], text=text)
+    assert run.claims[0].kind is expected
+
+
+def test_past_statement_keeps_kind_factual():
+    text = "The bridge closed on Tuesday."
+    run, _ = _run([[_claim(1, text, "The bridge closed on Tuesday.")]], text=text)
+    assert run.claims[0].kind is ClaimKind.FACTUAL
+
+
+def test_clause_quote_is_accepted_and_two_sentences_rejected():
+    run, _ = _run(
+        [
+            [
+                _claim(3, "the recovery may be temporary", "Analysts caution that the recovery may be temporary.", asserted_by="analysts"),
+                _claim(3, "Analysts caution that the recovery may be temporary. Prices for wheat remain volatile.", "Two things."),
+            ]
+        ]
+    )
+    assert [c.quote for c in run.claims] == ["the recovery may be temporary"]
+    assert [r.reason for r in run.rejected] == ["quote_multi_sentence"]
+
+
+def test_accepted_claims_are_unchecked_and_run_is_not_deterministic():
+    run, _ = _run([[_claim(3, "Prices for wheat remain volatile.", "Wheat prices remain volatile.")]])
+    claim = run.claims[0]
+    assert claim.status == "unchecked"
+    assert claim.status_reason.startswith("No evidence has been looked for yet")
+    assert run.deterministic is False
+    assert any("not deterministic" in line for line in EXTRACTION_LIMITATIONS)

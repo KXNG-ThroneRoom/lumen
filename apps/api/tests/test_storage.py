@@ -8,7 +8,9 @@ from hashlib import sha256
 
 import pytest
 
-from app.storage import LedgerEvent, StorageError, Store, StoredDocument, default_data_dir
+from app.audit import GENESIS_PREVIOUS_HASH, RULE_VERSION, hash_payload
+from app.storage import LedgerEvent, StorageError, Store, StoredDocument, compute_event_hash, default_data_dir
+from app.storage import store as store_module
 
 ZEROS = "0" * 64
 
@@ -56,7 +58,7 @@ def test_init_creates_layout_and_genesis(store):
     assert genesis.operation == "genesis"
     assert genesis.previous_event_hash == ZEROS
     assert store.head() == genesis
-    assert store.schema_version() == 1
+    assert store.schema_version() == 2
     mode = store._connect().execute("PRAGMA journal_mode").fetchone()[0]
     assert mode.lower() == "wal"
 
@@ -296,3 +298,256 @@ def test_default_data_dir(monkeypatch, tmp_path):
     path = default_data_dir()
     assert path.parts[-2:] == ("data", "local")
     assert (path.parent.parent / "apps" / "api").is_dir()
+
+
+# ---------------------------------------------------------------- records
+
+
+def test_record_roundtrip_and_idempotent_put(store):
+    body = {"b": [1, 2], "a": {"nested": "x"}}
+    store.put_record("llm_call", "llm-1", body)
+    store.put_record("llm_call", "llm-1", {"a": {"nested": "x"}, "b": [1, 2]})  # identical: no-op
+    assert store.get_record("llm_call", "llm-1") == body
+    assert store.get_record("llm_call", "missing") is None
+    assert store.get_record("other_kind", "llm-1") is None
+    assert len(store.list_records("llm_call")) == 1
+
+
+def test_record_different_body_or_subject_rejected(store):
+    store.put_record("llm_call", "llm-1", {"v": 1}, subject_id="doc-1")
+    with pytest.raises(StorageError, match="different content"):
+        store.put_record("llm_call", "llm-1", {"v": 2}, subject_id="doc-1")
+    with pytest.raises(StorageError, match="different content"):
+        store.put_record("llm_call", "llm-1", {"v": 1}, subject_id="doc-2")
+    assert store.get_record("llm_call", "llm-1") == {"v": 1}
+
+
+def test_record_same_id_different_kind_allowed(store):
+    store.put_record("a", "x", {"v": 1})
+    store.put_record("b", "x", {"v": 2})
+    assert store.get_record("a", "x") == {"v": 1}
+    assert store.get_record("b", "x") == {"v": 2}
+
+
+def test_list_records_insertion_order_and_subject_filter(store):
+    for i, subject in enumerate(["doc-1", "doc-2", "doc-1", None]):
+        store.put_record("claim", f"c{i}", {"i": i}, subject_id=subject)
+    store.put_record("other", "o", {"i": 99}, subject_id="doc-1")
+    assert [r["i"] for r in store.list_records("claim")] == [0, 1, 2, 3]
+    assert [r["i"] for r in store.list_records("claim", subject_id="doc-1")] == [0, 2]
+    assert store.list_records("claim", subject_id="nope") == []
+    assert store.list_records("none") == []
+
+
+def test_record_validation_errors(store):
+    with pytest.raises(StorageError):
+        store.put_record("", "x", {})
+    with pytest.raises(StorageError):
+        store.put_record("k", "", {})
+    with pytest.raises(StorageError, match="dict"):
+        store.put_record("k", "x", [1, 2])  # type: ignore[arg-type]
+    with pytest.raises(StorageError, match="JSON-serializable"):
+        store.put_record("k", "x", {"o": object()})
+    assert store.list_records("k") == []
+
+
+def test_record_triggers_block_update_and_delete(store):
+    store.put_record("k", "x", {"v": 1})
+    conn = _raw(store)
+    for sql in ("UPDATE records SET body_json = '{}'", "DELETE FROM records"):
+        with pytest.raises(sqlite3.IntegrityError, match="insert-only"):
+            conn.execute(sql)
+    conn.close()
+    assert store.get_record("k", "x") == {"v": 1}
+
+
+def test_record_persists_across_reopen(tmp_path):
+    with Store(tmp_path) as s:
+        s.put_record("k", "x", {"v": 1})
+    with Store(tmp_path) as s:
+        assert s.get_record("k", "x") == {"v": 1}
+        assert s.schema_version() == 2
+        assert len(s.events()) == 1  # no migration event for a fresh v2 database
+
+
+# -------------------------------------------------------------- migration
+
+
+def _insert_v1_event(conn: sqlite3.Connection, seq: int, previous: str, operation: str, **extra) -> str:
+    fields = {
+        "seq": seq,
+        "event_id": f"evt-{seq:08d}-v1test",
+        "timestamp": "2026-01-02T03:04:05.000006Z",
+        "subject_id": extra.get("subject_id"),
+        "actor_type": "system",
+        "actor_id": "lumen.storage",
+        "operation": operation,
+        "reason": "v1 fixture",
+        "input_hash": hash_payload({"seq": seq}),
+        "output_hash": hash_payload({"ok": True}),
+        "rule_version": RULE_VERSION,
+        "model_version": "none",
+        "prompt_hash": "none",
+        "code_version": "lumen-api/0.2.0",
+        "metadata": {"fixture": seq},
+        "previous_event_hash": previous,
+    }
+    fields["event_hash"] = compute_event_hash(fields)
+    row = dict(fields)
+    row["metadata_json"] = '{"fixture":%d}' % seq
+    del row["metadata"]
+    cols = list(row)
+    conn.execute(
+        f"INSERT INTO ledger_events ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+        tuple(row[c] for c in cols),
+    )
+    return fields["event_hash"]
+
+
+def _make_v1_database(data_dir) -> None:
+    """Build a database exactly as schema version 1 created it, with data in it."""
+
+    data_dir.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(data_dir / "lumen.db", isolation_level=None)
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("BEGIN")
+    for statement in store_module._split_sql(store_module.SCHEMA_SQL):
+        conn.execute(statement)
+    conn.execute("INSERT INTO schema_meta (key, value) VALUES ('schema_version', '1')")
+    h0 = _insert_v1_event(conn, 0, GENESIS_PREVIOUS_HASH, "genesis")
+    _insert_v1_event(conn, 1, h0, "fetch", subject_id="doc-1")
+    doc = _doc()
+    conn.execute(
+        "INSERT INTO documents (document_id, raw_sha256, input_method, fetched_at, content_json)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (doc.document_id, doc.raw_sha256, doc.input_method, "2026-01-02T03:04:05.000006Z",
+         store_module._canonical(doc.model_dump(mode="json"), "document")),
+    )
+    conn.execute("COMMIT")
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert "records" not in tables
+    conn.close()
+
+
+def test_migrates_v1_database_without_losing_data(tmp_path):
+    data_dir = tmp_path / "data"
+    _make_v1_database(data_dir)
+    with Store(data_dir) as s:
+        assert s.schema_version() == 2
+        events = s.events()
+        assert [e.operation for e in events] == ["genesis", "fetch", "schema_migration"]
+        assert events[0].metadata == {"fixture": 0}
+        assert events[2].metadata == {"from_version": 1, "to_version": 2}
+        assert events[2].previous_event_hash == events[1].event_hash
+        result = s.verify_ledger()
+        assert result.valid, result.errors
+        assert s.get_document(_doc().document_id) == _doc()
+        s.put_record("llm_call", "llm-x", {"v": 1})
+        assert s.get_record("llm_call", "llm-x") == {"v": 1}
+        conn = _raw(s)
+        with pytest.raises(sqlite3.IntegrityError, match="insert-only"):
+            conn.execute("DELETE FROM records")
+        conn.close()
+    # Reopening a migrated database does not migrate again.
+    with Store(data_dir) as s:
+        assert [e.operation for e in s.events()].count("schema_migration") == 1
+        assert s.get_record("llm_call", "llm-x") == {"v": 1}
+        assert s.verify_ledger().valid
+
+
+def test_newer_schema_version_refused(tmp_path):
+    Store(tmp_path).close()
+    conn = sqlite3.connect(tmp_path / "lumen.db", isolation_level=None)
+    conn.execute("UPDATE schema_meta SET value = '99' WHERE key = 'schema_version'")
+    conn.close()
+    with pytest.raises(StorageError, match="newer"):
+        Store(tmp_path)
+
+
+# ------------------------------------------------- REPLACE and record binding
+
+
+def test_replace_refused_on_protected_tables(store):
+    doc = _doc()
+    store.save_document(doc)
+    store.put_record("k", "x", {"v": 1})
+    head = store._connect().execute("SELECT * FROM ledger_events ORDER BY seq DESC LIMIT 1").fetchone()
+    conn = store._connect()  # a Store connection: recursive_triggers is on
+    assert conn.execute("PRAGMA recursive_triggers").fetchone()[0] == 1
+    # Same event_id as the head but an otherwise chain-valid row: the conflict
+    # makes REPLACE delete the head, which the delete trigger must refuse.
+    values = list(head)
+    values[0] = head["seq"] + 1
+    values[-2] = head["event_hash"]
+    values[-1] = "f" * 64
+    placeholders = ", ".join("?" for _ in values)
+    for verb in ("INSERT OR REPLACE INTO", "REPLACE INTO"):
+        with pytest.raises(sqlite3.IntegrityError, match="insert-only"):
+            conn.execute(
+                f"{verb} records (kind, record_id, subject_id, created_at, body_json) VALUES (?, ?, ?, ?, ?)",
+                ("k", "x", None, "2026-01-01T00:00:00.000000Z", '{"v":2}'),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="insert-only"):
+            conn.execute(
+                f"{verb} documents (document_id, raw_sha256, input_method, fetched_at, content_json)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (doc.document_id, doc.raw_sha256, "url", "2026-01-01T00:00:00.000000Z", "{}"),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute(f"{verb} ledger_events VALUES ({placeholders})", values)
+    assert store.get_record("k", "x") == {"v": 1}
+    assert store.get_document(doc.document_id) == doc
+    assert store.verify_ledger().valid
+
+
+def test_record_sha256_and_ref(store):
+    assert store.record_sha256("k", "x") is None
+    with pytest.raises(StorageError, match="not found"):
+        store.record_ref("k", "x")
+    store.put_record("k", "x", {"b": 1, "a": 2})
+    expected = sha256(b'{"a":2,"b":1}').hexdigest()
+    assert store.record_sha256("k", "x") == expected
+    assert store.record_ref("k", "x") == {"kind": "k", "record_id": "x", "sha256": expected}
+
+
+def _bound_record(store):
+    store.put_record("extraction_run", "run-abc", {"quote": "original"})
+    event = store.append_event(
+        operation="claims_extracted", reason="r", input_payload=1, output_payload=1,
+        metadata={"record_refs": [store.record_ref("extraction_run", "run-abc")]},
+    )
+    assert store.verify_ledger().valid
+    return event
+
+
+def test_verify_detects_replaced_record_body(store):
+    event = _bound_record(store)
+    outside = _raw(store)  # outside connection: recursive_triggers off by default
+    outside.execute(
+        "INSERT OR REPLACE INTO records (kind, record_id, subject_id, created_at, body_json) VALUES (?, ?, ?, ?, ?)",
+        ("extraction_run", "run-abc", None, "2026-01-01T00:00:00.000000Z", '{"quote":"forged"}'),
+    )
+    outside.close()
+    assert store.get_record("extraction_run", "run-abc") == {"quote": "forged"}  # the bypass worked...
+    result = store.verify_ledger()
+    assert not result.valid  # ...but the ledger exposes it
+    assert f"event {event.seq}: record extraction_run/run-abc does not match its recorded hash" in result.errors
+
+
+def test_verify_detects_deleted_record(store):
+    event = _bound_record(store)
+    outside = _raw(store)
+    outside.execute("DROP TRIGGER records_no_delete")
+    outside.execute("DELETE FROM records")
+    outside.close()
+    result = store.verify_ledger()
+    assert not result.valid
+    assert f"event {event.seq}: record extraction_run/run-abc is missing" in result.errors
+
+
+def test_verify_reports_malformed_record_refs(store):
+    store.append_event(operation="op", reason="r", input_payload=1, output_payload=1, metadata={"record_refs": "x"})
+    store.append_event(operation="op", reason="r", input_payload=1, output_payload=1, metadata={"record_refs": [{"kind": "k"}]})
+    errors = store.verify_ledger().errors
+    assert any("record_refs is not a list" in e for e in errors)
+    assert any("malformed record ref" in e for e in errors)

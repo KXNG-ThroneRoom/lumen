@@ -389,7 +389,29 @@
   font-weight: 600;
 }
 
-/* Article text */
+/* About */
+
+.about p {
+  margin: 0 0 6px;
+  line-height: 1.5;
+}
+
+.about p:last-child {
+  margin-bottom: 0;
+}
+
+.tapLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.claimStatus {
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+/* Disclosures */
 
 .textDetails {
   border: 1px solid var(--line);
@@ -405,21 +427,6 @@
   cursor: pointer;
   font-weight: 600;
   border-radius: 12px;
-}
-
-.articleText {
-  max-width: 65ch;
-  padding: 4px 16px 16px;
-  font-size: 1.0625rem;
-  line-height: 1.65;
-}
-
-.articleText p {
-  margin: 0 0 1em;
-}
-
-.articleText p:last-child {
-  margin-bottom: 0;
 }
 
 /* Steps timeline */
@@ -528,6 +535,148 @@
   line-height: 1.5;
 }
 
+/* Claims */
+
+.claimsArea {
+  display: grid;
+  gap: 12px;
+}
+
+.empty .button {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.empty .loading {
+  margin-top: 12px;
+}
+
+.secondaryButton {
+  margin-top: 12px;
+  background: transparent;
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.claimsBody {
+  display: grid;
+  gap: 14px;
+}
+
+.claimsSummary {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.claimList {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.claim {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.claimJudgment {
+  border-left-color: var(--middle);
+}
+
+.claim p {
+  margin: 0;
+}
+
+.kindLabel {
+  justify-self: start;
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.kindJudgment {
+  border-color: var(--middle);
+  background: var(--middle-soft);
+  color: var(--middle);
+}
+
+.claimText {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.claimMeta {
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.metaLabel {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.quoteBlock {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+.quote {
+  margin: 0;
+  padding: 6px 0 6px 12px;
+  border-left: 2px solid var(--line-strong);
+  color: var(--text);
+  font-style: italic;
+  line-height: 1.55;
+}
+
+.judgmentNote {
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.rejectedList {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 4px 16px 16px 34px;
+}
+
+.rejectedText {
+  margin: 0 0 2px;
+  line-height: 1.45;
+}
+
+.secondaryButton:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
+
+@media (min-width: 600px) {
+  .empty .button {
+    width: auto;
+  }
+}
+
 /* Wider screens */
 
 @media (min-width: 600px) {
@@ -579,4 +728,11 @@
   .button {
     transition: none;
   }
+}
+
+.kindRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
 }

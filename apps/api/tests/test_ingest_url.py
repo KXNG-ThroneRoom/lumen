@@ -123,7 +123,9 @@ def test_route_returns_document_then_serves_it_back_with_audit_trail(store, monk
 
         fetched = client.get(f"/documents/{body['document']['document_id']}")
         assert fetched.status_code == 200
-        assert fetched.json()["text"] == body["article"]["text"]
+        assert "text" not in fetched.json()
+        assert "text" not in body["article"]
+        assert body["article"]["text_sha256"] == body["document"]["text_sha256"]
         assert len(fetched.json()["audit_events"]) == 3
 
         assert client.get("/ledger/verify").json()["valid"] is True

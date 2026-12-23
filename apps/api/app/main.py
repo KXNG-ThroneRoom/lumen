@@ -12,9 +12,13 @@ from .audit import append_audit_event, create_genesis_event, verify_audit_chain
 
 from .briefing import generate_briefing
 from .claim_extraction import extract_claims
+from .claims import EXTRACTION_LIMITATIONS, extract_claims as extract_article_claims
+from .claims.types import ExtractionRun
+from .llm import AnthropicLLM
+from .llm.types import LLMClient, LLMError
 from .contradiction import detect_contradictions
 from .demo_fixtures import build_demo_fixture
-from .ingest import IngestError, UrlIngestRequest, UrlIngestResponse, ingest_url
+from .ingest import IngestError, UrlIngestPublicResponse, UrlIngestRequest, ingest_url, to_public
 from .manual_input import build_manual_ingest_response, normalize_manual_text
 from .models import (
     AnalysisRequest,
@@ -252,10 +256,10 @@ def get_store() -> Store:
 _CALLER_FIXABLE = {"invalid_url", "blocked_url", "not_html", "no_main_text", "too_short", "unsupported_content_type"}
 
 
-@app.post("/ingest/url", response_model=UrlIngestResponse)
-def ingest_url_route(request: UrlIngestRequest, store: Store = Depends(get_store)) -> UrlIngestResponse:
+@app.post("/ingest/url", response_model=UrlIngestPublicResponse)
+def ingest_url_route(request: UrlIngestRequest, store: Store = Depends(get_store)) -> UrlIngestPublicResponse:
     try:
-        return ingest_url(request.url, store=store)
+        return to_public(ingest_url(request.url, store=store))
     except IngestError as exc:
         raise HTTPException(
             status_code=422 if exc.code in _CALLER_FIXABLE else 502,
@@ -277,7 +281,6 @@ def get_document(document_id: str, store: Store = Depends(get_store)) -> dict[st
     events: list[LedgerEvent] = store.events(subject_id=document_id)
     return {
         "document": document.model_dump(mode="json"),
-        "text": store.get_blob(document.text_sha256).decode("utf-8") if document.text_sha256 else None,
         "audit_events": [event.model_dump(mode="json") for event in events],
     }
 
@@ -285,3 +288,54 @@ def get_document(document_id: str, store: Store = Depends(get_store)) -> dict[st
 @app.get("/ledger/verify")
 def ledger_verify(store: Store = Depends(get_store)) -> dict[str, object]:
     return store.verify_ledger().model_dump(mode="json")
+
+
+@lru_cache(maxsize=1)
+def _default_llm() -> LLMClient:
+    return AnthropicLLM(store=_default_store())
+
+
+def get_llm() -> LLMClient:
+    """FastAPI dependency; tests override it with a fake model client."""
+
+    return _default_llm()
+
+
+_LLM_STATUS = {"no_credentials": 503, "rate_limited": 503, "overloaded": 503, "refused": 422}
+
+
+@app.post("/documents/{document_id}/claims", response_model=ExtractionRun)
+def extract_document_claims(
+    document_id: str,
+    store: Store = Depends(get_store),
+    llm: LLMClient = Depends(get_llm),
+) -> ExtractionRun:
+    """Model-assisted claim extraction. Every accepted claim quotes the article exactly."""
+
+    document = store.get_document(document_id)
+    if document is None or document.text_sha256 is None:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "No such document."})
+    text = store.get_blob(document.text_sha256).decode("utf-8")
+    try:
+        return extract_article_claims(text, document_id=document_id, llm=llm, store=store)
+    except LLMError as exc:
+        store.append_event(
+            operation="claims_extraction_failed",
+            reason="The model-assisted claim extraction step did not complete.",
+            input_payload={"text_sha256": document.text_sha256},
+            output_payload={"code": exc.code},
+            subject_id=document_id,
+            metadata={"code": exc.code},
+        )
+        raise HTTPException(
+            status_code=_LLM_STATUS.get(exc.code, 502),
+            detail={"code": exc.code, "stage": "claims", "message": exc.message},
+        ) from exc
+
+
+@app.get("/documents/{document_id}/claims")
+def get_document_claims(document_id: str, store: Store = Depends(get_store)) -> dict[str, object]:
+    runs = store.list_records("extraction_run", subject_id=document_id)
+    if not runs:
+        raise HTTPException(status_code=404, detail={"code": "not_extracted", "message": "No claims have been extracted for this document yet."})
+    return {"latest": runs[-1], "run_count": len(runs), "limitations": EXTRACTION_LIMITATIONS}

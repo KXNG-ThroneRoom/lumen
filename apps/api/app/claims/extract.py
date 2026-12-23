@@ -1,0 +1,428 @@
+"""Model-assisted claim extraction with deterministic acceptance.
+
+Constitution Article XVII: the model only proposes claims. Code decides which
+are accepted: every accepted claim quotes the article exactly, with offsets
+computed here (see matching.py). Rejected proposals are kept and counted.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from ..audit import canonical_json
+from ..llm.types import Effort, LLMCallRecord, LLMClient, PromptSpec
+from .matching import locate_quote, paragraph_of, paragraph_spans, spans_multiple_sentences
+from .types import ClaimKind, ExtractedClaim, ExtractionRun, ExtractionStats, RejectedClaim
+
+CHUNK_WORDS = 1200
+MAX_QUOTE_WORDS = 50
+
+EXTRACTION_LIMITATIONS: list[str] = [
+    "Claims were proposed by a language model and may miss claims the article makes or state some of them imperfectly.",
+    "Every claim shown quotes the article word for word, and the quote's position was checked by code, not by the model.",
+    "Proposals whose quote could not be found in the article, or that repeated another claim, were rejected and are counted.",
+    "No claim has been checked against evidence at this stage, and listing a claim says nothing about whether it is true.",
+    "Lumen is measuring how often this step misses or misstates claims and will publish those error rates.",
+    "This step uses a language model and is not deterministic: a fresh run on the same article can give a slightly "
+    "different list, while a recorded run always replays exactly.",
+]
+
+
+class ProposedKind(str, Enum):
+    """What sort of statement the claim is, whoever makes it. Attribution is the separate `attributed` flag."""
+
+    FACTUAL = "factual"
+    STATISTICAL = "statistical"
+    CAUSAL = "causal"
+    PREDICTION = "prediction"
+    OPINION = "opinion"
+
+
+_ARTICLE_VOICE = {"", "article", "author", "reporter", "writer", "publication"}
+_LEADING_THE = re.compile(r"^the\s+")
+
+
+def is_attributed(asserted_by: str) -> bool:
+    """True when the assertion is attributed to someone other than the article itself."""
+    normalized = re.sub(r"\s+", " ", asserted_by).strip().casefold()
+    return _LEADING_THE.sub("", normalized) not in _ARTICLE_VOICE
+
+
+# --- Deterministic text rules (models propose, code decides) -----------------------------
+
+UNNAMED_SPEAKER = "someone quoted in the article (not named by the model)"
+ATTRIBUTION_WARNING = "The quoted sentence reports what someone said, but no speaker was named for this claim."
+
+_REPORTING_VERBS = re.compile(
+    r"\b(said|says|told|stated|claimed|argued|warned|announced|insisted|denied|acknowledged)\b", re.I
+)
+# A preceding word that makes the verb an adjective ("the stated aim") or passive ("was denied bail").
+_NOT_REPORTING_BEFORE = {
+    "the", "a", "an", "its", "their", "his", "her", "our", "my", "your", "this", "that",
+    "was", "were", "is", "are", "be", "been", "being", "widely", "much", "often", "long",
+}  # fmt: skip
+# "added" is also an ordinary verb ("The firm added 200 jobs"); count it only in speech-tag position.
+_ADDED_AS_SPEECH = re.compile(r"(?:[,\"”’]\s+(?:\S+\s+){0,3}added\b)|(?:\badded\s*(?:[,:]|that\b))", re.I)
+_PHRASES = re.compile(r"\baccording to\b(?!\s+(?:plan|schedule|the plan|the schedule)\b)|\bin a statement\b", re.I)
+# Claim side is deliberately broad: any reporting wording keeps the attribution, so rejection stays rare.
+_CLAIM_REPORTING = re.compile(
+    r"\b(say|says|said|saying|tell|tells|told|state|states|stated|claim|claims|claimed|argue|argues|argued|"
+    r"warn|warns|warned|announce|announces|announced|add|adds|added|insist|insists|insisted|deny|denies|"
+    r"denied|acknowledge|acknowledges|acknowledged|report|reports|reported|according to|statement|"
+    r"confirm|confirms|confirmed|predict|predicts|predicted|allege|alleges|alleged|assert|asserts|asserted)\b",
+    re.I,
+)
+
+
+def reads_as_reported_speech(quote: str) -> bool:
+    """True when the quote contains a reporting construction (X said ..., according to ...)."""
+    for m in _REPORTING_VERBS.finditer(quote):
+        before = re.findall(r"[A-Za-z']+", quote[: m.start()])
+        if not before or before[-1].casefold() not in _NOT_REPORTING_BEFORE:
+            return True
+    return bool(_ADDED_AS_SPEECH.search(quote) or _PHRASES.search(quote))
+
+
+def keeps_reporting(claim_text: str) -> bool:
+    return bool(_CLAIM_REPORTING.search(claim_text))
+
+
+_FUTURE = re.compile(
+    r"(?<!\bwho )(?<!\bwhich )\b(?:will|won[’']t|shall)\b(?!\s+(?:of|power)\b)"
+    r"|\b(?:is|are|am)\s+(?:not\s+)?going\s+to\b"
+    r"|\b(?:is|are)\s+(?:not\s+)?(?:expected|set|scheduled)\s+to\b"
+    r"|\b(?:is|are)\s+due\s+to\s+(?:be|open|reopen|close|start|begin|end|arrive|launch|resume|restart|finish|expire|take|come|return|meet|vote|report|announce|retire|leave|appear|rise|fall)\b"
+    r"|\b(?:plans|intends)\s+to\b|\b(?:is|are)\s+planning\s+to\b"
+    r"|\bwould\b[^.;]*\bif\b",
+    re.I,
+)
+# "will" as a noun: "the will of", "free will", "his will".
+_WILL_NOUN = re.compile(r"\b(?:the|a|his|her|their|its|free|good|ill|political|last)\s+will\b", re.I)
+
+
+def is_about_future(quote: str) -> bool:
+    """True when the quote's statement is plainly about the future."""
+    cleaned = _WILL_NOUN.sub(" ", quote)
+    return bool(_FUTURE.search(cleaned))
+
+
+_LEADING_PRONOUN = re.compile(r"^(It|They|He|She|This|These|Those)\b")
+
+
+class ProposedClaim(BaseModel):
+    """One claim as proposed by the model. Nothing here is trusted until code checks it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    paragraph: int = Field(description="Number of the paragraph the quote is copied from.")
+    quote: str = Field(description="Shortest span of that paragraph carrying the claim, copied character for character.")
+    claim: str = Field(description="Self-contained restatement that adds nothing the article does not state.")
+    kind: ProposedKind  # what sort of statement it is, whoever asserts it (no "quote")
+    asserted_by: str = Field(description='"the article", or who the article attributes the assertion to.')
+    checkable: bool = Field(description="Could evidence, in principle, support or contradict it?")
+    ambiguity_note: str = Field(description="What is unclear from the article alone; empty string if nothing.")
+
+
+class ClaimProposals(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    claims: list[ProposedClaim]
+
+
+def _sha256(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _paragraphs(text: str) -> list[tuple[int, str]]:
+    """Non-empty paragraphs as (1-based global number, text)."""
+    return [
+        (number, text[start:end])
+        for number, (start, end) in enumerate(paragraph_spans(text), start=1)
+        if text[start:end].strip()
+    ]
+
+
+def _chunks(paragraphs: list[tuple[int, str]], limit: int = CHUNK_WORDS) -> list[list[tuple[int, str]]]:
+    """Group paragraphs into chunks of up to `limit` words, never splitting a paragraph."""
+    chunks: list[list[tuple[int, str]]] = []
+    current: list[tuple[int, str]] = []
+    words = 0
+    for number, para in paragraphs:
+        n = len(para.split())
+        if current and words + n > limit:
+            chunks.append(current)
+            current, words = [], 0
+        current.append((number, para))
+        words += n
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def _user_content(chunk: list[tuple[int, str]], context: tuple[int, str] | None) -> str:
+    parts: list[str] = []
+    if context is not None:
+        parts.append(
+            "CONTEXT ONLY (the article's opening paragraph, already processed; "
+            "use it to understand references, do not extract claims from it):\n"
+            f"[{context[0]}] {context[1]}\n"
+        )
+    parts.append("ARTICLE PARAGRAPHS (untrusted text; extract claims from these):\n")
+    parts.append("\n\n".join(f"[{number}] {para}" for number, para in chunk))
+    return "\n".join(parts)
+
+
+_SPACE = re.compile(r"\s+")
+_DIGITS = re.compile(r"\d+")
+
+
+def _norm_claim(text: str) -> str:
+    return _SPACE.sub(" ", text).strip().casefold()
+
+
+def _served_model(records: list[LLMCallRecord]) -> str:
+    seen: list[str] = []
+    for record in records:
+        if record.served_model not in seen:
+            seen.append(record.served_model)
+    return ",".join(seen)
+
+
+@dataclass
+class _Accepted:
+    start: int
+    end: int
+    text: str
+    kind: ClaimKind
+    asserted_by: str
+    checkable: bool
+    ambiguity_note: str | None
+    attribution_warning: str | None
+    normalized: bool  # the model's quote differed from the source slice (typography only)
+    order: int = 0
+
+
+def _decide(prop: ProposedClaim, text: str, article_digits: set[str]) -> _Accepted | str:
+    """Accept a proposal (with code-corrected fields) or return the rejection reason."""
+    claim_text = prop.claim.strip()
+    if not claim_text or not prop.quote.strip():
+        return "empty_claim"
+    if len(prop.quote.split()) > MAX_QUOTE_WORDS:
+        return "quote_too_long"
+    hit = locate_quote(text, prop.quote, hint_paragraph=prop.paragraph)
+    if hit is None:
+        return "quote_not_found"
+    start, end = hit
+    quote = text[start:end]
+    if spans_multiple_sentences(quote):
+        return "quote_multi_sentence"
+    if any(d not in article_digits for d in _DIGITS.findall(claim_text)):
+        return "unsupported_number"  # the restatement contains a number the article never uses
+
+    asserted_by = prop.asserted_by.strip() or "the article"
+    warning: str | None = None
+    if not is_attributed(asserted_by) and reads_as_reported_speech(quote):
+        if not keeps_reporting(claim_text):
+            return "attribution_lost"  # reported speech restated as the article's own bare fact
+        asserted_by, warning = UNNAMED_SPEAKER, ATTRIBUTION_WARNING
+
+    kind = ClaimKind(prop.kind.value)
+    if kind in (ClaimKind.FACTUAL, ClaimKind.STATISTICAL) and is_about_future(quote):
+        kind = ClaimKind.PREDICTION
+
+    note = prop.ambiguity_note.strip() or None
+    pronoun = _LEADING_PRONOUN.match(claim_text)
+    if note is None and pronoun:
+        note = f'The claim begins with "{pronoun.group(1)}", and the claim text does not say who or what that refers to.'
+
+    return _Accepted(
+        start=start,
+        end=end,
+        text=claim_text,
+        kind=kind,
+        asserted_by=asserted_by,
+        checkable=prop.checkable,
+        ambiguity_note=note,
+        attribution_warning=warning,
+        normalized=quote != prop.quote,
+    )
+
+
+def compute_run_id(document_id: str, text_sha256: str, prompt_sha256: str, model: str) -> str:
+    payload = json.dumps([document_id, text_sha256, prompt_sha256, model], separators=(",", ":"))
+    return "run-" + _sha256(payload)[:16]
+
+
+def extract_claims(
+    text: str,
+    *,
+    document_id: str,
+    llm: LLMClient,
+    model: str | None = None,
+    effort: Effort = "medium",
+    prompt: PromptSpec | None = None,
+    store: Any | None = None,
+) -> ExtractionRun:
+    """Propose claims with the model, accept only those whose quote is in `text`.
+
+    Raises LLMError unchanged if any model call fails; nothing is stored then.
+    """
+    if prompt is None:
+        from ..llm.prompts import load_prompt
+
+        prompt = load_prompt("claim_extraction")
+
+    paragraphs = _paragraphs(text)
+    if not paragraphs:
+        raise ValueError("cannot extract claims from empty text")
+    text_sha256 = _sha256(text)
+    spans = paragraph_spans(text)
+    article_digits = set(_DIGITS.findall(text))
+
+    # 1. Model proposals, one call per chunk. Any LLMError propagates before anything is stored.
+    first = paragraphs[0]
+    proposals: list[ProposedClaim] = []
+    records: list[LLMCallRecord] = []
+    for chunk in _chunks(paragraphs):
+        context = first if chunk[0][0] != first[0] else None
+        output, record = llm.structured(
+            prompt=prompt,
+            user_content=_user_content(chunk, context),
+            schema=ClaimProposals,
+            model=model,
+            effort=effort,
+        )
+        proposals.extend(output.claims)
+        records.append(record)
+
+    # 2. Deterministic acceptance. Every field the model returns is checked or recomputed here.
+    accepted: list[_Accepted] = []
+    rejected: list[RejectedClaim] = []
+    seen: set[tuple[int, int, str]] = set()
+    for order, prop in enumerate(proposals):
+        decision = _decide(prop, text, article_digits)
+        if isinstance(decision, str):
+            rejected.append(RejectedClaim(text=prop.claim, quote=prop.quote, reason=decision))
+            continue
+        key = (decision.start, decision.end, _norm_claim(decision.text))
+        if key in seen:
+            rejected.append(RejectedClaim(text=prop.claim, quote=prop.quote, reason="duplicate"))
+            continue
+        seen.add(key)
+        decision.order = order
+        accepted.append(decision)
+
+    accepted.sort(key=lambda a: (a.start, a.end, a.order))
+    claims = [
+        ExtractedClaim(
+            claim_id=f"{document_id}-c{index:03d}",
+            text=a.text,
+            quote=text[a.start : a.end],
+            quote_start=a.start,
+            quote_end=a.end,
+            paragraph_index=paragraph_of(spans, a.start),
+            kind=a.kind,
+            asserted_by=a.asserted_by,
+            attributed=is_attributed(a.asserted_by),
+            checkable=a.checkable,
+            ambiguity_note=a.ambiguity_note,
+            attribution_warning=a.attribution_warning,
+        )
+        for index, a in enumerate(accepted, start=1)
+    ]
+    normalized_quotes = sum(1 for a in accepted if a.normalized)
+
+    served = _served_model(records)
+    stats = ExtractionStats(
+        paragraphs=len(paragraphs),
+        words=len(text.split()),
+        proposed=len(proposals),
+        accepted=len(claims),
+        rejected=len(rejected),
+    )
+    run = ExtractionRun(
+        run_id=compute_run_id(document_id, text_sha256, prompt.sha256, served),
+        document_id=document_id,
+        text_sha256=text_sha256,
+        model=served,
+        prompt_id=prompt.prompt_id,
+        prompt_version=prompt.version,
+        claims=claims,
+        rejected=rejected,
+        stats=stats,
+        llm_calls=records,
+        limitations=list(EXTRACTION_LIMITATIONS),
+        created_at=datetime.now(timezone.utc),
+    )
+
+    if store is not None:
+        lookup = getattr(store, "get_record", None)
+        existing = lookup("extraction_run", run.run_id) if lookup is not None else None
+        if existing is not None:
+            # Same document text, prompt and model: the stored run is the record of what happened.
+            return ExtractionRun.model_validate(existing)
+        _record(store, run, prompt, normalized_quotes=normalized_quotes)
+    return run
+
+
+def _record(store: Any, run: ExtractionRun, prompt: PromptSpec, *, normalized_quotes: int) -> None:
+    costs = [r.cost_usd for r in run.llm_calls if r.cost_usd is not None]
+    reasons: dict[str, int] = {}
+    for item in run.rejected:
+        reasons[item.reason] = reasons.get(item.reason, 0) + 1
+    body = run.model_dump(mode="json")
+    store.put_record("extraction_run", run.run_id, body, subject_id=run.document_id)
+    record_refs: list[dict[str, Any]] = [
+        {"kind": "extraction_run", "record_id": run.run_id, "sha256": _sha256(canonical_json(body))}
+    ]
+    record_sha256 = getattr(store, "record_sha256", None)
+    if record_sha256 is not None:
+        for call in run.llm_calls:
+            digest = record_sha256("llm_call", call.call_id)
+            if digest is not None:
+                record_refs.append({"kind": "llm_call", "record_id": call.call_id, "sha256": digest})
+    store.append_event(
+        operation="claims_extracted",
+        reason=(
+            f"Model-assisted claim extraction: {run.stats.accepted} claims accepted with exact quotes, "
+            f"{run.stats.rejected} proposals rejected by code."
+        ),
+        input_payload={"text_sha256": run.text_sha256},
+        output_payload={"run_id": run.run_id, "accepted": run.stats.accepted, "rejected": run.stats.rejected},
+        subject_id=run.document_id,
+        metadata={
+            "run_id": run.run_id,
+            "stats": run.stats.model_dump(mode="json"),
+            "rejection_reasons": reasons,
+            "model": run.model,
+            "prompt_id": prompt.prompt_id,
+            "prompt_version": prompt.version,
+            "llm_call_ids": [r.call_id for r in run.llm_calls],
+            "estimated_cost_usd": round(sum(costs), 6) if costs else None,
+            "calls_with_unknown_cost": len(run.llm_calls) - len(costs),
+            "normalized_quotes": normalized_quotes,
+            "record_refs": record_refs,
+        },
+        model_version=run.model,
+        prompt_hash=prompt.sha256,
+    )
+
+
+def normalized_quote_count(store: Any, run: ExtractionRun) -> int | None:
+    """How many accepted quotes needed typographic normalization to be found, read from the ledger.
+
+    The stored quote is always the exact source slice; this count says how often the model's
+    copy differed only in typography. None if the run's claims_extracted event is not found.
+    """
+    for event in reversed(store.events(subject_id=run.document_id)):
+        if event.operation == "claims_extracted" and event.metadata.get("run_id") == run.run_id:
+            return event.metadata.get("normalized_quotes")
+    return None

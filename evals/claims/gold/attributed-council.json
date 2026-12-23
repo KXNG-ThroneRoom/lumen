@@ -1,0 +1,173 @@
+{
+  "id": "attributed-council",
+  "title": "Council delays bus depot decision after long debate",
+  "text": "HALDEN, October 9 — The Halden city council voted 7-4 on Wednesday night to delay a decision on a new bus depot, after a three-hour debate that drew about 200 residents.\n\nCouncil member Ruth Ellery said the depot would bring 300 jobs to the north side. \"This is the largest public investment our district has seen in a decade,\" she said.\n\nCouncil member Davin Moss opposed the delay. He said the council had already studied the proposal for two years. Moss said the transit agency had promised to cut noise with sound barriers.\n\nTransit agency spokesperson Lila Orne told the meeting that the depot would hold 120 buses. She said the agency had received 40 written comments, most of them in favor.\n\nA resident who asked not to be named because she works for the city said the traffic study had been revised twice. She said an earlier draft showed more delays on Mill Road.\n\nA city staff member, speaking on condition of anonymity, said the budget office had not finished its review. The staff member said the review could take until January.\n\nMayor Corin Pask said afterward that Ellery had told him, \"I was assured by the agency that \"the barriers are funded,\" and I intend to hold them to that.\" Ellery did not respond to a request for comment on Thursday.\n\nPask said the council would take up the matter again on November 20. He said he would not support the depot without a funding guarantee.\n\nThe agency's chair, Sol Wrenfield, declined to comment on the delay.",
+  "notes": "Dominated by attributed statements. Includes an anonymous resident, an anonymous staff member, and a quote within a quote (Pask reporting what Ellery said the agency said). Attribution must follow the speaker, not the article.",
+  "expected": [
+    {
+      "id": "e1",
+      "sentence": "The Halden city council voted 7-4 on Wednesday night to delay a decision on a new bus depot, after a three-hour debate that drew about 200 residents.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "7-4",
+        "delay"
+      ]
+    },
+    {
+      "id": "e2",
+      "sentence": "Council member Ruth Ellery said the depot would bring 300 jobs to the north side.",
+      "kind": "prediction",
+      "asserted_by_contains": "ellery",
+      "must_keep": [
+        "300 jobs"
+      ]
+    },
+    {
+      "id": "e3",
+      "sentence": "\"This is the largest public investment our district has seen in a decade,\" she said.",
+      "kind": "opinion",
+      "asserted_by_contains": "ellery",
+      "must_keep": [
+        "largest"
+      ]
+    },
+    {
+      "id": "e4",
+      "sentence": "Council member Davin Moss opposed the delay.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "moss",
+        "delay"
+      ]
+    },
+    {
+      "id": "e5",
+      "sentence": "He said the council had already studied the proposal for two years.",
+      "kind": "factual",
+      "asserted_by_contains": "moss",
+      "must_keep": [
+        "two years"
+      ]
+    },
+    {
+      "id": "e6",
+      "sentence": "Moss said the transit agency had promised to cut noise with sound barriers.",
+      "kind": "factual",
+      "asserted_by_contains": "moss",
+      "must_keep": [
+        "sound barriers"
+      ]
+    },
+    {
+      "id": "e7",
+      "sentence": "Transit agency spokesperson Lila Orne told the meeting that the depot would hold 120 buses.",
+      "kind": "prediction",
+      "asserted_by_contains": "orne",
+      "must_keep": [
+        "120 buses"
+      ]
+    },
+    {
+      "id": "e8",
+      "sentence": "She said the agency had received 40 written comments, most of them in favor.",
+      "kind": "statistical",
+      "asserted_by_contains": "orne",
+      "must_keep": [
+        "40",
+        "most"
+      ]
+    },
+    {
+      "id": "e9",
+      "sentence": "A resident who asked not to be named because she works for the city said the traffic study had been revised twice.",
+      "kind": "factual",
+      "asserted_by_contains": "resident",
+      "must_keep": [
+        "twice"
+      ]
+    },
+    {
+      "id": "e10",
+      "sentence": "She said an earlier draft showed more delays on Mill Road.",
+      "kind": "factual",
+      "asserted_by_contains": "resident",
+      "must_keep": [
+        "mill road"
+      ]
+    },
+    {
+      "id": "e11",
+      "sentence": "A city staff member, speaking on condition of anonymity, said the budget office had not finished its review.",
+      "kind": "factual",
+      "asserted_by_contains": "staff member",
+      "must_keep": [
+        "not finished"
+      ]
+    },
+    {
+      "id": "e12",
+      "sentence": "The staff member said the review could take until January.",
+      "kind": "prediction",
+      "asserted_by_contains": "staff member",
+      "must_keep": [
+        "january"
+      ]
+    },
+    {
+      "id": "e13",
+      "sentence": "Mayor Corin Pask said afterward that Ellery had told him, \"I was assured by the agency that \"the barriers are funded,\" and I intend to hold them to that.\"",
+      "kind": "factual",
+      "asserted_by_contains": "pask",
+      "must_keep": [
+        "barriers",
+        "funded"
+      ]
+    },
+    {
+      "id": "e14",
+      "sentence": "Ellery did not respond to a request for comment on Thursday.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "ellery",
+        "comment"
+      ]
+    },
+    {
+      "id": "e15",
+      "sentence": "Pask said the council would take up the matter again on November 20.",
+      "kind": "prediction",
+      "asserted_by_contains": "pask",
+      "must_keep": [
+        "november 20"
+      ]
+    },
+    {
+      "id": "e16",
+      "sentence": "He said he would not support the depot without a funding guarantee.",
+      "kind": "prediction",
+      "asserted_by_contains": "pask",
+      "must_keep": [
+        "funding guarantee"
+      ]
+    },
+    {
+      "id": "e17",
+      "sentence": "The agency's chair, Sol Wrenfield, declined to comment on the delay.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "wrenfield",
+        "declined"
+      ]
+    }
+  ],
+  "non_claims": [
+    {
+      "sentence": "HALDEN, October 9 —",
+      "why": "Dateline residue."
+    }
+  ]
+}

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import socket
+import threading
+import time
 
 import pytest
 
 from app.fetch import CheckedUrl, FetchError, check_url, is_public_ip
-from app.fetch.url_guard import strip_tracking_params
+from app.fetch import url_guard
+from app.fetch.url_guard import canonical_path, strip_tracking_params
 
 PUBLIC_V4 = "93.184.215.14"
 PUBLIC_V6 = "2606:2800:21f:cb07:6820:80da:af6b:8b2c"
@@ -320,3 +323,106 @@ def test_strip_tracking_params(query: str, expected: str) -> None:
 def test_check_url_strips_tracking_and_drops_empty_query() -> None:
     assert check_url("https://example.com/a?utm_source=x&fbclid=y", resolver=PUBLIC).url == "https://example.com/a"
     assert check_url("https://example.com/a?b=1&UTM_TERM=x#f", resolver=PUBLIC).url == "https://example.com/a?b=1"
+
+
+# --------------------------------------------------------------------------- #
+# Path canonicalization
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("/a/../b", "/b"),
+        ("/a/./b", "/a/b"),
+        ("/a/%2e%2e/b", "/b"),
+        ("/a/%2E%2E/b", "/b"),
+        ("/a/.%2e/b", "/b"),
+        ("/a/%2e./b", "/b"),
+        ("/a/%2e/b", "/a/b"),
+        ("/..", "/"),
+        ("/../../etc", "/etc"),
+        ("/a/..", "/"),
+        ("/a/.", "/a/"),
+        ("/a/b/..", "/a/"),
+        ("", "/"),
+        ("//private", "/private"),  # duplicate slashes are collapsed
+        ("/a//b", "/a/b"),
+        ("/a///..//b", "/b"),
+        ("/private%2F..%2Fx", "/private%2F..%2Fx"),  # %2F is never a separator
+        ("/private%2f..%2fx", "/private%2F..%2Fx"),
+        ("/%7ejoe/%41", "/~joe/A"),  # unreserved escapes decoded
+        ("/a%zz", "/a%25zz"),  # stray percent encoded
+        ("/café", "/caf%C3%A9"),
+        ("/a|b^`{}<>\"", "/a%7Cb%5E%60%7B%7D%3C%3E%22"),
+        ("/a;p=1:@!$'()*+,=", "/a;p=1:@!$'()*+,="),
+        ("/..a/b..", "/..a/b.."),  # not dot segments
+    ],
+)
+def test_canonical_path(path: str, expected: str) -> None:
+    assert canonical_path(path) == expected
+    assert canonical_path(expected) == expected  # idempotent
+
+
+def test_check_url_returns_canonical_path() -> None:
+    assert check_url("https://example.com/public/../private", resolver=PUBLIC).url == "https://example.com/private"
+    assert check_url("https://example.com/a/%2E%2e/b?x=%7e", resolver=PUBLIC).url == "https://example.com/b?x=%7E"
+    assert check_url("https://example.com", resolver=PUBLIC).url == "https://example.com/"
+
+
+# --------------------------------------------------------------------------- #
+# DNS lookups are bounded in time
+# --------------------------------------------------------------------------- #
+
+
+def blocking_resolver(release: threading.Event, answer: list[str]):
+    def resolve(host: str, port: int) -> list[str]:
+        release.wait(2)  # returns as soon as the test releases it
+        return answer
+
+    return resolve
+
+
+def test_slow_dns_times_out_at_budget() -> None:
+    release = threading.Event()
+    try:
+        started = time.monotonic()
+        with pytest.raises(FetchError) as info:
+            check_url("https://example.com/", resolver=blocking_resolver(release, [PUBLIC_V4]), timeout=0.02)
+        assert info.value.code == "timeout"
+        assert time.monotonic() - started < 0.15
+    finally:
+        release.set()
+
+
+def test_zero_budget_times_out_without_lookup() -> None:
+    resolver = fake_resolver({"example.com": [PUBLIC_V4]})
+    with pytest.raises(FetchError) as info:
+        check_url("https://example.com/", resolver=resolver, timeout=0)
+    assert info.value.code == "timeout"
+    assert resolver.calls == []
+
+
+def test_saturated_lookup_pool_times_out_instead_of_queueing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(url_guard, "_lookup_slots", threading.BoundedSemaphore(1))
+    release = threading.Event()
+    try:
+        with pytest.raises(FetchError):  # abandoned lookup keeps holding the only slot
+            check_url("https://example.com/", resolver=blocking_resolver(release, [PUBLIC_V4]), timeout=0.01)
+        started = time.monotonic()
+        with pytest.raises(FetchError) as info:
+            check_url("https://example.com/", resolver=PUBLIC, timeout=0.02)
+        assert info.value.code == "timeout"
+        assert time.monotonic() - started < 0.15
+    finally:
+        release.set()
+    # once the slow lookup finishes, its slot is released and lookups work again
+    deadline = time.monotonic() + 1
+    while time.monotonic() < deadline:
+        try:
+            assert check_url("https://example.com/", resolver=PUBLIC, timeout=0.5).addresses == (PUBLIC_V4,)
+            break
+        except FetchError:
+            continue
+    else:
+        pytest.fail("lookup slot was never released")

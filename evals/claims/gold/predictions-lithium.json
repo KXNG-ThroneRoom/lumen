@@ -1,0 +1,173 @@
+{
+  "id": "predictions-lithium",
+  "title": "Lithium plant to double national output, company says",
+  "text": "KELDRA, February 17 — A new lithium processing plant in the Keldra Valley will begin production next spring and could double the country's output within five years, the company behind it said on Monday.\n\nMeridian Minerals said the plant would process 25,000 tonnes a year at first. Chief executive Oswin Hale said output will reach 50,000 tonnes by 2031. He said the company expects to hire 600 workers by the end of next year.\n\nEconomist Dr. Yara Sund predicted that lithium prices will fall by about a third over the next three years as new supply comes online. \"I would be surprised if prices recover before 2030,\" she said.\n\nThe government forecasts that the plant will add 0.4 percentage points to regional growth in its first full year. The finance ministry did not publish the model behind the forecast.\n\nMeridian paid 310 million dinars for the mining rights in 2024. The plant itself is being built by Tolland Engineering, which began work in September. The first phase was completed in January.\n\nLocal mayor Petra Quill said she is confident that the plant will bring lasting prosperity to the valley. She said she expects house prices to rise as workers move in.\n\nEnvironmental group Clean Valley warned that the plant will draw heavily on the river, and said low water in summer will probably force production cuts. Meridian said it has secured water rights for 15 years.\n\nAnalyst Tobias Wren said Meridian is expected to seek a stock listing within two years. Meridian declined to comment on any listing plans.",
+  "notes": "Prediction-heavy. Forward-looking statements attributed to company, economist, government, mayor, activists, analyst. kind=prediction. Past facts (rights paid, phase completed) mixed in. Unsupported government model should not become a verified fact.",
+  "expected": [
+    {
+      "id": "e1",
+      "sentence": "A new lithium processing plant in the Keldra Valley will begin production next spring and could double the country's output within five years, the company behind it said on Monday.",
+      "kind": "prediction",
+      "asserted_by_contains": "company",
+      "must_keep": [
+        "next spring",
+        "double"
+      ]
+    },
+    {
+      "id": "e2",
+      "sentence": "Meridian Minerals said the plant would process 25,000 tonnes a year at first.",
+      "kind": "prediction",
+      "asserted_by_contains": "meridian",
+      "must_keep": [
+        "25,000"
+      ]
+    },
+    {
+      "id": "e3",
+      "sentence": "Chief executive Oswin Hale said output will reach 50,000 tonnes by 2031.",
+      "kind": "prediction",
+      "asserted_by_contains": "hale",
+      "must_keep": [
+        "50,000",
+        "2031"
+      ]
+    },
+    {
+      "id": "e4",
+      "sentence": "He said the company expects to hire 600 workers by the end of next year.",
+      "kind": "prediction",
+      "asserted_by_contains": "hale",
+      "must_keep": [
+        "600"
+      ]
+    },
+    {
+      "id": "e5",
+      "sentence": "Economist Dr. Yara Sund predicted that lithium prices will fall by about a third over the next three years as new supply comes online.",
+      "kind": "prediction",
+      "asserted_by_contains": "sund",
+      "must_keep": [
+        "third",
+        "three years"
+      ]
+    },
+    {
+      "id": "e6",
+      "sentence": "\"I would be surprised if prices recover before 2030,\" she said.",
+      "kind": "prediction",
+      "asserted_by_contains": "sund",
+      "must_keep": [
+        "2030"
+      ]
+    },
+    {
+      "id": "e7",
+      "sentence": "The government forecasts that the plant will add 0.4 percentage points to regional growth in its first full year.",
+      "kind": "prediction",
+      "asserted_by_contains": "government",
+      "must_keep": [
+        "0.4"
+      ]
+    },
+    {
+      "id": "e8",
+      "sentence": "The finance ministry did not publish the model behind the forecast.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "did not publish"
+      ]
+    },
+    {
+      "id": "e9",
+      "sentence": "Meridian paid 310 million dinars for the mining rights in 2024.",
+      "kind": "statistical",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "310 million",
+        "2024"
+      ]
+    },
+    {
+      "id": "e10",
+      "sentence": "The plant itself is being built by Tolland Engineering, which began work in September.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "tolland",
+        "september"
+      ]
+    },
+    {
+      "id": "e11",
+      "sentence": "The first phase was completed in January.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "january"
+      ]
+    },
+    {
+      "id": "e12",
+      "sentence": "Local mayor Petra Quill said she is confident that the plant will bring lasting prosperity to the valley.",
+      "kind": "prediction",
+      "asserted_by_contains": "quill",
+      "must_keep": [
+        "prosperity"
+      ]
+    },
+    {
+      "id": "e13",
+      "sentence": "She said she expects house prices to rise as workers move in.",
+      "kind": "prediction",
+      "asserted_by_contains": "quill",
+      "must_keep": [
+        "house prices"
+      ]
+    },
+    {
+      "id": "e14",
+      "sentence": "Environmental group Clean Valley warned that the plant will draw heavily on the river, and said low water in summer will probably force production cuts.",
+      "kind": "prediction",
+      "asserted_by_contains": "clean valley",
+      "must_keep": [
+        "probably",
+        "production cuts"
+      ]
+    },
+    {
+      "id": "e15",
+      "sentence": "Meridian said it has secured water rights for 15 years.",
+      "kind": "factual",
+      "asserted_by_contains": "meridian",
+      "must_keep": [
+        "15 years"
+      ]
+    },
+    {
+      "id": "e16",
+      "sentence": "Analyst Tobias Wren said Meridian is expected to seek a stock listing within two years.",
+      "kind": "prediction",
+      "asserted_by_contains": "wren",
+      "must_keep": [
+        "two years"
+      ]
+    },
+    {
+      "id": "e17",
+      "sentence": "Meridian declined to comment on any listing plans.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "declined"
+      ]
+    }
+  ],
+  "non_claims": [
+    {
+      "sentence": "KELDRA, February 17 —",
+      "why": "Dateline residue."
+    }
+  ]
+}

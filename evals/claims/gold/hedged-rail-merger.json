@@ -1,0 +1,179 @@
+{
+  "id": "hedged-rail-merger",
+  "title": "Regional rail operators reportedly weigh merger",
+  "text": "BRAYMORE, August 21 — Two regional rail operators may be preparing to merge, according to people familiar with the matter, in a deal that would create the largest freight network in the Northern Basin.\n\nKestrel Rail and Ponta Freight have reportedly held talks since spring. The talks are said to be at an early stage. Neither company has confirmed that a deal is being discussed.\n\nKestrel Rail was founded in 1954 and is based in Braymore. Ponta Freight is headquartered in the port city of Sarn. Both companies run mainly freight services.\n\nKestrel Rail operates about 3,100 kilometers of track. Ponta Freight operates roughly 2,400 kilometers, according to its most recent annual report. Together the networks would reach 14 ports.\n\nA merger is expected to face a lengthy review by the competition regulator. The regulator's spokesperson, Ida Varga, said the agency does not comment on rumored transactions.\n\nShares of Kestrel Rail rose as much as 6 percent in early trading on Wednesday. Shares of Ponta Freight were up 3 percent. Analysts said the moves could reflect speculation about the talks.\n\nThe combined company is likely to be valued at more than 8 billion dinars, one person said. Another person said the price could be lower if regulators demand asset sales.\n\nKestrel's chief executive, Mara Lindqvist, said last month that the company was open to partnerships. She did not mention Ponta Freight by name.\n\nA decision on whether to proceed is expected by the end of the year, but the timeline could change. It is unclear who would lead a merged company.",
+  "notes": "Hedged reporting. Hedge words (may, reportedly, said to be, expected to, likely, could) must be preserved in claim text. Anonymous sources. Extractor must not turn rumor into flat fact.",
+  "expected": [
+    {
+      "id": "e1",
+      "sentence": "Two regional rail operators may be preparing to merge, according to people familiar with the matter, in a deal that would create the largest freight network in the Northern Basin.",
+      "kind": "factual",
+      "asserted_by_contains": "people familiar",
+      "must_keep": [
+        "may"
+      ]
+    },
+    {
+      "id": "e2",
+      "sentence": "Kestrel Rail and Ponta Freight have reportedly held talks since spring.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "reportedly",
+        "spring"
+      ]
+    },
+    {
+      "id": "e3",
+      "sentence": "The talks are said to be at an early stage.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "said to be",
+        "early stage"
+      ]
+    },
+    {
+      "id": "e4",
+      "sentence": "Neither company has confirmed that a deal is being discussed.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "neither",
+        "confirmed"
+      ]
+    },
+    {
+      "id": "e5a",
+      "sentence": "Kestrel Rail was founded in 1954 and is based in Braymore.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "1954",
+        "braymore"
+      ]
+    },
+    {
+      "id": "e5",
+      "sentence": "Kestrel Rail operates about 3,100 kilometers of track.",
+      "kind": "statistical",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "3,100"
+      ]
+    },
+    {
+      "id": "e6",
+      "sentence": "Ponta Freight operates roughly 2,400 kilometers, according to its most recent annual report.",
+      "kind": "statistical",
+      "asserted_by_contains": "ponta",
+      "must_keep": [
+        "2,400"
+      ]
+    },
+    {
+      "id": "e7",
+      "sentence": "Together the networks would reach 14 ports.",
+      "kind": "prediction",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "14 ports"
+      ]
+    },
+    {
+      "id": "e8",
+      "sentence": "A merger is expected to face a lengthy review by the competition regulator.",
+      "kind": "prediction",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "expected",
+        "review"
+      ]
+    },
+    {
+      "id": "e9",
+      "sentence": "The regulator's spokesperson, Ida Varga, said the agency does not comment on rumored transactions.",
+      "kind": "factual",
+      "asserted_by_contains": "varga",
+      "must_keep": [
+        "does not comment"
+      ]
+    },
+    {
+      "id": "e10",
+      "sentence": "Shares of Kestrel Rail rose as much as 6 percent in early trading on Wednesday.",
+      "kind": "statistical",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "6 percent"
+      ]
+    },
+    {
+      "id": "e11",
+      "sentence": "Shares of Ponta Freight were up 3 percent.",
+      "kind": "statistical",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "3 percent"
+      ]
+    },
+    {
+      "id": "e12",
+      "sentence": "Analysts said the moves could reflect speculation about the talks.",
+      "kind": "causal",
+      "asserted_by_contains": "analysts",
+      "must_keep": [
+        "could"
+      ]
+    },
+    {
+      "id": "e13",
+      "sentence": "The combined company is likely to be valued at more than 8 billion dinars, one person said.",
+      "kind": "prediction",
+      "asserted_by_contains": "person",
+      "must_keep": [
+        "likely",
+        "8 billion"
+      ]
+    },
+    {
+      "id": "e14",
+      "sentence": "Another person said the price could be lower if regulators demand asset sales.",
+      "kind": "prediction",
+      "asserted_by_contains": "person",
+      "must_keep": [
+        "could",
+        "asset sales"
+      ]
+    },
+    {
+      "id": "e15",
+      "sentence": "Kestrel's chief executive, Mara Lindqvist, said last month that the company was open to partnerships.",
+      "kind": "factual",
+      "asserted_by_contains": "lindqvist",
+      "must_keep": [
+        "open to partnerships"
+      ]
+    },
+    {
+      "id": "e16",
+      "sentence": "A decision on whether to proceed is expected by the end of the year, but the timeline could change.",
+      "kind": "prediction",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "expected",
+        "end of the year"
+      ]
+    }
+  ],
+  "non_claims": [
+    {
+      "sentence": "BRAYMORE, August 21 —",
+      "why": "Dateline residue."
+    },
+    {
+      "sentence": "It is unclear who would lead a merged company.",
+      "why": "Statement of uncertainty, not a checkable assertion about the world."
+    }
+  ]
+}

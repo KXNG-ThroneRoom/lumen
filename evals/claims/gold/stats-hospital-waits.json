@@ -1,0 +1,163 @@
+{
+  "id": "stats-hospital-waits",
+  "title": "Emergency room waits rose last year, county report says",
+  "text": "ORRIN COUNTY, March 3 — Emergency room waits at county hospitals rose last year, according to a report released Tuesday by the Orrin County Health Office.\n\nThe median wait to see a doctor was 94 minutes in 2025, up from 71 minutes in 2024. The report covers the five hospitals in the county. Visits to emergency rooms rose 8 percent over the same period, to 212,000.\n\nNearly one in three patients left without being seen at Dunmoor General. The report did not say how many patients that represents.\n\nThe number of nurses per 1,000 beds fell to 410. The report gave no earlier figure for comparison.\n\nHealth office analyst Priya Doss said children made up 22 percent of visits. She said the share has stayed roughly flat since 2022.\n\nThe county's budget for emergency services was 61 million dinars, an increase of 4 percent from the previous year. The average cost of an emergency visit was 1,340 dinars. Officials said costs were higher than in neighboring counties.\n\nSeven in ten surveyed patients rated their care as good or excellent. The survey included 3,800 respondents, but the report did not state when it was conducted.\n\nThe report is the third annual review the health office has published. It was prepared by a team of nine analysts and reviewed by an outside panel. Copies were posted on the office website on Tuesday afternoon.\n\nDr. Anselm Roque, who chairs the county hospital board, said the findings would be discussed at the board's April meeting. The board has not yet published an agenda.",
+  "notes": "Statistics-heavy. Some figures carry a baseline and window (94 vs 71 minutes, 2025 vs 2024; 4 percent budget increase). Others deliberately lack one (nearly one in three; nurses per 1,000 beds; survey date). Extractor should keep numbers and must not invent baselines.",
+  "expected": [
+    {
+      "id": "e1",
+      "sentence": "Emergency room waits at county hospitals rose last year, according to a report released Tuesday by the Orrin County Health Office.",
+      "kind": "statistical",
+      "asserted_by_contains": "health office",
+      "must_keep": [
+        "rose",
+        "last year"
+      ]
+    },
+    {
+      "id": "e2",
+      "sentence": "The median wait to see a doctor was 94 minutes in 2025, up from 71 minutes in 2024.",
+      "kind": "statistical",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "94",
+        "71",
+        "2025",
+        "2024"
+      ]
+    },
+    {
+      "id": "e3",
+      "sentence": "The report covers the five hospitals in the county.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "five hospitals"
+      ]
+    },
+    {
+      "id": "e4",
+      "sentence": "Visits to emergency rooms rose 8 percent over the same period, to 212,000.",
+      "kind": "statistical",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "8 percent",
+        "212,000"
+      ]
+    },
+    {
+      "id": "e5",
+      "sentence": "Nearly one in three patients left without being seen at Dunmoor General.",
+      "kind": "statistical",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "one in three",
+        "dunmoor"
+      ]
+    },
+    {
+      "id": "e6",
+      "sentence": "The number of nurses per 1,000 beds fell to 410.",
+      "kind": "statistical",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "410"
+      ]
+    },
+    {
+      "id": "e7",
+      "sentence": "Health office analyst Priya Doss said children made up 22 percent of visits.",
+      "kind": "statistical",
+      "asserted_by_contains": "doss",
+      "must_keep": [
+        "22 percent"
+      ]
+    },
+    {
+      "id": "e8",
+      "sentence": "She said the share has stayed roughly flat since 2022.",
+      "kind": "statistical",
+      "asserted_by_contains": "doss",
+      "must_keep": [
+        "flat",
+        "2022"
+      ]
+    },
+    {
+      "id": "e9",
+      "sentence": "The county's budget for emergency services was 61 million dinars, an increase of 4 percent from the previous year.",
+      "kind": "statistical",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "61 million",
+        "4 percent"
+      ]
+    },
+    {
+      "id": "e10",
+      "sentence": "The average cost of an emergency visit was 1,340 dinars.",
+      "kind": "statistical",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "1,340"
+      ]
+    },
+    {
+      "id": "e11",
+      "sentence": "Officials said costs were higher than in neighboring counties.",
+      "kind": "statistical",
+      "asserted_by_contains": "officials",
+      "must_keep": [
+        "higher",
+        "neighboring"
+      ]
+    },
+    {
+      "id": "e12",
+      "sentence": "Seven in ten surveyed patients rated their care as good or excellent.",
+      "kind": "statistical",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "seven in ten"
+      ]
+    },
+    {
+      "id": "e13",
+      "sentence": "The survey included 3,800 respondents, but the report did not state when it was conducted.",
+      "kind": "statistical",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "3,800"
+      ]
+    },
+    {
+      "id": "e14",
+      "sentence": "Dr. Anselm Roque, who chairs the county hospital board, said the findings would be discussed at the board's April meeting.",
+      "kind": "prediction",
+      "asserted_by_contains": "roque",
+      "must_keep": [
+        "april"
+      ]
+    },
+    {
+      "id": "e15",
+      "sentence": "It was prepared by a team of nine analysts and reviewed by an outside panel.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "nine analysts",
+        "outside panel"
+      ]
+    }
+  ],
+  "non_claims": [
+    {
+      "sentence": "ORRIN COUNTY, March 3 —",
+      "why": "Dateline residue."
+    },
+    {
+      "sentence": "The board has not yet published an agenda.",
+      "why": "Statement about the absence of an agenda; scene-setting, not a claim about hospital performance."
+    }
+  ]
+}

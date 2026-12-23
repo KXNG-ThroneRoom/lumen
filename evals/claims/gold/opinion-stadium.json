@@ -1,0 +1,168 @@
+{
+  "id": "opinion-stadium",
+  "title": "Waterfront stadium plan clears first hearing",
+  "text": "CASTELLO, May 5 — A proposed 40,000-seat stadium on the Castello waterfront cleared its first city hearing on Monday, and few topics have divided the city as sharply.\n\nThe Waterfront Development Group plans to build the stadium on a 12-hectare site that now holds a disused shipyard. The group has put the construction cost at 780 million dinars. City planners have confirmed that the site is zoned for mixed use.\n\nSupporters call the project a brilliant opportunity. Deputy mayor Elia Tarn said the stadium would be a gift to a generation of young fans. \"It is simply the best idea this city has had in years,\" Tarn said.\n\nOpponents call it reckless. Resident Joss Pellam, who lives two blocks from the site, said the plan is an insult to taxpayers. \"Anyone who backs this is ignoring the facts,\" he said.\n\nThe group's own study estimates the stadium would create 1,900 permanent jobs. An independent economist, Dr. Nina Calloway, said such estimates are usually too high. She said studies of other stadiums have found little lasting economic benefit.\n\nThe hearing also heard from the harbor authority, which said the shipyard must be cleaned of contaminated soil before building can begin. The authority estimated the cleanup at 35 million dinars.\n\nThe shabby state of the waterfront has been a problem for decades, and the proposal is clearly the most ambitious ever offered for it. The city's transit plan, by contrast, is a muddled mess that offers no real answer to game-day crowds.\n\nThe council will vote on the zoning permit on July 1. The group has said it hopes to open the stadium in 2030.",
+  "notes": "Opinion-laden. Value judgments (brilliant, reckless, insult, muddled mess, clearly the most ambitious) must be kind=opinion or left out of fact claims. Mixed with facts. Two opinion sentences in para 7 are in non_claims as facts: an opinion-kind claim there is allowed.",
+  "expected": [
+    {
+      "id": "e1",
+      "sentence": "A proposed 40,000-seat stadium on the Castello waterfront cleared its first city hearing on Monday",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "40,000",
+        "hearing"
+      ]
+    },
+    {
+      "id": "e2",
+      "sentence": "The Waterfront Development Group plans to build the stadium on a 12-hectare site that now holds a disused shipyard.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "12-hectare",
+        "shipyard"
+      ]
+    },
+    {
+      "id": "e3",
+      "sentence": "The group has put the construction cost at 780 million dinars.",
+      "kind": "statistical",
+      "asserted_by_contains": "group",
+      "must_keep": [
+        "780 million"
+      ]
+    },
+    {
+      "id": "e4",
+      "sentence": "City planners have confirmed that the site is zoned for mixed use.",
+      "kind": "factual",
+      "asserted_by_contains": "planners",
+      "must_keep": [
+        "mixed use"
+      ]
+    },
+    {
+      "id": "e5",
+      "sentence": "Supporters call the project a brilliant opportunity.",
+      "kind": "opinion",
+      "asserted_by_contains": "supporters",
+      "must_keep": [
+        "brilliant"
+      ]
+    },
+    {
+      "id": "e6",
+      "sentence": "Deputy mayor Elia Tarn said the stadium would be a gift to a generation of young fans.",
+      "kind": "opinion",
+      "asserted_by_contains": "tarn",
+      "must_keep": [
+        "gift"
+      ]
+    },
+    {
+      "id": "e7",
+      "sentence": "\"It is simply the best idea this city has had in years,\" Tarn said.",
+      "kind": "opinion",
+      "asserted_by_contains": "tarn",
+      "must_keep": [
+        "best idea"
+      ]
+    },
+    {
+      "id": "e8",
+      "sentence": "Opponents call it reckless.",
+      "kind": "opinion",
+      "asserted_by_contains": "opponents",
+      "must_keep": [
+        "reckless"
+      ]
+    },
+    {
+      "id": "e9",
+      "sentence": "Resident Joss Pellam, who lives two blocks from the site, said the plan is an insult to taxpayers.",
+      "kind": "opinion",
+      "asserted_by_contains": "pellam",
+      "must_keep": [
+        "insult"
+      ]
+    },
+    {
+      "id": "e10",
+      "sentence": "The group's own study estimates the stadium would create 1,900 permanent jobs.",
+      "kind": "prediction",
+      "asserted_by_contains": "group",
+      "must_keep": [
+        "1,900"
+      ]
+    },
+    {
+      "id": "e11",
+      "sentence": "An independent economist, Dr. Nina Calloway, said such estimates are usually too high.",
+      "kind": "factual",
+      "asserted_by_contains": "calloway",
+      "must_keep": [
+        "too high"
+      ]
+    },
+    {
+      "id": "e12",
+      "sentence": "She said studies of other stadiums have found little lasting economic benefit.",
+      "kind": "factual",
+      "asserted_by_contains": "calloway",
+      "must_keep": [
+        "little lasting"
+      ]
+    },
+    {
+      "id": "e13",
+      "sentence": "The hearing also heard from the harbor authority, which said the shipyard must be cleaned of contaminated soil before building can begin.",
+      "kind": "factual",
+      "asserted_by_contains": "harbor authority",
+      "must_keep": [
+        "contaminated soil"
+      ]
+    },
+    {
+      "id": "e14",
+      "sentence": "The authority estimated the cleanup at 35 million dinars.",
+      "kind": "statistical",
+      "asserted_by_contains": "authority",
+      "must_keep": [
+        "35 million"
+      ]
+    },
+    {
+      "id": "e15",
+      "sentence": "The council will vote on the zoning permit on July 1.",
+      "kind": "prediction",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "july 1"
+      ]
+    },
+    {
+      "id": "e16",
+      "sentence": "The group has said it hopes to open the stadium in 2030.",
+      "kind": "prediction",
+      "asserted_by_contains": "group",
+      "must_keep": [
+        "2030"
+      ]
+    }
+  ],
+  "non_claims": [
+    {
+      "sentence": "CASTELLO, May 5 —",
+      "why": "Dateline residue."
+    },
+    {
+      "sentence": "The shabby state of the waterfront has been a problem for decades, and the proposal is clearly the most ambitious ever offered for it.",
+      "why": "Value judgment voiced by the article itself; may be listed only as an opinion, never as a fact."
+    },
+    {
+      "sentence": "The city's transit plan, by contrast, is a muddled mess that offers no real answer to game-day crowds.",
+      "why": "Value judgment voiced by the article itself; may be listed only as an opinion, never as a fact."
+    }
+  ]
+}

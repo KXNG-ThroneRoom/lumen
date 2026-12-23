@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import gzip
 import ssl
+import threading
+import time
 import zlib
 from collections.abc import Callable
 from datetime import UTC
@@ -665,3 +667,145 @@ def test_robots_specific_group_overrides_wildcard_group() -> None:
     parsed = fetcher_module._RobotsRules.parse(text)
     assert parsed.allows("https://news.example.com/story") is True
     assert parsed.allows("https://news.example.com/x/y") is False
+
+
+# --------------------------------------------------------------------------- #
+# One canonical URL for robots, request line, chain and final_url
+# --------------------------------------------------------------------------- #
+
+
+def test_audit_dot_segment_robots_bypass_is_closed() -> None:
+    site = Site(
+        {
+            ("news.example.com", "/robots.txt"): robots("User-agent: *\nDisallow: /private\n"),
+            ("news.example.com", "/private"): page(b"secret"),
+        }
+    )
+    for url in (
+        "https://news.example.com/private",
+        "https://news.example.com/public/../private",
+        "https://news.example.com/public/%2e%2e/private",
+        "https://news.example.com//private",
+    ):
+        clear_robots_cache()
+        site.requests.clear()
+        error = fetch_error(site, url, respect_robots=True)
+        assert error.code == "robots_disallowed"
+        assert [r.url.raw_path for r in site.requests] == [b"/robots.txt"]  # /private never requested
+
+
+def test_robots_disallowed_message_tells_reader_what_to_do() -> None:
+    site = Site({("news.example.com", "/robots.txt"): robots("User-agent: *\nDisallow: /\n")})
+    message = fetch_error(site, "https://news.example.com/x", respect_robots=True).message.lower()
+    assert "automated tools" in message and "respects" in message
+    assert "browser" in message and "paste" in message
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("/a/../b", "/b"),
+        ("/a/./b", "/a/b"),
+        ("/a/%2e%2e/b", "/b"),
+        ("/a/%2E%2E/b", "/b"),
+        ("/a/.%2e/b", "/b"),
+        ("/..", "/"),
+        ("/a/..", "/"),
+        ("//private", "/private"),
+        ("/a//b", "/a/b"),
+        ("/private%2F..%2Fx", "/private%2F..%2Fx"),
+        ("/a/b/.", "/a/b/"),
+        ("/caf\u00e9?q=a|b", "/caf%C3%A9?q=a%7Cb"),
+    ],
+)
+def test_request_target_equals_robots_target(monkeypatch: pytest.MonkeyPatch, path: str, expected: str) -> None:
+    evaluated: list[str] = []
+    real = fetcher_module._robots_target
+
+    def spy(url: str) -> str:
+        target = real(url)
+        evaluated.append(target)
+        return target
+
+    monkeypatch.setattr(fetcher_module, "_robots_target", spy)
+    seen: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.raw_path == b"/robots.txt":
+            return robots("User-agent: *\nDisallow: /nothing-matches\n")(request)
+        seen.append(request.url.raw_path)
+        return page()(request)
+
+    result = fetch_url(
+        f"https://news.example.com{path}", transport=httpx.MockTransport(handler), resolver=RESOLVER, respect_robots=True
+    )
+    assert seen == [expected.encode()]
+    assert expected in evaluated  # the robots decision was made on exactly this target
+    assert result.final_url == f"https://news.example.com{expected}"
+    assert result.redirect_chain == (result.final_url,)
+
+
+def test_redirect_hop_is_canonicalized_before_robots_and_request() -> None:
+    site = Site(
+        {
+            ("news.example.com", "/robots.txt"): robots("User-agent: *\nDisallow: /private\n"),
+            ("news.example.com", "/start"): redirect("/public/%2E%2E/private"),
+            ("news.example.com", "/private"): page(b"secret"),
+        }
+    )
+    assert fetch_error(site, "https://news.example.com/start", respect_robots=True).code == "robots_disallowed"
+    assert b"/private" not in [r.url.raw_path for r in site.requests]
+
+    site2 = Site({("news.example.com", "/start"): redirect("/a/./b/../c"), ("news.example.com", "/a/c"): page()})
+    result = fetch(site2, "https://news.example.com/start")
+    assert result.redirect_chain == ("https://news.example.com/start", "https://news.example.com/a/c")
+    assert site2.requests[1].url.raw_path == b"/a/c"
+
+
+# --------------------------------------------------------------------------- #
+# DNS is bounded by the total deadline
+# --------------------------------------------------------------------------- #
+
+
+def slow_on_call(slow_calls: set[int], release: threading.Event):
+    calls: list[str] = []
+
+    def resolve(host: str, port: int) -> list[str]:
+        calls.append(host)
+        if len(calls) in slow_calls:
+            release.wait(2)  # returns as soon as the test releases it
+        return [IP_A] if host == "news.example.com" else [IP_B]
+
+    return resolve
+
+
+@pytest.mark.parametrize(
+    ("slow_call", "respect_robots"),
+    [
+        (1, False),  # first lookup
+        (2, False),  # redirect hop lookup
+        (2, True),  # robots.txt lookup (then the deadline is spent before the page request)
+    ],
+)
+def test_slow_dns_respects_total_deadline(slow_call: int, respect_robots: bool) -> None:
+    release = threading.Event()
+    site = Site(
+        {
+            ("news.example.com", "/robots.txt"): robots(""),
+            ("news.example.com", "/"): redirect("https://cdn.example.net/a"),
+            ("cdn.example.net", "/a"): page(),
+        }
+    )
+    try:
+        started = time.monotonic()
+        error = fetch_error(
+            site,
+            "https://news.example.com/",
+            resolver=slow_on_call({slow_call}, release),
+            limits=FetchLimits(total_deadline=0.05, robots_timeout=0.05),
+            respect_robots=respect_robots,
+        )
+        assert error.code == "timeout"
+        assert time.monotonic() - started < 0.2
+    finally:
+        release.set()

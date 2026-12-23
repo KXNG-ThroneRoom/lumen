@@ -1,0 +1,179 @@
+{
+  "id": "plain-factual-bridge",
+  "title": "Marrow Bridge reopens after renovation",
+  "text": "TALVERA, June 12 — The Marrow Bridge reopened to traffic on Thursday after an 18-month renovation. The Talvera Transport Authority opened all four lanes at 6 a.m.\n\nThe bridge connects the districts of Eastgate and Pellin across the Ouse River. It was built in 1962. Engineers replaced the steel deck and strengthened 14 support piers. The project cost 92 million dinars, according to the authority's published budget.\n\nAuthority director Helen Brask said inspectors signed off on the structure on Monday. She said the bridge now carries a load limit of 40 tonnes. Before the work, the limit was 25 tonnes.\n\nBus route 7 will return to its original path across the bridge from Monday. The authority said cyclists will use a separate lane on the downstream side. Two pedestrian walkways, each 2.5 meters wide, were added.\n\nThe renovation began in January of last year. Work was paused for six weeks in the winter because the ground was frozen. Contractor Harlow Steelworks employed about 150 workers at the peak of the project.\n\nTomas Veil, who runs a bakery in Eastgate, said customer numbers fell during the closure. He said he expects them to recover now that the bridge is open.\n\nThe Ouse River at the site is about 310 meters wide. Ferry services that ran during the closure will end on Friday. The authority said the ferries carried 41,000 passengers over the closure.\n\nThe authority has scheduled an inspection of the lighting system for next month. A ribbon-cutting ceremony is planned for Saturday at the Pellin end of the bridge. The authority said no further lane closures are planned this year.",
+  "notes": "Plain wire reporting. Mixed factual, numeric and attributed sentences; one before/after comparison; two plans stated by the authority.",
+  "expected": [
+    {
+      "id": "e1",
+      "sentence": "The Marrow Bridge reopened to traffic on Thursday after an 18-month renovation.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "reopened",
+        "18-month"
+      ]
+    },
+    {
+      "id": "e2",
+      "sentence": "The Talvera Transport Authority opened all four lanes at 6 a.m.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "four lanes",
+        "6 a.m."
+      ]
+    },
+    {
+      "id": "e3",
+      "sentence": "The bridge connects the districts of Eastgate and Pellin across the Ouse River.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "eastgate",
+        "pellin"
+      ]
+    },
+    {
+      "id": "e4",
+      "sentence": "It was built in 1962.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "1962"
+      ]
+    },
+    {
+      "id": "e5",
+      "sentence": "Engineers replaced the steel deck and strengthened 14 support piers.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "steel deck",
+        "14"
+      ]
+    },
+    {
+      "id": "e6",
+      "sentence": "The project cost 92 million dinars, according to the authority's published budget.",
+      "kind": "statistical",
+      "asserted_by_contains": "authority",
+      "must_keep": [
+        "92 million"
+      ]
+    },
+    {
+      "id": "e7",
+      "sentence": "Authority director Helen Brask said inspectors signed off on the structure on Monday.",
+      "kind": "factual",
+      "asserted_by_contains": "brask",
+      "must_keep": [
+        "inspectors",
+        "monday"
+      ]
+    },
+    {
+      "id": "e8",
+      "sentence": "She said the bridge now carries a load limit of 40 tonnes.",
+      "kind": "statistical",
+      "asserted_by_contains": "brask",
+      "must_keep": [
+        "40 tonnes"
+      ]
+    },
+    {
+      "id": "e9",
+      "sentence": "Before the work, the limit was 25 tonnes.",
+      "kind": "statistical",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "25 tonnes"
+      ]
+    },
+    {
+      "id": "e10",
+      "sentence": "Bus route 7 will return to its original path across the bridge from Monday.",
+      "kind": "prediction",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "route 7",
+        "monday"
+      ]
+    },
+    {
+      "id": "e11",
+      "sentence": "The authority said cyclists will use a separate lane on the downstream side.",
+      "kind": "prediction",
+      "asserted_by_contains": "authority",
+      "must_keep": [
+        "cyclists",
+        "separate lane"
+      ]
+    },
+    {
+      "id": "e12",
+      "sentence": "Two pedestrian walkways, each 2.5 meters wide, were added.",
+      "kind": "factual",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "two",
+        "2.5"
+      ]
+    },
+    {
+      "id": "e13",
+      "sentence": "Work was paused for six weeks in the winter because the ground was frozen.",
+      "kind": "causal",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "six weeks",
+        "frozen"
+      ]
+    },
+    {
+      "id": "e14",
+      "sentence": "Contractor Harlow Steelworks employed about 150 workers at the peak of the project.",
+      "kind": "statistical",
+      "asserted_by_contains": "article",
+      "must_keep": [
+        "150",
+        "harlow"
+      ]
+    },
+    {
+      "id": "e15",
+      "sentence": "Tomas Veil, who runs a bakery in Eastgate, said customer numbers fell during the closure.",
+      "kind": "statistical",
+      "asserted_by_contains": "veil",
+      "must_keep": [
+        "fell",
+        "closure"
+      ]
+    },
+    {
+      "id": "e16",
+      "sentence": "The authority said no further lane closures are planned this year.",
+      "kind": "prediction",
+      "asserted_by_contains": "authority",
+      "must_keep": [
+        "no further",
+        "this year"
+      ]
+    },
+    {
+      "id": "e17",
+      "sentence": "The authority said the ferries carried 41,000 passengers over the closure.",
+      "kind": "statistical",
+      "asserted_by_contains": "authority",
+      "must_keep": [
+        "41,000"
+      ]
+    }
+  ],
+  "non_claims": [
+    {
+      "sentence": "TALVERA, June 12 —",
+      "why": "Dateline residue, not an assertion."
+    }
+  ]
+}

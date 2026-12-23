@@ -16,10 +16,15 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
+import threading
+import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+import httpx
 import idna
 
 __all__ = [
@@ -29,6 +34,7 @@ __all__ = [
     "FETCH_ERROR_CODES",
     "FetchError",
     "Resolver",
+    "canonical_path",
     "check_url",
     "default_resolver",
     "is_public_ip",
@@ -242,6 +248,81 @@ def _check_hostname_policy(host: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# Path canonicalization
+# --------------------------------------------------------------------------- #
+#
+# The URL that check_url returns is the ONLY form used afterwards: for the robots
+# decision, the request line, the redirect chain and final_url. So the path is
+# canonicalized here, once, into a form that the HTTP client will not rewrite:
+#   1. percent-encoding normalized (RFC 3986 6.2.2): escapes of unreserved
+#      characters are decoded (so "%2e" / "%2E" become "."), all other escapes get
+#      upper-case hex, a stray "%" becomes "%25", and characters not allowed in a
+#      path are UTF-8 percent-encoded. "%2F" stays encoded: it is never a separator.
+#   2. runs of "/" are collapsed to one ("//private" -> "/private"), because many
+#      servers collapse them and a robots rule for "/private" must cover them too.
+#   3. dot segments removed per RFC 3986 5.2.4; an empty path becomes "/".
+
+_UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+_PATH_SAFE = _UNRESERVED | frozenset("!$&'()*+,;=:@/")
+_QUERY_SAFE = _PATH_SAFE | frozenset("?")
+_HEX = frozenset("0123456789abcdefABCDEF")
+
+
+def _normalize_percent(value: str, safe: frozenset[str], *, decode_unreserved: bool) -> str:
+    out: list[str] = []
+    i = 0
+    while i < len(value):
+        ch = value[i]
+        if ch == "%" and i + 2 < len(value) and value[i + 1] in _HEX and value[i + 2] in _HEX:
+            decoded = chr(int(value[i + 1 : i + 3], 16))
+            if decode_unreserved and decoded in _UNRESERVED:
+                out.append(decoded)
+            else:
+                out.append("%" + value[i + 1 : i + 3].upper())
+            i += 3
+            continue
+        if ch in safe:
+            out.append(ch)
+        else:
+            out.extend(f"%{byte:02X}" for byte in ch.encode("utf-8"))
+        i += 1
+    return "".join(out)
+
+
+def _remove_dot_segments(path: str) -> str:
+    """RFC 3986 section 5.2.4, on an already percent-normalized path."""
+
+    output: list[str] = []
+    for segment in path.split("/")[1:]:
+        if segment == "..":
+            if output:
+                output.pop()
+        elif segment != ".":
+            output.append(segment)
+    trailing = path.endswith(("/.", "/.."))
+    result = "/" + "/".join(output)
+    if trailing and not result.endswith("/"):
+        result += "/"
+    return result
+
+
+def canonical_path(path: str) -> str:
+    """Canonical request path; idempotent. See the comment block above."""
+
+    normalized = _normalize_percent(path or "/", _PATH_SAFE, decode_unreserved=True)
+    normalized = re.sub(r"/{2,}", "/", normalized)
+    if not normalized.startswith("/"):
+        normalized = "/" + normalized
+    return _remove_dot_segments(normalized)
+
+
+def _canonical_query(query: str) -> str:
+    # Existing escapes are kept as sent (only hex case is upper-cased); only
+    # characters that are illegal in a query are encoded.
+    return _normalize_percent(query, _QUERY_SAFE, decode_unreserved=False)
+
+
+# --------------------------------------------------------------------------- #
 # Tracking parameters
 # --------------------------------------------------------------------------- #
 
@@ -300,9 +381,44 @@ def default_resolver(host: str, port: int) -> list[str]:
     return list(seen)
 
 
-def _resolve(host: str, port: int, resolver: Resolver) -> tuple[str, ...]:
+# DNS lookups run in a small bounded pool so the caller can stop waiting when
+# its time budget runs out. A lookup that is abandoned keeps its worker until it
+# finishes on its own. At most _MAX_LOOKUPS lookups (running or abandoned) exist
+# at once; when all slots are taken, new callers wait for a slot only for their
+# remaining time and then get a "timeout" error. Nothing queues without bound.
+_MAX_LOOKUPS = 8
+DEFAULT_DNS_TIMEOUT = 5.0
+_lookup_slots = threading.BoundedSemaphore(_MAX_LOOKUPS)
+_lookup_pool = ThreadPoolExecutor(max_workers=_MAX_LOOKUPS, thread_name_prefix="lumen-dns")
+
+
+def _timeout_error() -> FetchError:
+    return FetchError("timeout", "The site took too long to respond.")
+
+
+def _lookup(host: str, port: int, resolver: Resolver, timeout: float) -> list[str]:
+    if timeout <= 0:
+        raise _timeout_error()
+    started = time.monotonic()
+    if not _lookup_slots.acquire(timeout=timeout):
+        raise _timeout_error()  # pool saturated by slow or abandoned lookups
     try:
-        raw = list(resolver(host, port))
+        future = _lookup_pool.submit(resolver, host, port)
+    except BaseException:
+        _lookup_slots.release()
+        raise
+    future.add_done_callback(lambda _f: _lookup_slots.release())
+    remaining = timeout - (time.monotonic() - started)
+    try:
+        return list(future.result(timeout=max(remaining, 0)))
+    except FutureTimeout:
+        future.cancel()  # no-op if already running; the slot frees when it ends
+        raise _timeout_error() from None
+
+
+def _resolve(host: str, port: int, resolver: Resolver, timeout: float) -> tuple[str, ...]:
+    try:
+        raw = _lookup(host, port, resolver, timeout)
     except (OSError, UnicodeError, ValueError):
         raise FetchError("dns_failure", "The site's address could not be found.") from None
     if not raw:
@@ -328,8 +444,12 @@ def _resolve(host: str, port: int, resolver: Resolver) -> tuple[str, ...]:
 # --------------------------------------------------------------------------- #
 
 
-def check_url(url: str, *, resolver: Resolver | None = None) -> CheckedUrl:
-    """Validate, normalize and resolve ``url``. Raises ``FetchError`` on refusal."""
+def check_url(url: str, *, resolver: Resolver | None = None, timeout: float | None = None) -> CheckedUrl:
+    """Validate, canonicalize and resolve ``url``. Raises ``FetchError`` on refusal.
+
+    ``timeout`` bounds the DNS lookup (default ``DEFAULT_DNS_TIMEOUT`` seconds);
+    when it passes, ``FetchError("timeout")`` is raised without waiting further.
+    """
 
     if not isinstance(url, str):
         raise _invalid("The web address must be text.")
@@ -386,8 +506,13 @@ def check_url(url: str, *, resolver: Resolver | None = None) -> CheckedUrl:
     _check_hostname_policy(host)
 
     netloc_out = host if port == DEFAULT_PORTS[scheme] else f"{host}:{port}"
-    path = parts.path or "/"
-    normalized = urlunsplit((scheme, netloc_out, path, strip_tracking_params(parts.query), ""))
+    path = canonical_path(parts.path)
+    query = strip_tracking_params(_canonical_query(parts.query))
+    normalized = urlunsplit((scheme, netloc_out, path, query, ""))
+    if httpx.URL(normalized).raw_path != (path + (f"?{query}" if query else "")).encode("ascii"):
+        # The HTTP client would send something other than what was checked: refuse.
+        raise _invalid("The web address could not be read.")
 
-    addresses = _resolve(host, port, resolver or default_resolver)
+    budget = DEFAULT_DNS_TIMEOUT if timeout is None else timeout
+    addresses = _resolve(host, port, resolver or default_resolver, budget)
     return CheckedUrl(url=normalized, host=host, port=port, addresses=addresses)

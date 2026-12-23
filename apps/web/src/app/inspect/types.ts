@@ -96,3 +96,101 @@ export type InspectError = {
   nextStep?: string;
   command?: string;
 };
+
+// Claim extraction (apps/api/app/claims/types.py, apps/api/app/llm/types.py).
+
+export type ClaimKind = 'factual' | 'statistical' | 'quote' | 'causal' | 'prediction' | 'opinion';
+
+export type ExtractedClaim = {
+  claim_id: string;
+  text: string;
+  quote: string;
+  quote_start: number;
+  quote_end: number;
+  paragraph_index: number;
+  kind: ClaimKind | string;
+  /** Set by code: the article attributes this claim to someone other than itself. Absent on older runs. */
+  attributed?: boolean;
+  asserted_by: string;
+  checkable: boolean;
+  ambiguity_note: string | null;
+  status?: string;
+  status_reason?: string | null;
+  attribution_warning?: string | null;
+};
+
+export type RejectedClaim = {
+  text: string;
+  quote: string;
+  reason: string;
+};
+
+export type ExtractionStats = {
+  paragraphs: number;
+  words: number;
+  proposed: number;
+  accepted: number;
+  rejected: number;
+};
+
+export type LLMUsage = {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_input_tokens: number;
+  cache_creation_input_tokens: number;
+};
+
+export type LLMCallRecord = {
+  call_id: string;
+  cache_key: string;
+  provider: string;
+  requested_model: string;
+  served_model: string;
+  prompt_id: string;
+  prompt_version: string;
+  prompt_sha256: string;
+  input_sha256: string;
+  schema_sha256: string;
+  params: Record<string, unknown>;
+  output_sha256: string;
+  stop_reason: string | null;
+  usage: LLMUsage;
+  cost_usd: number | null;
+  latency_ms: number;
+  replayed: boolean;
+  created_at: string;
+};
+
+export type ExtractionRun = {
+  run_id: string;
+  document_id: string;
+  text_sha256: string;
+  method: string;
+  model: string;
+  prompt_id: string;
+  prompt_version: string;
+  claims: ExtractedClaim[];
+  rejected: RejectedClaim[];
+  stats: ExtractionStats;
+  llm_calls: LLMCallRecord[];
+  limitations: string[];
+  created_at: string;
+  deterministic?: boolean;
+};
+
+/** GET /documents/{id}/claims */
+export type StoredClaimsResponse = {
+  latest: ExtractionRun;
+  run_count: number;
+  limitations: string[];
+};
+
+/** The part of GET /documents/{id} this page uses. The response also carries the full text; it is never kept or shown. */
+export type DocumentEventsResponse = {
+  audit_events: LedgerEvent[];
+};
+
+export type ClaimsError = InspectError & {
+  /** Offer a "Try again" button that starts extraction again. */
+  retry: 'extract' | 'check' | null;
+};
