@@ -95,6 +95,17 @@ def credits_unnamed_group(text: str) -> bool:
     return bool(_unnamed_group_clauses(strip_marks(text)))
 
 
+def unnamed_source_span(sentence: str) -> tuple[int, int] | None:
+    found = [match.span() for pattern in (_GROUP_SAYS, _SAYS_GROUP, _ANONYMITY, _BARE_PASSIVE) for match in pattern.finditer(sentence)]
+    found.extend(match.span() for match in _ACCORDING_TO.finditer(sentence) if _GROUP_NOUN.search(match.group(1)))
+    if not found:
+        return None
+    start, end = min(found, key=lambda span: (span[0], -span[1]))
+    while start < end and not sentence[start].isalnum():
+        start += 1
+    return start, end
+
+
 def _is_reported_as_speaking(speaker: str, text: str) -> bool:
     words = [word for word in re.split(r"\s+", _LEADING_THE.sub("", speaker.strip())) if word]
     if not words:
@@ -194,6 +205,14 @@ _BASELINE = re.compile(
     re.I,
 )
 _IN_MONTH = re.compile(rf"\b(?:[Ii]n|[Bb]y|[Dd]uring|[Bb]etween|[Uu]ntil|[Bb]efore)\s+(?:early\s+|late\s+|mid-?)?{_MONTH}\b")
+
+
+def quantified_change_span(sentence: str) -> tuple[int, int] | None:
+    match = _QUANTIFIED_CHANGE.search(sentence)
+    if match is None:
+        return None
+    lead = re.search(r"(?:[$£€]?\d[\d.,]*\s*)?\Z", sentence[max(0, match.start() - 30) : match.start()])
+    return match.start() - len(lead.group()), match.end()
 
 
 def lacks_denominator(sentence: str, paragraph: str, kind: ClaimKind) -> bool:

@@ -2,6 +2,17 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-23 — Framing analysis and headline checks
+
+- **Persuasive wording can be listed for real articles.** `POST /documents/{id}/framing` returns wording devices from a fixed list of 26 techniques, always labeled "analysis, not fact". It never changes a claim's status or band.
+- **Headline compared with the text.** Fixed rules report figures and names the text does not contain, claims the text credits to unnamed or opposing speakers, questions the opening does not answer, and conditions the headline leaves out.
+- **Every device quotes the article exactly.** Invented quotes are rejected and counted. Words inside quotation marks are credited to the speaker, not the article.
+- **No accusations.** Explanations are fixed sentences, and code refuses any generated text that accuses someone of an intent or character flaw.
+- **Plainer restatements are checked** for figures, names, negation, length and loaded words. One that fails is never shown.
+- **Works without a model** using `deterministic_only`. Recorded runs replay exactly, even with no model provider.
+- **Same treatment for every side.** Tests swap party and group names and require identical results.
+- **Known gaps:** no measured error rate, English only, few techniques without a model, and the inspect page does not show the results.
+
 ## 2026-12-23 — Fixes from the review of scored briefings
 
 - **Reading a briefing never writes anything.** Only `POST /documents/{id}/analyze` stores a briefing and its ledger event. A missing or damaged stored text now gives a briefing without the coverage grid instead of an error.

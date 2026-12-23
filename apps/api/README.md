@@ -18,6 +18,8 @@ Real-article routes:
 - `GET /documents/{document_id}/coverage` — the most recently stored independence report.
 - `POST /documents/{document_id}/evidence` — compares claims with exact passages from other stored documents, using a model and a fixed-rule checker, or the rules alone.
 - `GET /documents/{document_id}/evidence` — the most recently stored evidence run.
+- `POST /documents/{document_id}/framing` — lists persuasive wording and headline differences, labeled "analysis, not fact". Never affects scoring.
+- `GET /documents/{document_id}/framing` — the most recently stored framing run.
 - `POST /documents/{document_id}/analyze` — runs every stage and returns a briefing with a status and confidence band for each claim.
 - `GET /documents/{document_id}/briefing` — the briefing for the newest stored stages. No network or model calls.
 - `GET /ledger/verify` — verifies the persistent audit ledger.
@@ -67,6 +69,22 @@ curl -X POST http://127.0.0.1:8000/documents/<document_id>/evidence \
 - Results are stances on quoted passages, not verdicts. The analyze route turns them into a status and band for each claim.
 - To show earlier fact-checks as context, set `LUMEN_CLAIMREVIEW_INDEX` to a local JSON or JSON Lines file of schema.org `ClaimReview` records. Nothing is downloaded.
 - Offline scoring: `python scripts/eval_evidence.py --deterministic`. See `evals/evidence/README.md`.
+
+### Looking at framing
+
+With no model and no key:
+
+```bash
+curl -X POST http://127.0.0.1:8000/documents/<document_id>/framing \
+  -H 'content-type: application/json' \
+  -d '{"deterministic_only": true}'
+```
+
+- Leave out `deterministic_only` to have the selected model propose more devices and plainer restatements. This sends the article text to that provider.
+- Headline checks need a stored title. For pasted text, supply `title` when you ingest it.
+- Every device quotes the article exactly and says whether the words belong to the article or to someone it quotes.
+- Results describe wording. They do not show that anything is untrue, and they never change a claim's status or band.
+- Rules, techniques and response fields are in `docs/architecture/API_CONTRACT.md`.
 
 ### Choosing a model provider
 

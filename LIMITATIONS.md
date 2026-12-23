@@ -6,7 +6,7 @@ Lumen is a tool for inspecting claims, evidence, uncertainty, provenance, and au
 
 This file has two parts:
 
-- **Part A — True today.** Limits of the code that exists now: the v0.6 controlled demo, and the real-article path (fetching, pasted text, claim extraction, source independence, evidence comparison and the scored briefing).
+- **Part A — True today.** Limits of the code that exists now: the v0.6 controlled demo, and the real-article path (fetching, pasted text, claim extraction, source independence, evidence comparison, the scored briefing and framing analysis).
 - **Part B — Will apply once the rest of the pipeline ships.** Limits of the stages still being built per `docs/PLAN.md`. These do not describe current behavior.
 
 Some limits apply in both cases and are listed under "Applies in both".
@@ -20,7 +20,7 @@ Related references:
 
 ## Part A — True today
 
-### Real articles (`/inspect`, `POST /ingest/url`, `POST /ingest/text`, `POST /documents/{id}/claims`, `POST /documents/{id}/coverage`, `POST /documents/{id}/evidence`, `POST /documents/{id}/analyze`)
+### Real articles (`/inspect`, `POST /ingest/url`, `POST /ingest/text`, `POST /documents/{id}/claims`, `POST /documents/{id}/coverage`, `POST /documents/{id}/evidence`, `POST /documents/{id}/analyze`, `POST /documents/{id}/framing`)
 
 - **Confidence bands exist only in the API briefing.** `/inspect` still lists every claim as "unchecked" with no band. The briefing scores claims only against documents that were added or found by the optional coverage search.
 - **Claims are proposed by a language model.** It can miss claims, split or merge them badly, misread who is making a claim, or misstate its type. Code rejects any claim whose quote is not in the article, which blocks invented quotes but not every misreading. It also rejects a restatement that uses a number, name or acronym the article never uses. That check looks only for whether the name appears somewhere in the article, so it does not catch a real name attached to the wrong action or an invented name written in lowercase. The "who says so" field is checked the same way, including lowercase words, and a name is hidden when the sentence credits an unnamed group instead. It can still be wrong when it names a different person or organization from the article, or combines parts of two names. It can also reject a fair paraphrase. A restatement can still distort the quote it comes from, and this is not measured yet.
@@ -81,6 +81,22 @@ Related references:
 - **Claims about the future show no band,** even when the checkers disagree about a passage. The disagreement is stated in words.
 - **The coverage grid needs every stored text.** If one is missing or damaged, the briefing is returned without the grid and says so.
 - **Without a working model provider, an analysis can reuse a run made by a different model.** This happens only if you did not name a model. The briefing says which model was used.
+
+### Framing analysis on real articles (`POST /documents/{id}/framing`)
+
+- **It is analysis, not fact.** A listed device describes wording. It does not show that anything is untrue or that anyone meant to mislead. Persuasive wording is common in honest writing.
+- **It never affects scores.** No claim status or band depends on it.
+- **An empty list does not mean neutral wording.** The fixed rules know a short list of English phrases and six of the 26 techniques. The others need a model.
+- **No error rate has been measured,** with or without a model. The rules were tested on synthetic sentences written by their author.
+- **Fair wording can be flagged.** "Only two options" may be exactly right, and a strong word may be accurate. Some legal and technical uses, such as "reckless driving", are skipped, but not all.
+- **Code checks the quote, not the judgment.** A model can quote a real passage and name the wrong technique.
+- **Quoted speech is recognized by quotation marks and nearby reporting words.** Marks used for irony near a word like "said" can be taken for speech. Reported speech without quotation marks is listed as the article's wording, with a note. When the speaker is unclear, no name is given.
+- **Headline checks compare shared words.** They miss paraphrases and can be wrong about unusual units, fractions or figures written another way. "Officials said" counts as an unnamed source, even for routine facts.
+- **The headline is the stored title.** It can differ from what readers saw. Wording devices inside the headline itself are not listed.
+- **Sides are recognized from a short list of party names,** mostly American and British, plus words such as "opponent" and names ending in "Party". Other parties are missed.
+- **A restatement is an illustration.** Code checks its figures, names, negation, length and wording, not its whole meaning.
+- **A very short text can be quoted in full.** Quotes are capped, but a one-sentence post can fit inside the cap.
+- **Text may leave your machine.** Unless `deterministic_only` is set or a local model is used, the article text goes to the model provider.
 
 ### Controlled demo (v0.6)
 

@@ -468,6 +468,91 @@ Failures return `detail` with `code`, `stage: "evidence"` and `message`: 404 for
 
 Returns `latest`, `run_count` and `limitations`. `latest` is null and `run_count` is 0 if no check has run. 404 if the document is unknown. `latest` is the run stored most recently. Repeating an older, already stored run does not make it the latest.
 
+### POST /documents/{document_id}/framing
+
+Lists persuasive wording in the article and differences between its headline and its text. Everything returned is labeled `"analysis, not fact"` (Constitution, Article IX). A listed device does not show that anything is untrue and says nothing about anyone's motives.
+
+**Kept apart from scoring.** `affects_claim_scoring` is always `false`; the schema accepts no other value. The scoring, briefing and analysis code never imports this package, and tests check that running it changes no claim status or band. `POST /documents/{document_id}/analyze` does not run it.
+
+Request body, optional:
+
+| Field | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `deterministic_only` | boolean | `false` | Fixed rules only. No model, no network. |
+| `model`, `effort` | string or null | `null` | Passed to the model provider. |
+
+Response, a `FramingRun`:
+
+| Field | Meaning |
+| --- | --- |
+| `run_id`, `document_id`, `text_sha256`, `created_at` | `run_id` is `framing-` plus 16 hex characters, a fingerprint of the content. |
+| `analysis_label`, `affects_claim_scoring` | Always `"analysis, not fact"` and `false`. |
+| `rule_version` | `lumen.framing.v0.1`. |
+| `method`, `deterministic`, `model`, `prompt_id`, `prompt_version`, `llm_calls` | How the run was made. |
+| `headline_gaps[]` | Described below. Empty if the document has no stored title; `limitations` then says so. |
+| `devices[]` | Described below. |
+| `rejected[]` | Model proposals that code refused: `proposed_technique`, `proposed_quote` (at most 300 characters), `reason`. |
+| `limitations` | Always present. |
+
+**Headline gaps.** Found by fixed rules, never by a model. Each has `gap_id`, `gap_type`, `headline_span`, `body_span`, a fixed `explanation` and `analysis_label`. Spans are exact and at most 240 characters. `body_span` is null when no related sentence was found.
+
+| `gap_type` | When |
+| --- | --- |
+| `number_mismatch` | A number, percentage, amount of money or year in the headline is not in the text. Rounding, unit conversion and number words are allowed for. |
+| `attribution_shift` | The headline states something directly, but a matching sentence credits it to unnamed sources, marks it as reported or alleged, or credits it to a speaker from an opposing side. Not reported if the text also states it plainly. |
+| `question_headline` | The headline is a yes/no, "why" or "what if" question, or a statement with a question mark, and no sentence in the first paragraph answers it directly. |
+| `conditional_omission` | The headline states an outcome, but a matching sentence makes it conditional ("if approved", "could", "might", "would require", "pending"). Not reported if the text also states it without a condition. |
+| `entity_absent_from_body` | A name in the headline is not in the text. In headlines that capitalize every word, only acronyms are checked. |
+
+**Devices.** Each quotes the article exactly.
+
+| Field | Meaning |
+| --- | --- |
+| `detection_id`, `technique_id`, `family` | One of 26 fixed techniques, listed below. |
+| `span_quote`, `span_start`, `span_end`, `paragraph_index` | The exact text and where it is, computed by code. |
+| `device_scope` | `article_device` for the article's own wording. `attributed_device` for words inside quotation marks that the article credits to someone. Code decides this, not the model. |
+| `speaker_note` | Whose words they are, for quoted speech. Also set when speech is reported without quotation marks. |
+| `mechanism_explanation` | One fixed sentence pair per technique. Never written by a model. |
+| `detection_method` | `deterministic_rule` or `model_assisted`. |
+| `neutral_restatement` | Null, or a plainer version proposed by the model, labeled `"illustrative neutral restatement"`. If it failed a check, `verified` is false, `text` is empty and `rejection_reason` says why. |
+
+| `family` | Techniques |
+| --- | --- |
+| `reputation` | `name_calling_labeling`, `guilt_by_association`, `doubt_questioning_reputation`, `appeal_to_hypocrisy` |
+| `justification` | `appeal_to_authority`, `appeal_to_popularity`, `appeal_to_values`, `appeal_to_fear_prejudice`, `flag_waving`, `bandwagon` |
+| `simplification` | `causal_oversimplification`, `false_dilemma`, `consequentialism_slippery_slope` |
+| `distraction` | `straw_man`, `red_herring`, `whataboutism` |
+| `call` | `slogan`, `conversation_killer`, `appeal_to_time` |
+| `wording` | `loaded_language`, `obfuscation_vagueness`, `exaggeration_minimisation`, `repetition` |
+| `structure` | `anonymous_attribution`, `missing_denominator`, `headline_body_gap` |
+
+The first six families hold 23 persuasion techniques based on SemEval-2023 Task 3. Only those can be proposed by a model. The fixed rules find `loaded_language`, `appeal_to_fear_prejudice`, `exaggeration_minimisation`, `false_dilemma`, `anonymous_attribution` and `missing_denominator`. `headline_body_gap` never appears in `devices`; those results are in `headline_gaps`.
+
+**What code refuses.** A model proposal is rejected and counted, with the first reason that applies:
+
+| `reason` | When |
+| --- | --- |
+| `unknown_technique` | Not one of the 23 techniques. |
+| `span_not_found` | The quote is not in the article word for word, or cuts through a word. |
+| `span_too_long`, `span_too_short` | Over 50 words or 360 characters, or under 2 words. |
+| `forbidden_intent_word` | The model's note about the wording accuses someone of an intent or character flaw. |
+| `missing_required_cue` | The span lacks wording the technique needs, such as "or" for `false_dilemma`. |
+| `duplicate_span` | It overlaps a device of the same technique. If its restatement passes the checks for the device already listed, that device keeps it. |
+
+No generated text may accuse anyone of an intent or character flaw. The blocked words are in `apps/api/app/rhetoric/neutral.py`, and the schema refuses any explanation, note or restatement that contains one. Words quoted from the article are not filtered.
+
+**Restatement checks.** A restatement is shown only if it keeps every figure and adds none, adds no name that the span or its paragraph lacks, keeps any negation, is 0.4 to 1.5 times the length of the span, and has no judging or blocked words. The reasons are `empty`, `length_out_of_range`, `forbidden_intent_word`, `loaded_wording`, `number_changed`, `unsupported_name`, `negation_changed` and `unchanged`.
+
+**Records and replay.** The run is stored as a `framing_run` record with a `framing_analyzed` ledger event that references it and every model call. Repeating an identical run returns the stored one and adds no event. A missing event from an interrupted run is added next time. A recorded run for the same text, prompt, model and effort is returned without opening the model client. If `model` is not given and no provider is available, the newest recorded model run is returned, and its `model` field names the model that made it.
+
+The model receives the article in parts of up to 8,000 characters, at most 12 parts. For longer articles `limitations` says that the model read only the first part.
+
+Failures: 404 for an unknown document, 422 for a malformed request, and the same model errors as claim extraction. Model errors add a `framing_analysis_failed` event, and no run is stored.
+
+### GET /documents/{document_id}/framing
+
+Returns `analysis_label` (`"analysis, not fact"`), `latest`, `run_count` and `limitations`. `latest` is null and `run_count` is 0 if no run exists. 404 if the document is unknown. `latest` is the run stored most recently. Repeating an older, already stored run does not make it the latest.
+
 ### POST /documents/{document_id}/analyze
 
 Runs the stages in order and returns a `DocumentBriefing`: claims, coverage, evidence, scoring under `lumen.rules.v0.3`, then the briefing. The body is optional.
