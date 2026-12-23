@@ -80,9 +80,10 @@ def _has_c2pa(box: bytes) -> bool:
     start = 16 if box[:4] == b"\x00\x00\x00\x01" else 8
     if box[start + 4 : start + 8] != b"jumd":
         return False
-    content_type = box[start + 8 : start + 24]
-    label = box[start + 25 : start + 30]
-    return content_type.startswith(_C2PA_LABEL) or label == _C2PA_LABEL + b"\x00"
+    toggles = box[start + 24 : start + 25]
+    if not toggles or not (toggles[0] & 0x02):
+        return False
+    return box[start + 25 : start + 30] == _C2PA_LABEL + b"\x00"
 
 
 def _inflate(data: bytes, limit: int) -> bytes | None:

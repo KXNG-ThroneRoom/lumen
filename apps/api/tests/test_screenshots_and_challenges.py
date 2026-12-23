@@ -122,7 +122,8 @@ def jumbf(content_type: bytes, label: bytes, payload: bytes = b"") -> bytes:
 
 MANIFEST = jumbf(b"c2pa\x00\x11\x00\x10\x80\x00\x00\xaa\x00\x38\x9b\x71", b"c2pa")
 GENERIC_BOX = jumbf(b"json\x00\x11\x00\x10\x80\x00\x00\xaa\x00\x38\x9b\x71", b"notes", b'{"text": "c2pa jumb"}')
-C2PA_SEGMENT = segment(0xEB, b"JP\x00\x01\x00\x00\x00\x01" + struct.pack(">I", 40) + b"jumb" + b"\x00\x00\x00\x19jumdc2pa" + b"\x00" * 16)
+UNLABELED_C2PA_TYPE_BOX = jumbf(b"c2paXXXX", b"notes")
+C2PA_SEGMENT = segment(0xEB, b"JP\x00\x01\x00\x00\x00\x01" + MANIFEST)
 
 
 def webp_chunk(kind: bytes, data: bytes) -> bytes:
@@ -315,10 +316,11 @@ def test_only_the_first_usable_software_name_is_kept(monkeypatch):
     [
         png((40, 40), (b"caBX", GENERIC_BOX)),
         jpeg((16, 16), segment(0xEB, b"JP\x00\x01\x00\x00\x00\x01" + GENERIC_BOX)),
+        jpeg((16, 16), segment(0xEB, b"JP\x00\x01\x00\x00\x00\x01" + UNLABELED_C2PA_TYPE_BOX)),
         webp((16, 16), (b"C2PA", GENERIC_BOX)),
         png((40, 40), (b"caBX", b"\x00\x00\x00\x08jumb")),
     ],
-    ids=["png", "jpeg", "webp", "bare"],
+    ids=["png", "jpeg", "jpeg_c2pa_type_wrong_label", "webp", "bare"],
 )
 def test_generic_metadata_boxes_are_not_content_credentials(raw):
     assert not inspect_image_bytes(raw).c2pa_present
