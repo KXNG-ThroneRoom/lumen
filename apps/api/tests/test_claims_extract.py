@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import app.claims.extract as extract_module
 from app.claims import EXTRACTION_LIMITATIONS, extract_claims
 from app.audit import canonical_json
 from app.claims.extract import (
@@ -23,7 +24,9 @@ from app.claims.extract import (
     reads_as_reported_speech,
 )
 from app.claims.types import ClaimKind, ExtractionRun
+from app.llm import FakeLLM as ScriptedLLM
 from app.llm.types import LLMCallRecord, LLMError, LLMUsage, PromptSpec
+from app.storage import Store
 
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "app" / "prompts" / "claim_extraction.md"
 
@@ -195,7 +198,7 @@ def test_accepted_claims_quote_verbatim_with_correct_offsets_and_paragraph():
     assert run.model == "fake-model-1"
     assert run.method == "model_assisted"
     assert run.limitations == EXTRACTION_LIMITATIONS
-    assert run.run_id == compute_run_id("doc-1", run.text_sha256, _prompt().sha256, "fake-model-1")
+    assert run.run_id == compute_run_id(run, _prompt().sha256)
     assert re.fullmatch(r"run-[0-9a-f]{16}", run.run_id)
     assert run.text_sha256 == hashlib.sha256(ARTICLE.encode()).hexdigest()
 
@@ -405,6 +408,67 @@ def test_record_refs_include_llm_calls_when_store_can_hash_them():
     assert [r["kind"] for r in refs] == ["extraction_run", "llm_call"]
     assert refs[1]["record_id"] == run.llm_calls[0].call_id
     assert refs[1]["sha256"] == hashlib.sha256(f"llm_call:{run.llm_calls[0].call_id}".encode()).hexdigest()
+
+
+RERUN_TEXT = "The bridge closed on Tuesday.\n\nThe council approved the budget."
+
+
+def _rerun_proposals(*sentences):
+    return {
+        "claims": [
+            _claim(number, sentence, sentence).model_dump(mode="json")
+            for number, sentence in enumerate(sentences, start=1)
+        ]
+    }
+
+
+def _rerun_responder(call):
+    if call.effort == "high":
+        return _rerun_proposals("The bridge closed on Tuesday.", "The council approved the budget.")
+    return _rerun_proposals("The bridge closed on Tuesday.")
+
+
+@pytest.fixture()
+def real_store(tmp_path):
+    with Store(tmp_path / "data") as opened:
+        yield opened
+
+
+def _rerun(store, **kwargs):
+    llm = ScriptedLLM(_rerun_responder, store=store)
+    return extract_claims(RERUN_TEXT, document_id="doc-1", llm=llm, prompt=_prompt(), store=store, **kwargs)
+
+
+def test_changed_effort_is_stored_as_a_new_run(real_store):
+    medium = _rerun(real_store, effort="medium")
+    high = _rerun(real_store, effort="high")
+    assert len(medium.claims) == 1 and len(high.claims) == 2
+    assert medium.run_id != high.run_id
+    assert len(real_store.list_records("extraction_run", subject_id="doc-1")) == 2
+    assert real_store.verify_ledger().valid is True
+
+
+def test_changed_acceptance_rules_are_stored_as_a_new_run(real_store, monkeypatch):
+    before = _rerun(real_store)
+    monkeypatch.setattr(extract_module, "MAX_QUOTE_WORDS", 1)
+    after = _rerun(real_store)
+    assert len(before.claims) == 1 and after.claims == []
+    assert [r.reason for r in after.rejected] == ["quote_too_long"]
+    assert before.run_id != after.run_id
+    assert after.llm_calls[0].replayed is True
+
+
+def test_identical_rerun_reuses_the_stored_run_and_reports_its_calls_as_replayed(real_store):
+    first = _rerun(real_store)
+    second = _rerun(real_store)
+    assert second.run_id == first.run_id
+    assert second.created_at == first.created_at
+    assert second.claims == first.claims
+    assert [c.replayed for c in first.llm_calls] == [False]
+    assert [c.replayed for c in second.llm_calls] == [True]
+    assert len(real_store.list_records("extraction_run", subject_id="doc-1")) == 1
+    operations = [event.operation for event in real_store.events(subject_id="doc-1")]
+    assert operations.count("claims_extracted") == 1
 
 
 class LedgerEvent:

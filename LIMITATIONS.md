@@ -6,8 +6,8 @@ Lumen is a tool for inspecting claims, evidence, uncertainty, provenance, and au
 
 This file has two parts:
 
-- **Part A — True today.** Limits of the code that exists now: the v0.6 local fixture demo.
-- **Part B — Will apply once the pipeline ships.** Limits of the real pipeline being built per `docs/PLAN.md`. These do not describe current behavior.
+- **Part A — True today.** Limits of the code that exists now: the v0.6 controlled demo, and the real-article path (fetching and claim extraction).
+- **Part B — Will apply once the rest of the pipeline ships.** Limits of the stages still being built per `docs/PLAN.md`. These do not describe current behavior.
 
 Some limits apply in both cases and are listed under "Applies in both".
 
@@ -18,9 +18,23 @@ Related references:
 - Where limitations must be shown: `docs/governance/GOVERNANCE_RULES.md`.
 - How to challenge an output or a limitation: `ADVERSARIAL_REVIEW.md`.
 
-## Part A — True today (v0.6 local fixture demo)
+## Part A — True today
 
-- The public UI shows one controlled, fixture-backed claim story with four tabs: Story, Evidence, Why uncertain, and Audit.
+### Real articles (`/inspect`, `POST /ingest/url`, `POST /documents/{id}/claims`)
+
+- **Nothing is checked against evidence yet.** Claims are listed as "unchecked". There is no evidence search, source-independence check, contradiction check, or confidence band for real articles.
+- **Claims are proposed by a language model.** It can miss claims, split or merge them badly, misread who is making a claim, or misstate its type. Code rejects any claim whose quote is not in the article, which blocks invented quotes but not every misreading. A restatement can still distort the quote it comes from, and this is not measured yet.
+- **Error rates are not published yet.** An early evaluation set exists in `evals/claims/`. It is eight short synthetic articles labeled by one person, so it is a development signal, not a measure of accuracy on real news.
+- **Extraction is not deterministic.** A fresh run on the same article can give a slightly different list. Recorded model calls replay exactly.
+- **Article text leaves your machine.** Claim extraction sends the article text to Anthropic and needs Anthropic credentials. The local-model option is not built yet.
+- **Some sites cannot be read.** Lumen does not bypass paywalls, logins, robots.txt, or bot blocking.
+- **Text extraction is imperfect.** It can miss parts of an article or include text that is not part of it, such as a stray headline.
+- **Page details are not verified.** Title, author, date, and publisher come from the page itself.
+- **Full article copies are kept locally.** Lumen stores the original page and extracted text on the machine it runs on. The article and claims API responses return details and quotes, never the full text.
+
+### Controlled demo (v0.6)
+
+- The home page shows one controlled, fixture-backed claim story with four tabs: Story, Evidence, Why uncertain, and Audit.
 - No URL fetching, crawling, scraping, RSS polling, or network enrichment happens in the default demo path.
 - No model calls happen in the default demo path.
 - No screenshot input, phone app, user accounts, or hosted service exists yet.
@@ -31,18 +45,14 @@ Related references:
 
 ### Demo disclosures
 
-Every demo flow, API sample response, and UI path must show or link this file close to the output it qualifies. Demos must state that:
+These apply to the controlled demo, not to the real-article path. Every demo flow, API sample response, and UI path must show or link this file close to the output it qualifies. Demos must state that:
 
 - the output comes from a controlled fixture or controlled manual input;
 - no live sources, URLs, or external data were fetched;
 - confidence bands describe the documented method applied to the available inputs, not a verdict on reality;
 - audit references explain how an output was produced; they do not prove the claim.
 
-## Part B — Will apply once the pipeline ships
-
-### Model-assisted extraction errors
-
-Claims will be extracted with model help. Models can miss claims, split or merge them badly, misread who is making a claim, or misstate its type. Every extracted claim must quote exact text from its source or it is rejected, which blocks invented quotes but not every misreading. Model-assisted outputs will be labeled as such, and each model call will be recorded in the audit trail.
+## Part B — Will apply once the rest of the pipeline ships
 
 ### Evidence-checker error
 

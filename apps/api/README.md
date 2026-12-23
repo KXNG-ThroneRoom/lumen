@@ -1,10 +1,23 @@
 # Lumen API
 
-Local deterministic backend core for the Lumen v0.5 controlled demo path.
+Local backend for Lumen. It has two paths:
 
-This service exposes claim-level primitives for a fixture-backed/sample flow. It does not perform real-time ingestion, crawl URLs, call LLMs, use paid APIs, use secrets, or present conclusions as final truth. Its job is to make the method path inspectable: claims, evidence references, uncertainty, scoring reasons, limitations, and audit references.
+- a **controlled demo path** that is deterministic and makes no network or model calls;
+- a **real-article path** that fetches public articles and uses a language model to propose claims.
 
-Routes:
+Neither presents conclusions as final truth. The job of both is to make the method inspectable: claims, quotes, uncertainty, reasons, limitations, and audit references.
+
+Real-article routes:
+
+- `POST /ingest/url` — fetches one public article through the safety guard, archives it, and extracts its text.
+- `GET /documents/{document_id}` — stored article details and audit events.
+- `POST /documents/{document_id}/claims` — model-assisted claim extraction. Every accepted claim quotes the article exactly.
+- `GET /documents/{document_id}/claims` — the most recently stored extraction run.
+- `GET /ledger/verify` — verifies the persistent audit ledger.
+
+Claim extraction needs Anthropic credentials in the server's environment, sends the article text to Anthropic, and costs money unless the same call is already recorded. The model defaults to `claude-haiku-5-5`; set `LUMEN_MODEL` to change it. There is no local-model client yet. Tests use a fake client and never call a model.
+
+Controlled demo routes:
 
 - `GET /health` — service and doctrine status.
 - `GET /sample` — deterministic controlled fixture analysis for the local demo.
@@ -32,8 +45,9 @@ Demo-path stability notes:
   instructions to believe a claim.
 - Audit references and `/audit/verify` describe transformation-trace consistency;
   they do not prove the underlying claim.
-- No route performs LLM calls, paid API calls, live ingestion, telemetry, or
-  hidden network behavior.
+- No controlled demo route performs LLM calls, paid API calls, or live
+  ingestion. No route on either path performs telemetry or hidden network
+  behavior.
 
 Local run from repo root after installing dependencies in the project environment:
 
@@ -75,7 +89,8 @@ python -m compileall apps/api/app
 
 Limitations:
 
-- Claim extraction is a transparent placeholder and returns limitation metadata.
-- Contradiction detection is fixture/rule based only.
-- Confidence scores are deterministic method signals, not truth verdicts.
-- Audit storage is local/in-memory for the MVP route path; durable append-only storage is deferred.
+- On the real-article path, claims are proposed by a model, can be incomplete or misstated, and are not checked against evidence.
+- On the controlled demo path, claim extraction is a transparent placeholder and returns limitation metadata.
+- Contradiction detection is fixture/rule based only and does not run on real articles.
+- Confidence scores are deterministic method signals, not truth verdicts. Real articles are not scored yet.
+- The demo audit chain is in-memory. The real-article ledger is persistent and append-only: tamper-evident, not tamper-proof.

@@ -6,7 +6,9 @@ Version: v0.6-controlled-manual-input
 
 This document defines the stable local API contract for the Lumen controlled demo path and the v0.6 controlled manual/local input layer.
 
-The contract exists to keep backend, frontend, evaluation, and audit work aligned without expanding scope. It is a deterministic, fixture-backed/manual-local contract for local MVP demonstration only. It is not a live URL/RSS/crawl ingestion contract, not a production intelligence API, and not a claim that Lumen can determine final truth.
+The real-article routes, which do fetch URLs and call a model, are documented separately under "Real-article routes". Every other statement in this document about no fetching and no model calls applies to the controlled demo path only: `/health`, `/sample`, `/analyze`, `/ingest/manual`, and `/audit/verify`.
+
+The controlled-path contract exists to keep backend, frontend, evaluation, and audit work aligned without expanding scope. It is a deterministic, fixture-backed/manual-local contract for local MVP demonstration only. It is not a live URL/RSS/crawl ingestion contract, not a production intelligence API, and not a claim that Lumen can determine final truth.
 
 Lumen exposes methods, evidence, claims, uncertainty, source context, and audit references so humans can reason with more context. v0.6 adds a document lifecycle for controlled manual/local input only; it does not introduce live ingestion or a new intelligence layer.
 
@@ -207,6 +209,45 @@ Rules:
 
 - Verification proves transformation trace consistency, not real-world correctness.
 - If verification fails, frontend must display an audit warning and must not present affected analysis as dependable.
+
+## Real-article routes
+
+These routes use a persistent local store and ledger. They are governed by `CONSTITUTION.md` Article XVII.
+
+### POST /ingest/url
+
+Fetches one public article, archives the original page, extracts its text, and records each step. Makes network calls; makes no model calls.
+
+Request body: `{"url": "https://..."}` (1 to 2048 characters).
+
+Response (`lumen.ingest.url.v1`, `mode: "url_ingest"`): `already_stored`, `document`, `article`, `audit_events`, `audit_verification`, `limitations`, `limitations_ref`. `article` carries details, a word count, and a text hash. It never includes the full article text.
+
+Failures return `detail` with `code`, `stage`, `message`, `upstream_status`, and `next_step`. Status is 422 when the caller can fix the input (`invalid_url`, `blocked_url`, `not_html`, `no_main_text`, `too_short`, `unsupported_content_type`) and 502 otherwise.
+
+### GET /documents/{document_id}
+
+Returns `document` and its `audit_events`. 404 if unknown.
+
+### POST /documents/{document_id}/claims
+
+Runs model-assisted claim extraction on a stored article. Sends the article text to the model provider and may cost money. Identical calls already recorded are replayed without a new request.
+
+Returns an `ExtractionRun`: `run_id`, `document_id`, `text_sha256`, `method`, `deterministic` (always `false`), `model`, `prompt_id`, `prompt_version`, `claims`, `rejected`, `stats`, `llm_calls`, `limitations`, `created_at`.
+
+- Every claim has a `quote` that is an exact slice of the article text, with `quote_start` and `quote_end` computed by code.
+- Every claim has `status: "unchecked"` and a `status_reason`. No confidence is assigned at this stage.
+- `run_id` is a fingerprint of the run's content: document, text, prompt, model, claims, rejections, limitations, and each call's settings and output. It leaves out timestamps, latency, and whether a call was replayed. A different result gets a different ID.
+- When an identical run is already stored, that run is returned with its original `created_at`. `llm_calls` describes the current request, so replayed calls show `replayed: true`.
+
+Failures return `detail` with `code`, `stage: "claims"`, and `message`. Status is 404 for an unknown document, 503 for `no_credentials`, `rate_limited`, or `overloaded`, 422 for `refused`, and 502 otherwise. Failures are recorded in the ledger.
+
+### GET /documents/{document_id}/claims
+
+Returns `latest`, `run_count`, and `limitations`. 404 if no claims have been extracted. `latest` is the run stored most recently. Repeating an older, already stored run does not make it the latest.
+
+### GET /ledger/verify
+
+Returns `AuditVerification` for the persistent ledger. `GET /audit/verify` covers only the in-memory demo ledger. The verification rules above apply to both.
 
 ## Shared response envelope
 
@@ -604,12 +645,12 @@ Backend/eval tests should verify:
 - every evidence item includes limitations reference and audit reference;
 - source dependency metadata is present in `source_graph` when dependency exists;
 - audit verification returns valid/invalid state with event count, errors, genesis hash, and latest hash;
-- no route requires paid APIs, external network calls, telemetry, auth/accounts, production databases, or LLM calls;
+- no controlled-path route requires paid APIs, external network calls, telemetry, auth/accounts, production databases, or LLM calls;
 - submitted URL strings are not fetched or treated as inspected sources in v0.6.
 
 ## Explicit non-goals
 
-The local/v0.6 contract does not include:
+The controlled v0.6 path does not include:
 
 - live geopolitical analysis;
 - URL crawling, URL fetching, scraping, live feeds, or RSS ingestion;

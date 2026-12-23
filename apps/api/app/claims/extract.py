@@ -8,7 +8,6 @@ computed here (see matching.py). Rejected proposals are kept and counted.
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -256,8 +255,10 @@ def _decide(prop: ProposedClaim, text: str, article_digits: set[str]) -> _Accept
     )
 
 
-def compute_run_id(document_id: str, text_sha256: str, prompt_sha256: str, model: str) -> str:
-    payload = json.dumps([document_id, text_sha256, prompt_sha256, model], separators=(",", ":"))
+def compute_run_id(run: ExtractionRun, prompt_sha256: str) -> str:
+    content = run.model_dump(mode="json", exclude={"run_id", "created_at", "llm_calls"})
+    calls = [[call.cache_key, call.output_sha256] for call in run.llm_calls]
+    payload = canonical_json({"run": content, "prompt_sha256": prompt_sha256, "calls": calls})
     return "run-" + _sha256(payload)[:16]
 
 
@@ -349,7 +350,7 @@ def extract_claims(
         rejected=len(rejected),
     )
     run = ExtractionRun(
-        run_id=compute_run_id(document_id, text_sha256, prompt.sha256, served),
+        run_id="",
         document_id=document_id,
         text_sha256=text_sha256,
         model=served,
@@ -362,13 +363,13 @@ def extract_claims(
         limitations=list(EXTRACTION_LIMITATIONS),
         created_at=datetime.now(timezone.utc),
     )
+    run = run.model_copy(update={"run_id": compute_run_id(run, prompt.sha256)})
 
     if store is not None:
         lookup = getattr(store, "get_record", None)
         existing = lookup("extraction_run", run.run_id) if lookup is not None else None
         if existing is not None:
-            # Same document text, prompt and model: the stored run is the record of what happened.
-            return ExtractionRun.model_validate(existing)
+            return ExtractionRun.model_validate(existing).model_copy(update={"llm_calls": records})
         _record(store, run, prompt, normalized_quotes=normalized_quotes)
     return run
 

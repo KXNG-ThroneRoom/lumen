@@ -8,6 +8,21 @@ Lumen v0.2 does not decide final truth, rank ideology, provide production intell
 
 > Every analytical output must expose its input references, applied rules, assumptions, uncertainty, limitations, and audit events.
 
+## Real-article path (current)
+
+The rest of this document describes the original v0.2 deterministic core, which still runs the controlled demo. Its "no model calls" and "no ingestion" limits apply to that core only. Real articles take a separate path:
+
+```text
+Public article URL
+  -> Guarded fetch (apps/api/app/fetch)
+  -> Original page archived by content hash (apps/api/app/storage)
+  -> Text and page details extracted (apps/api/app/article.py)
+  -> Model proposes claims; code accepts or rejects them (apps/api/app/claims, apps/api/app/llm)
+  -> Claims shown as unchecked on /inspect
+```
+
+Each step is written to a persistent, append-only ledger. Evidence search, source independence, and scoring are not connected to this path yet. `docs/PLAN.md` sets what comes next, and `API_CONTRACT.md` documents the routes.
+
 ## v0.2 architecture flow
 
 ```text
@@ -23,7 +38,7 @@ Local fixture JSON or submitted text
   -> FastAPI response / static UI contract
 ```
 
-Future architecture may add ingestion, richer parsing, model-assisted extraction, persistence, graph/search stores, and contribution workflows. Those are not v0.2 requirements.
+Ingestion, model-assisted extraction, and persistence now exist on the real-article path above. Graph/search stores and contribution workflows remain possible future additions. None of these are v0.2 requirements.
 
 ## Runtime boundary
 

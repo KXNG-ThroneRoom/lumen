@@ -7,6 +7,7 @@ The evals test process quality, not whether Lumen has discovered final truth. A 
 Files:
 - `golden_cases.json` — canonical edge cases the MVP should satisfy.
 - `eval_plan.md` — evaluation goals, invariants, suggested checks, and non-goals.
+- `claims/` — labeled synthetic articles for measuring model-assisted claim extraction. Unlike the rest of this directory, real runs call a paid model. See `claims/README.md`.
 
 Test-backed MVP invariants:
 - Audit ledger starts with a genesis event and detects tampering.

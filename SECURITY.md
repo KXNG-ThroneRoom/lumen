@@ -1,12 +1,31 @@
 # Lumen Security and Threat Model
 
-Version: v0.5-local-demo
+Last reviewed: 2026-12-23
 
 ## Scope
 
-This document covers MVP v0.5 local deterministic demo operation.
+This document covers local operation of the controlled demo path and the real-article path.
 
-The MVP is not a hosted production service. It has no user accounts, no telemetry, no paid API dependency, no live ingestion, and no blockchain anchoring.
+Lumen is not a hosted production service. It has no user accounts, no telemetry, and no blockchain anchoring. The controlled demo path makes no network or model calls. The real-article path does both, as described next.
+
+## Real-Article Path
+
+Fetching a user-supplied URL (`apps/api/app/fetch/`):
+
+- only public addresses are allowed, and the connection is pinned to the address that was checked;
+- every redirect is checked again, and the address requested is exactly the one that was checked;
+- size, time, redirect, and DNS lookup limits apply;
+- robots.txt is honored, and paywalls, logins, and bot blocks are not bypassed.
+
+Model calls (`apps/api/app/llm/`):
+
+- claim extraction sends the article text to Anthropic, using credentials from the server's environment;
+- article text is untrusted and may contain instructions aimed at the model. The model has no tools and can only propose claims, and code rejects any claim whose quote is not in the article. This limits prompt injection but does not rule it out;
+- prompt and article text are not written to logs. Successful calls, including the model's output, are kept in the local store so they can be replayed.
+
+Stored data: original pages, extracted text, and model outputs are kept in the local data directory, which git ignores.
+
+The API has no authentication. Anyone who can reach it can make it fetch pages and spend model credits, so keep it bound to your own machine. `docker-compose.yml` publishes both ports on `127.0.0.1` only. The web app forwards `/api/*` to the API, so `npm run dev` and `npm run start` also listen on `127.0.0.1` only.
 
 ## Assets
 
@@ -30,7 +49,8 @@ MVP threats include:
 - introducing hidden scoring rules;
 - adding undisclosed network calls;
 - leaking local user-supplied text;
-- prompt or text injection affecting future model-backed components;
+- prompt or text injection affecting model-assisted claim extraction;
+- a submitted URL being used to reach private or internal addresses;
 - dependency compromise;
 - interface wording that creates false legitimacy;
 - malicious contributions that weaken limitation disclosures.
@@ -39,9 +59,8 @@ MVP threats include:
 
 Required controls:
 
-- deterministic local processing;
-- no paid APIs;
-- no LLM calls in the default local demo path;
+- deterministic local processing, with no paid APIs or LLM calls, on the controlled demo path;
+- guarded fetching and recorded model calls on the real-article path;
 - no telemetry;
 - no secrets in repo;
 - local audit-trace primitive;

@@ -28,18 +28,27 @@ If your change affects a public output, confidence scoring, limitation disclosur
 
 ## Current scope boundary
 
-The current v0.6 demo is local, deterministic, fixture-backed, manually bounded, and limited. The public UI is a simplified claim story with Story, Evidence, Why uncertain, and Audit tabs. Manual/local submissions are assertion containers for inspection, not proof that an article, excerpt, source label, or URL-looking string is true.
+`docs/PLAN.md` sets the scope. Two paths exist, with different rules.
 
-Do not add or imply:
+**Controlled demo path** (`/sample`, `/analyze`, `/ingest/manual`, `/audit/verify`, and the home page). It stays local, deterministic, and fixture-backed or manual-only: no network calls and no model calls. Manual/local submissions are assertion containers for inspection, not proof that an article, excerpt, source label, or URL-looking string is true. A `source_url` supplied with manual text is metadata and is never fetched.
 
-- live ingestion, crawling, RSS polling, or URL fetching;
-- treating `source_url` or any URL-looking field as a fetched source rather than metadata supplied with the input;
-- paid APIs, secrets, telemetry, or hidden network calls;
-- LLM calls in the default local demo path;
-- production claim extraction, live retrieval, or global source coverage;
+**Real-article path** (`/ingest/url`, `/documents/...`, `/ledger/verify`, and the `/inspect` page). Network fetching and model calls are allowed here, under `CONSTITUTION.md` Article XVII:
+
+- every fetch goes through the guard in `apps/api/app/fetch/`, honors robots.txt, and never works around a paywall, login, or bot block;
+- models only propose; code accepts, rejects, scores, and labels;
+- every accepted claim quotes exact text from its source;
+- every model call is recorded in the ledger;
+- tests run offline, with a fake model client and no real network.
+
+On either path, do not add or imply:
+
+- crawling, RSS polling, or bulk collection;
+- secrets in the repository, telemetry, or hidden network calls;
+- a feature that only works with a paid key, unless the gap is disclosed in `LIMITATIONS.md` as claim extraction is today;
+- evidence checking, complete coverage, or accuracy the code does not have;
 - article-level truth labels or final authority language;
 - propaganda-detection, deception-proof, or perfect-neutrality claims;
-- blockchain anchoring, accounts, personalization, or database complexity unless explicitly scoped later.
+- blockchain anchoring, accounts, or personalization unless explicitly scoped later.
 
 Use controlled fixtures, controlled manual/local input, and explicit limitation labels. If a capability is partial, fixture-backed, stubbed, manual-only, or deferred, say so close to the output. Do not describe legacy internal components as the current public UI.
 
@@ -51,7 +60,8 @@ Allowed framing:
 - "Confidence explains the documented rule path for available inputs."
 - "The demo uses controlled fixtures."
 - "Manual/local input is an assertion container, not verified truth."
-- "A source URL is metadata unless a later scoped capability explicitly fetches and preserves it."
+- "A source URL supplied with manual text is metadata. Only a URL submitted for ingestion is fetched and preserved."
+- "Claims were proposed by a model, quoted exactly, and have not been checked against evidence."
 - "Audit trails record method traceability."
 - "Contradictions are exposed, not automatically resolved."
 
@@ -122,9 +132,9 @@ A contribution is not ready for review unless it answers:
 - Which limitations remain visible to users?
 - Which governance/scoring/audit rules are affected?
 - Which tests or verification commands were run?
-- Does the change preserve controlled-fixture boundaries?
-- Does the change preserve v0.6 controlled manual/local input boundaries and avoid implying URL fetch, live ingestion, or source authentication?
-- Does the change avoid hidden scoring, hidden weighting, telemetry, secrets, paid APIs, and fake capability claims?
+- Does the controlled demo path stay free of network and model calls?
+- Does any new fetch use the guard, and is any new model call recorded and limited to proposing?
+- Does the change avoid hidden scoring, hidden weighting, telemetry, secrets, and fake capability claims?
 - Does the change avoid overwriting, deleting, or mutating original evidence without explicit review?
 
 ## Challenge and review path

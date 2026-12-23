@@ -1,8 +1,8 @@
 # Lumen Web
 
-Static Next.js interface for the current Lumen controlled local demo, with a small v0.6 local/manual-only boundary note.
+Next.js interface for Lumen. The home page is the controlled local demo, with a small v0.6 local/manual-only boundary note. The `/inspect` page reads real articles and is described further down.
 
-The public UI is intentionally simple: a black-and-white tabbed claim story that helps a reader understand one controlled fixture dispute without pretending to decide reality. It uses local sample data only. v0.6 is local/manual only: any manual input is an assertion container, not a fact. It does not read live news, call paid APIs, call LLMs, produce final verdicts, or replace human judgment.
+The home page is intentionally simple: a black-and-white tabbed claim story that helps a reader understand one controlled fixture dispute without pretending to decide reality. It uses local sample data only. v0.6 is local/manual only: any manual input is an assertion container, not a fact. It does not read live news, call paid APIs, call LLMs, produce final verdicts, or replace human judgment.
 
 ## Current public demo surface
 
@@ -45,7 +45,9 @@ Open the local Next.js URL printed by the dev server, usually `http://localhost:
 
 ## Inspect a real article
 
-The `/inspect` page takes a public news article link, asks the local Lumen API to fetch and read it, and shows the article details, the extracted text, and every step Lumen recorded. Claim extraction is not built yet, so the Claims section is an honest empty state. Nothing in the article is checked.
+The `/inspect` page takes a public news article link, asks the local Lumen API to fetch and read it, and shows the article details and every step Lumen recorded. It does not show the full article text; it links to the source instead. The Claims section lists claims a language model proposed, each with an exact quote from the article. No claim is checked against evidence yet.
+
+Extracting claims needs Anthropic credentials on the API server, sends the article text to Anthropic, and may cost money. Reading an article does not.
 
 1. Start the API from the repository root (port 8000):
 

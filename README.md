@@ -32,16 +32,23 @@ The full plan is in `docs/PLAN.md`.
 
 ## Current status
 
-The code today is still the v0.6 local fixture demo. The real pipeline is under construction per `docs/PLAN.md`.
+Two paths exist side by side. The real pipeline is partly built, per `docs/PLAN.md`.
 
-What exists today:
+**Real articles (the `/inspect` page).** Works today, on your own machine:
 
-- A FastAPI backend with deterministic local primitives.
-- A Next.js web UI with four tabs (Story, Evidence, Why uncertain, Audit) showing one fixture-backed claim story: "When does the regulation start?"
-- Controlled manual text input. Submitted text, source labels, and URLs are treated as user assertions, not facts. URLs are stored as metadata only and are not fetched.
+- Give it a public article URL. Lumen fetches the page behind a safety guard, honors robots.txt, extracts the text, and stores the original page unmodified.
+- A language model then proposes claims. Code accepts a claim only if its quote is found in the article, and rejected proposals are kept and counted.
+- Every step and every model call is recorded in a persistent, tamper-evident ledger.
+- No claim is checked against evidence yet. Every claim is shown as "unchecked", with no confidence band.
+- Claim extraction currently needs Anthropic credentials and sends the article text to Anthropic. The local-model option promised above is not built yet. Fetching and reading an article needs no model.
+
+**Controlled demo (the home page).** Local, deterministic, no network or model calls:
+
+- Four tabs (Story, Evidence, Why uncertain, Audit) showing one fixture-backed claim story: "When does the regulation start?"
+- Controlled manual text input through the API. Submitted text, source labels, and URLs are treated as user assertions, not facts. A URL supplied with manual text is stored as metadata only and is not fetched.
 - Deterministic confidence rules with visible reasons, a local hash-chained audit trace, and visible limitations.
 
-What does not exist yet: URL fetching, screenshot input, model-assisted extraction, evidence search, the phone app, or a hosted service.
+What does not exist yet: evidence search, source-independence checks and confidence bands on real articles, screenshot and share input, a local-model client, published error rates, the phone app, or a hosted service.
 
 ## What Lumen is not
 
@@ -73,7 +80,14 @@ GET  http://localhost:8000/health
 GET  http://localhost:8000/sample
 POST http://localhost:8000/analyze
 GET  http://localhost:8000/audit/verify
+POST http://localhost:8000/ingest/url
+GET  http://localhost:8000/documents/{document_id}
+POST http://localhost:8000/documents/{document_id}/claims
+GET  http://localhost:8000/documents/{document_id}/claims
+GET  http://localhost:8000/ledger/verify
 ```
+
+`POST /documents/{document_id}/claims` makes paid model calls unless the same calls are already recorded. The model defaults to `claude-haiku-5-5`; set `LUMEN_MODEL` to change it.
 
 The response contract is documented in `docs/architecture/API_CONTRACT.md`.
 
@@ -85,7 +99,7 @@ npm install
 npm run dev
 ```
 
-Open the URL printed by the dev server, usually `http://localhost:3000`. You should see the four-tab claim story with a visible local-only limitation note.
+Open the URL printed by the dev server, usually `http://localhost:3000`. You should see the four-tab claim story with a visible local-only limitation note. With the API running on port 8000, open `/inspect` to try a real article.
 
 ### Optional Docker Compose
 

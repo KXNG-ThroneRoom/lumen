@@ -65,7 +65,7 @@ class ExtractionStats(BaseModel):
 class ExtractionRun(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    run_id: str  # "run-" + first 16 hex of sha256(document_id, text_sha256, prompt sha, model)
+    run_id: str
     document_id: str
     text_sha256: str
     method: str = "model_assisted"

@@ -6,7 +6,9 @@ Every stage is bound by `CONSTITUTION.md`: no verdicts, uncertainty as a first-c
 
 ## Where we are
 
-The code today is the v0.6 local fixture demo. Older v0.x scope documents (v0.4 to v0.6 scopes, MVP phases, launch checklists, deferred-work lists) are being moved to `docs/archive/` for history. They no longer set current scope.
+Lumen can fetch a real public article, store it, and extract claims with exact quotes using a model. It does not yet look for evidence, check source independence, or score claims from real articles. The v0.6 controlled demo still runs alongside. `CHANGELOG.md` records what shipped and when.
+
+Older v0.x scope documents (v0.4 to v0.6 scopes, MVP phases, launch checklists, deferred-work lists) are in `docs/archive/` for history. They no longer set current scope.
 
 ## MVP
 

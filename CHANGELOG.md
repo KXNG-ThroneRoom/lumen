@@ -2,6 +2,25 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-23 — Extraction run IDs, local-only access and documentation catch-up
+
+- **Fixed: reruns could return an old result.** An extraction run's ID ignored the effort setting and Lumen's own acceptance rules, so changing either and running again returned the earlier stored run. The ID is now a fingerprint of the run's content: the claims, rejections, prompt, model, and each call's settings and output. A different result always gets its own record.
+- **Fixed: reused runs reported old model calls as new.** A repeated run now marks its calls as replayed, so evaluation reports no longer count them as fresh.
+- **Fixed: the app was reachable from the local network.** Docker Compose published both ports to every network interface, and `npm run dev` and `npm run start` listened on all of them while forwarding `/api/*` to the API, which has no login. All of them now accept connections from your own machine only.
+- **Existing records are untouched.** Runs stored before this change keep their old IDs. Repeating one stores it once more under a new ID.
+- **Documentation corrected.** The README, limitations, contributing guide, security notes, API contract and package READMEs now describe URL fetching and model-assisted extraction, which already existed in the code. They also state that claim extraction currently needs Anthropic credentials and sends article text to Anthropic.
+
+## 2026-12-23 — Day 2: claims with exact quotes
+
+- **Claim extraction** (`apps/api/app/claims/`): a model proposes claims and code decides which to accept. A claim is rejected if its quote is not in the article, runs over one sentence, uses a number the article does not, or drops who said it. Rejections are kept and counted.
+- **Recorded model calls** (`apps/api/app/llm/`): each call is stored with its prompt hash, model, settings and output hash, and replays without a second charge. Failed calls are logged too.
+- **Evaluation harness** (`evals/claims/`, `scripts/eval_claims.py`): eight synthetic articles, labeled by one person. An early signal, not a benchmark.
+- **Inspect page:** lists claims with their quotes, all marked unchecked.
+- **Full article text is no longer returned** by `POST /ingest/url`, only details and a hash.
+- **Safer fetching:** the address checked is exactly the address requested, and slow DNS lookups now time out.
+- **New endpoints:** `POST` and `GET /documents/{id}/claims`.
+- **Known gaps:** no claim is checked against evidence; whether a restatement is faithful to its quote is not measured; there is no local-model client yet.
+
 ## 2026-12-09 — Day 1: real articles in, stored and audited
 
 - **Guarded fetching** (`apps/api/app/fetch/`): user-supplied URLs pass a safety guard (public addresses only, connection pinned to the checked address, every redirect re-checked, size and time caps) and the site's robots.txt is honored. Lumen identifies itself honestly and does not bypass paywalls or logins.
