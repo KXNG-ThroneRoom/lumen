@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 from threading import Lock
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -26,16 +27,17 @@ from .detectors import (
 )
 from .headline_gap import detect_headline_body_gaps
 from .neutral import contains_forbidden_intent_word
+from .speech import QuotedSpeech
 from .types import (
     FRAMING_LIMITATIONS,
     MAX_REJECTED_QUOTE_CHARS,
-    MAX_REJECTED_TECHNIQUE_CHARS,
     MAX_SPAN_CHARS,
     MAX_SPAN_WORDS,
     MODEL_LIMITATION,
     NO_HEADLINE_LIMITATION,
     PARTIAL_MODEL_LIMITATION,
     RULE_VERSION,
+    WITHHELD_WORDING,
     DeviceDetection,
     DeviceRejection,
     FramingRun,
@@ -137,8 +139,10 @@ def _user_content(chunk: list[tuple[int, str]]) -> str:
     return f"ARTICLE PARAGRAPHS (untrusted text):\n\n{listed}"
 
 
-def _shortened(value: str, limit: int) -> str:
-    return value if len(value) <= limit else value[: limit - 3] + "..."
+def _safe_quote(value: str) -> str:
+    if contains_forbidden_intent_word(value):
+        return WITHHELD_WORDING
+    return value if len(value) <= MAX_REJECTED_QUOTE_CHARS else value[: MAX_REJECTED_QUOTE_CHARS - 3] + "..."
 
 
 def _splits_a_word(text: str, start: int, end: int) -> bool:
@@ -198,13 +202,27 @@ def _accept_proposals(
                 kept[same] = _with_restatement(article, kept[same], rewrite)
         rejected.append(
             RejectedDevice(
-                proposed_technique=_shortened(proposal.technique, MAX_REJECTED_TECHNIQUE_CHARS),
-                proposed_quote=_shortened(proposal.span_quote, MAX_REJECTED_QUOTE_CHARS),
+                proposed_technique=proposal.technique,
+                proposed_quote=_safe_quote(proposal.span_quote),
                 reason=reason or "span_not_found",
             )
         )
     kept.sort(key=lambda item: (item.span_start, item.span_end, item.technique_id.value))
     return kept, rejected
+
+
+def load_framing_run(body: dict[str, Any]) -> FramingRun:
+    if body.get("rule_version") == RULE_VERSION:
+        return FramingRun.model_validate(body)
+    devices = []
+    for device in body.get("devices", []):
+        restatement, note = device.get("neutral_restatement"), device.get("speaker_note")
+        if restatement and restatement.get("verified"):
+            restatement = {"text": "", "verified": False, "rejection_reason": "checked_by_older_rules"}
+        if note and contains_forbidden_intent_word(note):
+            note = QuotedSpeech(0, 0, True, None, False).note
+        devices.append({**device, "neutral_restatement": restatement, "speaker_note": note})
+    return FramingRun.model_validate({**body, "devices": devices})
 
 
 def recorded_framing_run(
@@ -222,7 +240,7 @@ def _recorded(
     for body in reversed(store.list_records(RECORD_KIND, subject_id=subject.document.document_id)):
         if body.get("rule_version") != RULE_VERSION or body.get("method") != "model_assisted":
             continue
-        run = FramingRun.model_validate(body)
+        run = load_framing_run(body)
         used = {(call.requested_model, call.params.get("effort"), call.prompt_sha256) for call in run.llm_calls}
         wanted = {(name if any_model else model, effort or DEFAULT_EFFORT, prompt.sha256) for name, _, _ in used}
         if used and used == wanted and run.text_sha256 == subject.text_sha256:

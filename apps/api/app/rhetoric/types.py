@@ -2,21 +2,24 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from ..llm.types import Effort, LLMCallRecord
-from .neutral import require_no_intent_words
+from .neutral import contains_forbidden_intent_word, require_no_intent_words
 
 ANALYSIS_LABEL = "analysis, not fact"
 RESTATEMENT_LABEL = "illustrative neutral restatement"
-RULE_VERSION = "lumen.framing.v0.1"
+RULE_VERSION = "lumen.framing.v0.2"
 MAX_SPAN_WORDS = 50
 MAX_SPAN_CHARS = 360
 MAX_GAP_SPAN_CHARS = 240
 MAX_REJECTED_QUOTE_CHARS = 300
 MAX_REJECTED_TECHNIQUE_CHARS = 100
+WITHHELD_SPAN = "[withheld: ungrounded span]"
+WITHHELD_TECHNIQUE = "[withheld: unknown technique]"
+WITHHELD_WORDING = "[withheld: blocked wording]"
 
 AnalysisLabel = Literal["analysis, not fact"]
 FramingMethod = Literal["deterministic_rule", "model_assisted"]
@@ -134,10 +137,37 @@ class DeviceDetection(_Strict):
         return self
 
 
+_KNOWN_TECHNIQUES = frozenset(item.value for item in TechniqueId)
+_PLACEHOLDERS = frozenset({WITHHELD_SPAN, WITHHELD_TECHNIQUE, WITHHELD_WORDING})
+_WITHHELD_BY_REASON = {
+    "span_not_found": WITHHELD_SPAN,
+    "unknown_technique": WITHHELD_TECHNIQUE,
+    "forbidden_intent_word": WITHHELD_WORDING,
+}
+
+
 class RejectedDevice(_Strict):
     proposed_technique: str = Field(max_length=MAX_REJECTED_TECHNIQUE_CHARS)
     proposed_quote: str = Field(max_length=MAX_REJECTED_QUOTE_CHARS)
     reason: DeviceRejection
+
+    @model_validator(mode="before")
+    @classmethod
+    def _withhold_unchecked_text(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        technique, quote = data.get("proposed_technique"), data.get("proposed_quote")
+        if not isinstance(technique, str) or not isinstance(quote, str):
+            return data
+        withheld = _WITHHELD_BY_REASON.get(str(data.get("reason")))
+        shown = technique.strip().casefold()
+        if technique in _PLACEHOLDERS:
+            shown = technique
+        elif shown not in _KNOWN_TECHNIQUES or data.get("reason") == "unknown_technique":
+            shown = WITHHELD_WORDING if contains_forbidden_intent_word(technique) else WITHHELD_TECHNIQUE
+        if contains_forbidden_intent_word(quote):
+            withheld = withheld or WITHHELD_WORDING
+        return {**data, "proposed_technique": shown, "proposed_quote": withheld or quote}
 
 
 class HeadlineBodyGap(_Strict):

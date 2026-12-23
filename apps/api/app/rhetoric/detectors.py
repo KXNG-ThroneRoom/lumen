@@ -10,12 +10,12 @@ from hashlib import sha256
 
 from ..audit import canonical_json
 from ..claims.extract import reads_as_reported_speech
-from ..claims.grounding import FUNCTION_WORDS, SourceVocabulary, unsupported_names
+from ..claims.grounding import FUNCTION_WORDS
 from ..claims.matching import locate_quote, paragraph_spans, sentence_spans
 from ..claims.signals import has_anonymous_attribution, lacks_denominator, quantified_change_span, unnamed_source_span
 from ..claims.types import ClaimKind
-from ..evidence.language import read
 from .neutral import contains_forbidden_intent_word
+from .restatement import meaning_problem
 from .speech import QuotedSpeech, quoted_speech
 from .types import (
     MAX_SPAN_CHARS,
@@ -194,13 +194,6 @@ _EVALUATIVE = re.compile(
     r"so-called)\b",
     re.I,
 )
-_NEGATION = re.compile(r"\b(?:not|no|never|none|nobody|nothing|neither|nor|without|cannot|denie[sd]|deny)\b|n['’]t\b", re.I)
-_LARGE_NUMBERS = re.compile(
-    r"\b(?:dozens?|hundreds?|thousands?|millions?|billions?|trillions?|half|halves|halved|doubled?|doubles|tripled?|triples|"
-    r"twice|thirds?|quarters?|majority|most)\b",
-    re.I,
-)
-_DIGITS = re.compile(r"\d+")
 _WORD = re.compile(r"[^\W_]+(?:['’ʼ][^\W_]+)*")
 
 
@@ -390,15 +383,6 @@ def token_count(span: str) -> int:
     return len(_WORD.findall(span))
 
 
-def _figures(text: str) -> set[tuple[str, str]]:
-    reading = read(text)
-    return {
-        *(item.figure for item in reading.quantities),
-        *((item.unit, item.value) for item in reading.dates),
-        *(("word", match.group().casefold()) for match in _LARGE_NUMBERS.finditer(text)),
-    }
-
-
 def _restatement_problem(original: str, paragraph: str, rewrite: str) -> str | None:
     if not rewrite:
         return "empty"
@@ -408,12 +392,9 @@ def _restatement_problem(original: str, paragraph: str, rewrite: str) -> str | N
         return "forbidden_intent_word"
     if _EVALUATIVE.search(rewrite):
         return "loaded_wording"
-    if set(_DIGITS.findall(rewrite)) - set(_DIGITS.findall(original)) or _figures(rewrite) != _figures(original):
-        return "number_changed"
-    if unsupported_names(rewrite, SourceVocabulary.from_text(f"{original}\n{paragraph}")):
-        return "unsupported_name"
-    if bool(_NEGATION.search(rewrite)) != bool(_NEGATION.search(original)):
-        return "negation_changed"
+    problem = meaning_problem(original, paragraph, rewrite)
+    if problem is not None:
+        return problem
     if rewrite.casefold() == " ".join(original.split()).casefold():
         return "unchanged"
     return None

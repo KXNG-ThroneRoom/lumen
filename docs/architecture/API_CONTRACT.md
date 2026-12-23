@@ -487,22 +487,35 @@ Response, a `FramingRun`:
 | --- | --- |
 | `run_id`, `document_id`, `text_sha256`, `created_at` | `run_id` is `framing-` plus 16 hex characters, a fingerprint of the content. |
 | `analysis_label`, `affects_claim_scoring` | Always `"analysis, not fact"` and `false`. |
-| `rule_version` | `lumen.framing.v0.1`. |
+| `rule_version` | `lumen.framing.v0.2`. A run stored under older rules is never replayed. Reading one back hides its restatements, with the reason `checked_by_older_rules`. |
 | `method`, `deterministic`, `model`, `prompt_id`, `prompt_version`, `llm_calls` | How the run was made. |
 | `headline_gaps[]` | Described below. Empty if the document has no stored title; `limitations` then says so. |
 | `devices[]` | Described below. |
-| `rejected[]` | Model proposals that code refused: `proposed_technique`, `proposed_quote` (at most 300 characters), `reason`. |
+| `rejected[]` | Model proposals that code refused: `proposed_technique`, `proposed_quote` (at most 300 characters), `reason`. Unchecked text is replaced by a placeholder, described below. |
 | `limitations` | Always present. |
 
 **Headline gaps.** Found by fixed rules, never by a model. Each has `gap_id`, `gap_type`, `headline_span`, `body_span`, a fixed `explanation` and `analysis_label`. Spans are exact and at most 240 characters. `body_span` is null when no related sentence was found.
 
 | `gap_type` | When |
 | --- | --- |
-| `number_mismatch` | A number, percentage, amount of money or year in the headline is not in the text. Rounding, unit conversion and number words are allowed for. |
+| `number_mismatch` | A number, percentage, amount of money or year in the headline is not in the text. See "Matching figures" below. |
 | `attribution_shift` | The headline states something directly, but a matching sentence credits it to unnamed sources, marks it as reported or alleged, or credits it to a speaker from an opposing side. Not reported if the text also states it plainly. |
 | `question_headline` | The headline is a yes/no, "why" or "what if" question, or a statement with a question mark, and no sentence in the first paragraph answers it directly. |
 | `conditional_omission` | The headline states an outcome, but a matching sentence makes it conditional ("if approved", "could", "might", "would require", "pending"). Not reported if the text also states it without a condition. |
 | `entity_absent_from_body` | A name in the headline is not in the text. In headlines that capitalize every word, only acronyms are checked. |
+
+**Matching figures.** Figures are compared after reading both texts the same way:
+
+- Percentages: `20%`, `20 percent`, `20 per cent` and `20 pct`. Percentage points are a separate unit.
+- Money: `$5 million`, `US$5 million`, `USD 5 million`, `5 million USD` and `5 million dollars` are the same. Pounds and euros work the same way with their sign, `GBP` or `EUR`. Nothing is converted between currencies. `C$`, `A$` and other dollar signs are read as a bare number, so a different currency is not noticed.
+- Scale: `thousand`, `million`, `billion` (or `bn`) and `trillion`. `40k` means 40,000, except in `401k`. `m` means million only after a currency sign, as in `$5m`.
+- Number words from two up, "a hundred" to "a billion", and "half" for 50%.
+- Rounding to the precision the headline shows, and conversion between common units of length, weight and time.
+- Bounds: "more than 20" matches a figure up to 25% above 20.
+
+A bare number matches the same number with any unit. Fractions other than "half", ratios written as words, and figures spread over several sentences are not matched and can be reported wrongly. `headline_span` always shows the figure as the headline writes it.
+
+**Opposing sides.** A speaker's party is compared with parties named in the statement or headline. Forms of one party count as the same: "Labour", "Labor" and "Labour Party"; "Green", "Greens" and "Green Party"; "Democratic" and "Democrats"; "Tory" and "Conservatives". "Green" as a surname is skipped.
 
 **Devices.** Each quotes the article exactly.
 
@@ -510,7 +523,7 @@ Response, a `FramingRun`:
 | --- | --- |
 | `detection_id`, `technique_id`, `family` | One of 26 fixed techniques, listed below. |
 | `span_quote`, `span_start`, `span_end`, `paragraph_index` | The exact text and where it is, computed by code. |
-| `device_scope` | `article_device` for the article's own wording. `attributed_device` for words inside quotation marks that the article credits to someone. Code decides this, not the model. |
+| `device_scope` | `article_device` for the article's own wording. `attributed_device` for words inside quotation marks that the article credits to someone: with a reporting verb, a possessive (`Smith's "reckless plan"`) or a phrase such as "in the view of Republicans". Code decides this, not the model. |
 | `speaker_note` | Whose words they are, for quoted speech. Also set when speech is reported without quotation marks. |
 | `mechanism_explanation` | One fixed sentence pair per technique. Never written by a model. |
 | `detection_method` | `deterministic_rule` or `model_assisted`. |
@@ -539,9 +552,35 @@ The first six families hold 23 persuasion techniques based on SemEval-2023 Task 
 | `missing_required_cue` | The span lacks wording the technique needs, such as "or" for `false_dilemma`. |
 | `duplicate_span` | It overlaps a device of the same technique. If its restatement passes the checks for the device already listed, that device keeps it. |
 
-No generated text may accuse anyone of an intent or character flaw. The blocked words are in `apps/api/app/rhetoric/neutral.py`, and the schema refuses any explanation, note or restatement that contains one. Words quoted from the article are not filtered.
+No generated text may accuse anyone of an intent or character flaw. The blocked words are in `apps/api/app/rhetoric/neutral.py`, and the schema refuses any explanation, note or restatement that contains one. Words are compared after folding lookalike letters from other alphabets, accents and invisible characters, and with hyphens both kept and removed. Words quoted from the article in `devices` are not filtered.
 
-**Restatement checks.** A restatement is shown only if it keeps every figure and adds none, adds no name that the span or its paragraph lacks, keeps any negation, is 0.4 to 1.5 times the length of the span, and has no judging or blocked words. The reasons are `empty`, `length_out_of_range`, `forbidden_intent_word`, `loaded_wording`, `number_changed`, `unsupported_name`, `negation_changed` and `unchanged`.
+**Refused text is not repeated.** In `rejected`, text that code has not confirmed is replaced before the run is stored:
+
+| Placeholder | When |
+| --- | --- |
+| `[withheld: ungrounded span]` | The quote of a `span_not_found` proposal. |
+| `[withheld: unknown technique]` | The technique and quote of an `unknown_technique` proposal. |
+| `[withheld: blocked wording]` | The quote of a `forbidden_intent_word` proposal, and any other quote or technique that contains a blocked word. |
+
+The model's full reply stays in the local `llm_call` record, which replay needs. No framing response returns it.
+
+**Restatement checks.** A restatement is shown only if it passes every check. The first failure is given as `rejection_reason`:
+
+| `rejection_reason` | When |
+| --- | --- |
+| `empty`, `unchanged` | No text, or the same text as the span. |
+| `length_out_of_range` | Not 0.4 to 1.5 times the length of the span. |
+| `forbidden_intent_word`, `loaded_wording` | A blocked or judging word. |
+| `number_changed` | A figure is added, dropped or changed, or moves to a different role ("from", "to"), period or noun. |
+| `number_order_changed` | The figures come in a different order. |
+| `unsupported_name`, `name_changed` | A name that neither the span nor its paragraph has, or a name from the paragraph that replaces one in the span. |
+| `name_order_changed` | The names come in a different order. |
+| `negation_changed` | A different number of negations, or a negation attached to a different word. "Failed to" and "refused to" count. |
+| `condition_dropped` | Fewer words such as "if", "pending", "proposed", "would", "may" or "allegedly", or one of them moved to a different statement. |
+| `direction_changed` | A word with an opposite (raised and lowered, approved and rejected, won and lost, more and less, before and after) is swapped, added, dropped or reordered. |
+| `unsupported_word` | A word that is not in the span, its paragraph or a short list of plain words in `apps/api/app/rhetoric/restatement.py`. New limiting words such as "only", "all" or "because" also count. |
+
+These checks prefer refusing a fair restatement to showing a wrong one. A passive rewrite that reorders names is refused, for example.
 
 **Records and replay.** The run is stored as a `framing_run` record with a `framing_analyzed` ledger event that references it and every model call. Repeating an identical run returns the stored one and adds no event. A missing event from an interrupted run is added next time. A recorded run for the same text, prompt, model and effort is returned without opening the model client. If `model` is not given and no provider is available, the newest recorded model run is returned, and its `model` field names the model that made it.
 

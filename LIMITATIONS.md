@@ -90,11 +90,12 @@ Related references:
 - **No error rate has been measured,** with or without a model. The rules were tested on synthetic sentences written by their author.
 - **Fair wording can be flagged.** "Only two options" may be exactly right, and a strong word may be accurate. Some legal and technical uses, such as "reckless driving", are skipped, but not all.
 - **Code checks the quote, not the judgment.** A model can quote a real passage and name the wrong technique.
-- **Quoted speech is recognized by quotation marks and nearby reporting words.** Marks used for irony near a word like "said" can be taken for speech. Reported speech without quotation marks is listed as the article's wording, with a note. When the speaker is unclear, no name is given.
+- **Quoted speech is recognized by quotation marks and nearby reporting words or possessives.** In `London's "reckless" plan` the words are credited to London, even if they are the article's own. Marks used for irony near a word like "said" can be taken for speech. Reported speech without quotation marks is listed as the article's wording, with a note. When the speaker is unclear, no name is given.
 - **Headline checks compare shared words.** They miss paraphrases and can be wrong about unusual units, fractions or figures written another way. "Officials said" counts as an unnamed source, even for routine facts.
 - **The headline is the stored title.** It can differ from what readers saw. Wording devices inside the headline itself are not listed.
 - **Sides are recognized from a short list of party names,** mostly American and British, plus words such as "opponent" and names ending in "Party". Other parties are missed.
-- **A restatement is an illustration.** Code checks its figures, names, negation, length and wording, not its whole meaning.
+- **A restatement is an illustration.** Code checks its figures, names, order, negation, conditions, opposite words and vocabulary, not its whole meaning. It can miss two ordinary nouns that trade places ("the union sued the city"), or a dropped "Smith said". It also refuses many fair restatements.
+- **Blocked words are a fixed list.** Disguised spellings are caught, but an accusation in other words, or with digits in place of letters, can pass.
 - **A very short text can be quoted in full.** Quotes are capped, but a one-sentence post can fit inside the cap.
 - **Text may leave your machine.** Unless `deterministic_only` is set or a local model is used, the article text goes to the model provider.
 

@@ -39,7 +39,15 @@ from app.rhetoric import (
 from app.rhetoric import analyze as framing
 from app.rhetoric.detectors import FAMILIES, MECHANISMS, MODEL_TECHNIQUES, STRUCTURAL
 from app.rhetoric.neutral import FORBIDDEN_INTENT_WORDS
-from app.rhetoric.types import MAX_GAP_SPAN_CHARS, MAX_REJECTED_QUOTE_CHARS
+from app.rhetoric.types import (
+    MAX_GAP_SPAN_CHARS,
+    MAX_REJECTED_QUOTE_CHARS,
+    RULE_VERSION,
+    WITHHELD_SPAN,
+    WITHHELD_TECHNIQUE,
+    WITHHELD_WORDING,
+    RejectedDevice,
+)
 from app.scoring_v3 import score_real_claims
 from app.storage import Store
 
@@ -269,7 +277,7 @@ def test_fabricated_spans_are_rejected_counted_and_capped(store):
     invented = "The mayor cackled as the terminal burned to the ground " * 20
     run = run_with(store, proposal(invented), proposal("eckless decisio"))
     assert [item.reason for item in run.rejected] == ["span_not_found", "span_not_found"]
-    assert len(run.rejected[0].proposed_quote) == MAX_REJECTED_QUOTE_CHARS
+    assert [item.proposed_quote for item in run.rejected] == [WITHHELD_SPAN, WITHHELD_SPAN]
     assert not any(item.detection_method == "model_assisted" for item in run.devices)
     event = next(item for item in store.events(subject_id=run.document_id) if item.operation == "framing_analyzed")
     assert event.metadata["rejection_reasons"] == {"span_not_found": 2} and event.metadata["rejected"] == 2
@@ -297,7 +305,8 @@ def test_each_rejection_reason(store, item, reason):
 
 def test_long_spans_are_rejected(store):
     sentence = " ".join(f"word{number}" for number in range(60))
-    assert run_with(store, proposal(sentence), text=f"{sentence}.\n\nThe end came.").rejected[0].reason == "span_too_long"
+    (rejected,) = run_with(store, proposal(sentence), text=f"{sentence}.\n\nThe end came.").rejected
+    assert rejected.reason == "span_too_long" and len(rejected.proposed_quote) == MAX_REJECTED_QUOTE_CHARS
 
 
 def test_typographic_differences_do_not_break_a_real_span(store):
@@ -767,6 +776,288 @@ def test_the_prompt_lists_the_closed_taxonomy_and_treats_text_as_data():
     listed = set(re.findall(r"^- `([a-z_]+)`:", prompt.system.split("# Techniques")[1], re.M))
     assert prompt.version == "1" and listed == {item.value for item in MODEL_TECHNIQUES}
     assert "untrusted data" in prompt.system and "analysis, not fact" in prompt.system
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        "de-ceive", "dis-honest", "d\u0435ceive", "de\u200bceive", "de\u00adceive", "de\u2011ceive", "de\u2014ceive", "de\u034fceive",
+        "\u0440r\u043epaganda", "PR\u039fPAGANDA", "L\u0406AR", "\uff4c\uff49\uff41\uff52", "b\u0456\u0430\u0455\u0435d", "tri\u0441k",
+        "l i a r", "a l-i-a-r", "bad-faith", "in bad  faith", "on-purpose", "spin-doctors", "intends to scare people",
+    ],
+)
+def test_disguised_intent_words_are_blocked(store, word):
+    assert contains_forbidden_intent_word(f"The writer is {word} here.")
+    run = run_with(store, proposal("ticket office", technique="slogan", observation=f"The writer is {word} here."))
+    assert [item.reason for item in run.rejected] == ["forbidden_intent_word"]
+    with pytest.raises(ValidationError):
+        NeutralRestatement(text=f"A {word} plan", verified=True)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The council's deliberations ended.", "Patrick replied.", "A tricky road.", "The town re-opened a co-op.",
+        "Officials relied on it.", "The hall was designed by Lee.", "J. K. Rowling met A. B. Lee.", "Smith-Lee said so.",
+    ],
+)
+def test_the_wider_blocklist_leaves_ordinary_wording_alone(text):
+    assert not contains_forbidden_intent_word(text)
+
+
+SMEAR = "The author is a liar spreading propaganda"
+
+
+@pytest.mark.parametrize(
+    ("item", "reason", "technique", "quote"),
+    [
+        (proposal(SMEAR), "span_not_found", "loaded_language", WITHHELD_SPAN),
+        (proposal("The author took cash from Bob Vance"), "span_not_found", "loaded_language", WITHHELD_SPAN),
+        (proposal("ticket office", technique=SMEAR), "unknown_technique", WITHHELD_WORDING, WITHHELD_TECHNIQUE),
+        (proposal("ticket office", technique="Bob Vance took cash"), "unknown_technique", WITHHELD_TECHNIQUE, WITHHELD_TECHNIQUE),
+        (proposal(SMEAR, technique="mind_control"), "unknown_technique", WITHHELD_TECHNIQUE, WITHHELD_TECHNIQUE),
+        (proposal("ticket office", observation=SMEAR), "forbidden_intent_word", "loaded_language", WITHHELD_WORDING),
+        (proposal("ticket office", technique=" False_Dilemma "), "missing_required_cue", "false_dilemma", "ticket office"),
+    ],
+)
+def test_refused_model_text_is_never_stored_or_returned(store, client, item, reason, technique, quote):
+    subject = add(store)
+    main.app.dependency_overrides[main.get_llm] = lambda: proposing(item, store=store)
+    address = f"/documents/{subject}/framing"
+    posted, read_back = client.post(address, json={}), client.get(address)
+    assert posted.json()["rejected"] == [{"proposed_technique": technique, "proposed_quote": quote, "reason": reason}]
+    assert read_back.json()["latest"] == posted.json()
+    stored = str(store.list_records("framing_run")) + "".join(event.model_dump_json() for event in store.events())
+    for text in (posted.text, read_back.text, stored):
+        for hidden in ("liar", "propaganda", "Bob Vance", "mind_control"):
+            assert hidden not in text
+
+
+def test_blocked_words_in_a_refused_article_quote_are_withheld(store):
+    text = "The propaganda office opened on Monday. The office has two rooms."
+    (rejected,) = run_with(store, proposal("propaganda office opened", technique="false_dilemma"), text=text).rejected
+    assert (rejected.reason, rejected.proposed_quote) == ("missing_required_cue", WITHHELD_WORDING)
+    padded = f"{'word ' * 58}propaganda"
+    (rejected,) = run_with(store, proposal(padded), text=f"{padded}.\n\nThe end came.").rejected
+    assert (rejected.reason, rejected.proposed_quote) == ("span_too_long", WITHHELD_WORDING)
+
+
+def test_the_schema_itself_withholds_refused_text():
+    kept = RejectedDevice(proposed_technique=SMEAR, proposed_quote=SMEAR, reason="duplicate_span")
+    assert (kept.proposed_technique, kept.proposed_quote) == (WITHHELD_WORDING, WITHHELD_WORDING)
+    assert RejectedDevice.model_validate(kept.model_dump()) == kept
+
+
+def test_runs_stored_under_older_rules_are_read_safely_and_not_replayed(store, client):
+    subject = add(store)
+    rewrite = "will affect every family"
+    item = proposal("will destroy every family on the island", technique="appeal_to_fear_prejudice", rewrite=rewrite)
+    run = analyze_framing(subject, store, proposing(item, store=store))
+    assert run.rule_version == RULE_VERSION and rewrite in run.model_dump_json()
+    body = {**run.model_dump(mode="json"), "run_id": "framing-older", "rule_version": "lumen.framing.v0.1"}
+    body["rejected"] = [{"proposed_technique": SMEAR, "proposed_quote": SMEAR, "reason": "span_not_found"}]
+    changed = next(entry for entry in body["devices"] if entry["neutral_restatement"])
+    changed["neutral_restatement"]["text"] = "a plan designed to scare people"
+    changed["speaker_note"] = "Quoted speech attributed to Trick."
+    store.put_record("framing_run", "framing-older", body, subject_id=subject)
+    response = client.get(f"/documents/{subject}/framing")
+    assert response.status_code == 200 and response.json()["latest"]["run_id"] == "framing-older"
+    for hidden in ("liar", "designed to", "Trick"):
+        assert hidden not in response.text
+    assert "checked_by_older_rules" in response.text
+    assert analyze_framing(subject, store, proposing(item, store=store)).run_id == run.run_id
+
+
+@pytest.mark.parametrize(
+    ("original", "rewrite", "reason"),
+    [
+        ("Fares were cut from 20% to 5% on Friday", "Fares were cut from 5% to 20% on Friday", "number_order_changed"),
+        ("Fares were cut from 20% to 5% on Friday", "Fares were cut to 20% from 5% on Friday", "number_changed"),
+        ("Fares were cut by 20% on Friday", "Fares were cut to 20% on Friday", "number_changed"),
+        ("The crash hurt 20 adults and 5 children", "The crash hurt 20 children and 5 adults", "number_changed"),
+        ("Smith attacked Jones over the plan", "Jones attacked Smith over the plan", "name_order_changed"),
+        ("Smith attacked Jones over the plan", "jones attacked smith over the plan", "name_order_changed"),
+        ("Smith attacked Jones and Jones sued Smith", "Smith attacked Jones and Smith sued Jones", "name_order_changed"),
+        ("Party A beat Party B in the vote", "Party B beat Party A in the vote", "name_order_changed"),
+        ("Smith closed the terminal", "Doe closed the terminal", "name_changed"),
+        ("Smith closed the terminal", "doe closed the terminal", "name_changed"),
+        ("The council raised ferry fares", "The council lowered ferry fares", "direction_changed"),
+        ("Ferry fares rose on Friday", "Ferry fares fell on Friday", "direction_changed"),
+        ("Fares increased on the island", "Fares decreased on the island", "direction_changed"),
+        ("The council cut ferry fares", "The council raised ferry fares", "direction_changed"),
+        ("The board approved the plan", "The board rejected the plan", "direction_changed"),
+        ("Smith won the island vote", "Smith lost the island vote", "direction_changed"),
+        ("Smith gained ten seats", "Smith lost ten seats", "direction_changed"),
+        ("Fares are higher this year", "Fares are lower this year", "direction_changed"),
+        ("There are more ferries this year", "There are less ferries this year", "direction_changed"),
+        ("Fares rose while wages fell", "Fares fell while wages rose", "direction_changed"),
+        ("Fares rose while wages fell", "Fares and wages fell", "direction_changed"),
+        ("The terminal closed after the vote", "The terminal closed before the vote", "direction_changed"),
+        ("The plan was not approved but fares rose", "The plan was approved but fares did not rise", "negation_changed"),
+        ("The council failed to approve the plan", "The council approved the plan", "negation_changed"),
+        ("If approved, it would cut ferry fares", "It cuts ferry fares", "condition_dropped"),
+        ("If approved, it would cut ferry fares", "It will cut ferry fares", "condition_dropped"),
+        ("The board could cut fares", "The board cut fares", "condition_dropped"),
+        ("The board might cut fares", "The board cut fares", "condition_dropped"),
+        ("The board may cut fares", "The board cut fares", "condition_dropped"),
+        ("The proposed cut affects riders", "The cut affects riders", "condition_dropped"),
+        ("Fares fall, pending a board vote", "Fares fall with a board vote", "condition_dropped"),
+        ("Smith allegedly took the money", "Smith took the money", "condition_dropped"),
+        ("Smith allegedly took money and may resign", "Smith took money and may resign", "condition_dropped"),
+        ("Smith may resign and the council cut fares", "Smith did resign and the council may cut fares", "condition_dropped"),
+        ("The council closed the terminal", "The council and hamas closed the terminal", "unsupported_word"),
+        ("The council closed the terminal", "The council and ha-mas closed the terminal", "unsupported_word"),
+        ("The council closed the terminal", "The council closed the only terminal", "unsupported_word"),
+    ],
+)
+def test_restatements_that_change_the_facts_are_refused(original, rewrite, reason):
+    checked = verify_neutral_restatement(original, f"{original}. Jane Doe of Marlow watched.", rewrite)
+    assert (checked.verified, checked.text, checked.rejection_reason) == (False, "", reason)
+
+
+@pytest.mark.parametrize(
+    ("original", "rewrite"),
+    [
+        ("If approved, it would cut ferry fares", "It would cut ferry fares if approved"),
+        ("The council slashed ferry fares by 20%", "The council cut ferry fares by 20 percent"),
+        ("Fares skyrocketed 40% on the island", "Fares rose 40% on the island"),
+        ("The council recklessly raised fares from 5% to 20%", "The council raised fares from 5% to 20%"),
+        ("Smith slammed the reckless ferry plan", "Smith criticized the ferry plan"),
+        ("The council failed to approve the reckless plan", "The council did not approve the plan"),
+        ("Smith allegedly took the money in a shameful act", "Smith allegedly took the money"),
+        ("The board closed the shameful terminal", "The Marlow board closed the terminal"),
+    ],
+)
+def test_faithful_restatements_still_pass(original, rewrite):
+    checked = verify_neutral_restatement(original, f"{original}. Jane Doe of Marlow watched.", rewrite)
+    assert (checked.verified, checked.text) == (True, rewrite)
+
+
+@pytest.mark.parametrize(("left", "right"), PAIRS)
+def test_a_plain_restatement_passes_for_every_side(left, right):
+    for name in (left, right):
+        original = f"{name}'s reckless plan"
+        assert verify_neutral_restatement(original, f"{original} failed.", f"{name}'s plan").verified
+
+
+def test_a_hostile_paragraph_does_not_slow_the_restatement_gate():
+    paragraph = ("A b, not true that " * 6000)[:100_000]
+    started = time.monotonic()
+    verify_neutral_restatement("Smith closed the terminal", paragraph, "Smith closed the terminal now")
+    contains_forbidden_intent_word("l i a - " * 12_000)
+    assert time.monotonic() - started < 5
+
+
+TAX = "Tax Plan Will Bankrupt Families"
+
+
+@pytest.mark.parametrize(
+    ("speaker", "own"),
+    [
+        ("Labour Party leader", "Labour's"), ("Labor leader", "the Labour Party's"), ("Green Party leader", "the Greens'"),
+        ("Green", "the Green Party's"), ("Democratic Party leader", "the Democrats'"), ("Republican", "the Republican Party's"),
+        ("Conservative Party leader", "the Conservatives'"), ("Tory", "the Conservative Party's"), ("Liberal Party leader", "the Liberals'"),
+        ("Liberal Democratic Party leader", "the Lib Dems'"),
+    ],
+)
+def test_a_party_is_never_its_own_opponent(speaker, own):
+    assert gaps(TAX, f"{speaker} Ann Lee said {own} tax plan will bankrupt families.", "attribution_shift") == []
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        (("Green", "Greens"), ("Conservative", "Conservatives")), (("Labour", "Labour Party"), ("Green", "Green Party")),
+        (("Republican", "Republicans"), ("Democratic", "Democrats")), (("Liberal", "Liberals"), ("Labor", "Labor Party")),
+    ],
+)
+def test_opposing_parties_are_treated_the_same_both_ways(left, right):
+    for (speaker, _), (_, other) in ((left, right), (right, left)):
+        (gap,) = gaps(TAX, f"{speaker} Ann Lee said the {other}' tax plan will bankrupt families.", "attribution_shift")
+        assert "opposing side" in gap.explanation
+    for (speaker, _), (adjective, _) in ((left, right), (right, left)):
+        assert gaps(TAX, f"{speaker} Ann Lee said the {adjective} tax plan will bankrupt families.", "attribution_shift")
+
+
+def test_the_surname_green_is_not_a_party():
+    for speaker in ("Mayor Green", "Ann Green, the mayor,", "Green"):
+        assert gaps(TAX, f"{speaker} said the Conservatives' tax plan will bankrupt families.", "attribution_shift") == []
+
+
+@pytest.mark.parametrize(
+    ("headline", "body"),
+    [
+        ("40k Homes Lose Power", "Power was cut to 40,000 homes."),
+        ("40k Homes Lose Power", "Power was cut to 39,800 homes."),
+        ("Power Cut to 40,000 Homes", "Power was cut to 40k homes."),
+        ("Fares Rise 20 pct", "Fares rose 20 percent."),
+        ("Fares Rise 20%", "Fares rose 20 pct."),
+        ("Fares Rise 5 pct points", "Fares rose 5 percentage points."),
+        ("City Loses $5 million on Bridge", "The city lost $5 million on the bridge."),
+        ("City loses US$5 million on bridge", "The city lost $5 million on the bridge."),
+        ("City loses USD 5 million on bridge", "The city lost $5 million on the bridge."),
+        ("City loses 5 million USD on bridge", "The city lost $5 million on the bridge."),
+        ("City loses $5 million on bridge", "The city lost US$5 million on the bridge."),
+        ("City loses US$40k on bridge", "The city lost $40,000 on the bridge."),
+    ],
+)
+def test_short_figure_styles_match_without_a_gap(headline, body):
+    assert gaps(headline, body) == []
+
+
+@pytest.mark.parametrize(
+    ("headline", "body", "span"),
+    [
+        ("40k Homes Lose Power", "Power was cut to 12,000 homes.", "40k"),
+        ("Fares Rise 20 pct", "Fares rose 12 percent.", "20 pct"),
+        ("City loses US$5 million on bridge", "The city lost $9 million on the bridge.", "US$5 million"),
+        ("City loses USD 5 million on bridge", "The city lost £5 million on the bridge.", "USD 5 million"),
+    ],
+)
+def test_short_figure_styles_still_report_a_real_gap_word_for_word(headline, body, span):
+    (gap,) = gaps(headline, body)
+    assert (gap.gap_type, gap.headline_span, gap.body_span) == ("number_mismatch", span, body)
+
+
+def test_a_country_name_beside_an_amount_is_still_checked():
+    assert [item.headline_span for item in gaps("US gives city $5 million", "The city got $5 million.")] == ["US"]
+
+
+@pytest.mark.parametrize(
+    ("text", "speaker"),
+    [
+        ("Smith's \"reckless plan\" failed on Monday.", "Smith"),
+        ("Smith\u2019s \u201creckless plan\u201d failed on Monday.", "Smith"),
+        ("Smith's 'reckless plan' failed on Monday.", "Smith"),
+        ("Republicans' \"reckless plan\" failed on Monday.", "Republicans"),
+        ("Critics' \"reckless plan\" failed on Monday.", "an unnamed source"),
+        ("Opposition to Smith's \"reckless plan\" grew.", "someone the article cites"),
+        ("The plan is \"disgraceful\" in the view of Republicans.", "Republicans"),
+        ("\"Disgraceful\" in the view of Republicans, the plan failed.", "Republicans"),
+        ("In Smith's view, the plan is \"disgraceful\".", "Smith"),
+        ("The plan is \"disgraceful\" in the opinion of critics.", "an unnamed source"),
+        ("The plan is \"disgraceful\" in the opinion of the mayor.", "someone the article cites"),
+    ],
+)
+def test_possessive_and_trailing_credits_name_the_speaker(text, speaker):
+    (device,) = found(text, TechniqueId.LOADED_LANGUAGE)
+    assert device.device_scope is DeviceScope.ATTRIBUTED_DEVICE and f"attributed to {speaker}." in device.speaker_note
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Monday's \"reckless plan\" failed.",
+        "It's \"reckless\" now.",
+        "Smith's plan was a \"reckless\" one.",
+        "Smith's \"good plan\" and the \"disgraceful\" vote.",
+        "In view of the storm, the \"reckless\" plan failed.",
+        "Smith's reckless plan failed.",
+    ],
+)
+def test_other_possessives_do_not_credit_a_speaker(text):
+    (device,) = found(text, TechniqueId.LOADED_LANGUAGE)
+    assert device.device_scope is DeviceScope.ARTICLE_DEVICE
 
 
 def test_new_code_carries_no_comments_or_docstrings():

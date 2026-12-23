@@ -41,6 +41,18 @@ _NOT_A_SUBJECT = re.compile(
 )
 _SPOKE = re.compile(rf"\b{REPORTING_VERBS}\b", re.I)
 _COLON_LEAD = re.compile(rf"(?:({_NAME})|\w)\s*:\s*[\"“«'‘]?\Z")
+_SPEECH_NOUN = (
+    r"(?:views?|opinion|words|judge?ment|assessment|estimation|telling|description|phrase|remarks?|comments?|claims?|warnings?)"
+)
+_POSSESSIVE_LEAD = re.compile(
+    rf"(?<![\w’'])(?:(?P<name>{_NAME})|(?P<group>[a-z]+))(?:(?<=['’]s)|(?<=s['’])|['’]s?)\s+"
+    rf"(?:(?:own\s+)?{_SPEECH_NOUN}\s+(?:(?:of|about|that)\s+)?(?:(?:a|an|the)\s+)?)?[\"“«'‘]?\Z"
+)
+_IN_THE_VIEW_OF = re.compile(
+    rf"\b(?i:in\s+the\s+{_SPEECH_NOUN}\s+of)\s+(?:the\s+)?(?:(?P<name>{_NAME})|(?P<group>[a-z]+))"
+    rf"|\b[Ii]n\s+(?:the\s+)?(?:(?P<owner>{_NAME})(?:(?<=['’]s)|(?<=s['’]))|(?P<owners>[a-z]+)['’]s?)\s+(?:own\s+)?{_SPEECH_NOUN}\b"
+)
+_NOT_OWNERS = frozenset("let yesterday tomorrow tonight week month year decade century season summer winter spring autumn".split())
 _DOUBLE_CLOSERS = {"“": "”", "„": "“", "«": "»", '"': '"'}
 _SINGLE_CLOSE = re.compile(r"(?<=\S)['’](?!\w)")
 _ELISION = re.compile(r"['‘](?:\d\ds?\b|em\b|til\b|tis\b|twas\b|cause\b|n\b)", re.I)
@@ -123,6 +135,29 @@ def _usable_name(name: str | None) -> str | None:
     return None if len(cleaned) > MAX_SPEAKER_CHARS or contains_forbidden_intent_word(cleaned) else cleaned
 
 
+def _owner(match: re.Match[str], name: str, group: str) -> tuple[str | None, bool] | None:
+    owner = _usable_name((match[name] or "").rstrip("'’"))
+    if owner is not None:
+        last = re.sub(r"['’]s\Z", "", owner.split()[-1].casefold())
+        return None if last in _NOT_OWNERS else (owner, False)
+    words = (match[name] or match[group] or "").rstrip("'’").split()
+    return (None, True) if words and credits_unnamed_group(f"{words[-1]} said") else None
+
+
+def _credited_without_a_verb(before: str, after: str) -> tuple[str | None, bool] | None:
+    for side in (after, before):
+        view = _IN_THE_VIEW_OF.search(side)
+        if view is not None:
+            first = view["name"] or view["group"]
+            found = _owner(view, "name", "group") if first else _owner(view, "owner", "owners")
+            return found or (None, False)
+    lead = _POSSESSIVE_LEAD.search(before)
+    if lead is None:
+        return None
+    found = _owner(lead, "name", "group")
+    return (None, False) if found and _NOT_A_SUBJECT.search(before[: lead.start()]) else found
+
+
 def _speaker(before: str, after: str) -> str | None:
     verb = next(reversed(list(_SPOKE.finditer(before))), None)
     credit = next(reversed(list(_ACCORDING_TO.finditer(before))), None)
@@ -181,12 +216,16 @@ def quoted_speech(text: str) -> list[QuotedSpeech]:
                 )
             else:
                 speaker = _speaker(before, after)
+                credited = _credited_without_a_verb(before, after)
+                if speaker is None and credited is not None and not _REPORTS.search(outside):
+                    speaker = credited[0]
                 speech = QuotedSpeech(
                     paragraph_start + start,
                     paragraph_start + end,
-                    bool(_COLON_LEAD.search(before) or _REPORTS.search(outside)),
+                    bool(_COLON_LEAD.search(before) or _REPORTS.search(outside) or credited is not None),
                     speaker,
-                    speaker is None and credits_unnamed_group(_SPOKE.sub("said", outside)),
+                    speaker is None
+                    and (credits_unnamed_group(_SPOKE.sub("said", outside)) or bool(credited and credited[1])),
                 )
             found.append(speech)
             previous = speech if speech.attributed else None

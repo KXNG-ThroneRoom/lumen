@@ -68,7 +68,7 @@ from .models import (
 )
 
 from .pipeline import AnalysisError, AnalyzeRequest, analyze_document
-from .rhetoric import FRAMING_LIMITATIONS, FramingError, FramingLookup, FramingRequest, FramingRun, analyze_framing
+from .rhetoric import FRAMING_LIMITATIONS, FramingError, FramingLookup, FramingRequest, FramingRun, analyze_framing, load_framing_run
 from .rhetoric import RECORD_KIND as FRAMING_RECORD_KIND
 from .scoring import apply_scoring
 from .source_graph import build_source_graph
@@ -532,7 +532,7 @@ def get_document_framing(document_id: str, store: Store = Depends(get_store)) ->
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "No such document."})
     runs = store.list_records(FRAMING_RECORD_KIND, subject_id=document_id)
     return FramingLookup(
-        latest=FramingRun.model_validate(runs[-1]) if runs else None,
+        latest=load_framing_run(runs[-1]) if runs else None,
         run_count=len(runs),
         limitations=FRAMING_LIMITATIONS,
     )

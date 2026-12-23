@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from hashlib import sha256
 
@@ -79,13 +79,28 @@ _UNSETTLED = re.compile(
 _DIRECT_ANSWER = re.compile(r"^\W*(?:yes|no)\b\s*[,.:;!—–-]", re.I)
 _OPPOSITION = re.compile(r"\b(?:rivals?|opponents?|opposition|challengers?|critics?|adversar(?:y|ies))\b", re.I)
 _PARTY = re.compile(
-    r"\b(?P<name>Party\s+[A-Z]\b|[A-Z][\w-]+\s+Party\b|Republicans?|GOP|Democrats?|Democratic|Labour|Conservatives?|Tory|"
-    r"Tories|Liberal\s+Democrats?|Lib\s+Dems?|Liberals?|Libertarians?|Greens)\b"
+    r"\b(?P<name>Party\s+[A-Z]\b|Liberal\s+Democrat(?:s|ic)?\b|Lib\s+Dems?\b|[A-Z][\w-]+\s+Part(?:y|ies)\b|Republicans?\b|GOP\b|"
+    r"Democrat(?:s|ic)?\b|Labou?r\b(?!\s+(?:Day|Department|Secretary|Ministry|Market|Force|Statistics|Court|Relations)\b)|"
+    r"Conservatives?\b|Tory\b|Tories\b|Liberals?\b|Libertarians?\b|Greens\b|"
+    r"(?P<green>Green)\b(?!\s+(?:New\s+Deal|Bay|Street|Card|Berets?|Line|Book|Room|Energy)\b))"
 )
 _PARTY_ALIASES = {
     "gop": "republican", "democratic": "democrat", "tory": "conservative", "tories": "conservative", "lib dem": "liberal democrat",
+    "liberal democratic": "liberal democrat", "labor": "labour",
 }
+_CAPITALIZED_BEFORE = re.compile(r"(?<![\w.])[A-Z][\w.'’-]*[ \t]+\Z")
+_DETERMINER_BEFORE = re.compile(r"\b(?:The|A|An|And|But|Many|Some|Most|Several)\s+\Z")
 _REPORTS = re.compile(rf"\b{REPORTING_VERBS}\b", re.I)
+_REPORTS_NEXT = re.compile(rf"\s+(?:(?:has|have|had|also|later|then)\s+)?{REPORTING_VERBS}\b", re.I)
+_FIGURE_STYLES = re.compile(
+    r"(?P<sign>(?<![A-Za-z0-9])(?:USD\s?|US)[$](?=\s?\d))"
+    r"|(?P<code>(?<![A-Za-z0-9])(?P<currency>USD|GBP|EUR)\s?(?=\d))"
+    r"|(?P<points>(?<=\d)[\s-]?pct[\s.-]*(?:points?|pts?)\b)"
+    r"|(?P<percent>(?<=\d)[\s-]?pct\b\.?)"
+    r"|(?P<thousands>(?<![\w.,$£€])(?!401\s?k)(?P<value>\d{1,4}(?:\.\d{1,3})?)\s?k\b)",
+    re.I,
+)
+_CURRENCY_SIGNS = {"usd": "$", "gbp": "£", "eur": "€"}
 _LIST_HEADLINE = re.compile(
     r"^\W*(?:the\s+)?(?:top\s+)?\S+\s+(?:\w+\s+)?(?:things|ways|reasons|takeaways|facts|questions|tips|charts|lessons|myths)\b", re.I
 )
@@ -98,8 +113,48 @@ _ALIASES = {"UK": ("british", "britain"), "US": ("american", "america"), "USA": 
 _NOT_NAMES = frozenset(
     "breaking update updated exclusive watch live video photos opinion analysis explainer factbox monday tuesday wednesday "
     "thursday friday saturday sunday january february march april may june july august september october november december "
-    "jan feb mar apr jun jul aug sep sept oct nov dec mr mrs ms dr tv ceo cfo ai pm am".split()
+    "jan feb mar apr jun jul aug sep sept oct nov dec mr mrs ms dr tv ceo cfo ai pm am usd gbp eur".split()
 )
+
+
+_FIGURE_WORDS = frozenset("percent percentage point points thousand million billion trillion dollar dollars".split())
+
+
+def _plain_figure(match: re.Match[str]) -> str:
+    if match["sign"]:
+        return "$"
+    if match["currency"]:
+        return _CURRENCY_SIGNS[match["currency"].casefold()]
+    if match["value"]:
+        return f"{float(match['value']) * 1000:.0f}"
+    return " percentage points" if match["points"] else "%"
+
+
+def _with_plain_figures(text: str) -> tuple[str, list[tuple[int, int]]]:
+    pieces: list[str] = []
+    origins: list[tuple[int, int]] = []
+    last = 0
+    for match in _FIGURE_STYLES.finditer(text):
+        written = _plain_figure(match)
+        pieces.extend([text[last : match.start()], written])
+        origins.extend((at, at + 1) for at in range(last, match.start()))
+        origins.extend([match.span()] * len(written))
+        last = match.end()
+    pieces.append(text[last:])
+    origins.extend((at, at + 1) for at in range(last, len(text)))
+    return "".join(pieces), origins
+
+
+def _read(text: str) -> Reading:
+    plain, origins = _with_plain_figures(text)
+    reading = read(plain)
+    if plain != text:
+        for position, item in enumerate(reading.quantities):
+            start = plain.find(item.shown.strip(), reading.pieces[item.index].start)
+            end = start + len(item.shown.strip())
+            shown = text[origins[start][0] : origins[end - 1][1]].strip()
+            reading.quantities[position] = replace(item, shown=shown)
+    return reading
 
 
 def _terms(reading: Reading) -> frozenset[str]:
@@ -113,7 +168,7 @@ class _Sentence:
 
     @cached_property
     def reading(self) -> Reading:
-        return read(self.text)
+        return _read(self.text)
 
     @cached_property
     def terms(self) -> frozenset[str]:
@@ -145,7 +200,7 @@ class _Pair:
 
     @cached_property
     def reading(self) -> Reading:
-        return read(self.headline)
+        return _read(self.headline)
 
     @cached_property
     def terms(self) -> frozenset[str]:
@@ -300,12 +355,24 @@ def _number_gaps(pair: _Pair) -> list[HeadlineBodyGap]:
 
 def _party(name: str) -> str:
     folded = " ".join(name.casefold().split())
-    folded = _PARTY_ALIASES.get(folded, folded)
-    return _PARTY_ALIASES.get(folded.removesuffix("s"), folded if folded.startswith("party ") else folded.removesuffix("s"))
+    if not re.fullmatch(r"party \w", folded):
+        folded = re.sub(r"\s+part(?:y|ies)\Z", "", folded)
+        folded = _PARTY_ALIASES.get(folded, folded.removesuffix("s"))
+    return _PARTY_ALIASES.get(folded, folded)
+
+
+def _is_surname(text: str, match: re.Match[str]) -> bool:
+    if match["green"] is None:
+        return False
+    if not text[match.end() :].strip() or _REPORTS_NEXT.match(text, match.end()):
+        return True
+    before = text[: match.start()]
+    named = _CAPITALIZED_BEFORE.search(before) and not _DETERMINER_BEFORE.search(before)
+    return bool(named) and not re.match(r"\s+[A-Z]", text[match.end() :])
 
 
 def _parties(text: str) -> set[str]:
-    return {_party(match["name"]) for match in _PARTY.finditer(text)}
+    return {_party(match["name"]) for match in _PARTY.finditer(text) if not _is_surname(text, match)}
 
 
 def _speaks_against(pair: _Pair, sentence: _Sentence) -> bool:
@@ -391,8 +458,8 @@ def _entity_gaps(pair: _Pair) -> list[HeadlineBodyGap]:
     title = re.split(r"\s[|–—-]\s", pair.headline)[0]
     if title.upper() == title:
         return []
-    words = content_words(title)
-    sentence_case = any(word.islower() and len(word) >= 4 for word in words)
+    words = content_words(_with_plain_figures(title)[0])
+    sentence_case = any(word.islower() and len(word) >= 4 and word not in _FIGURE_WORDS for word in words)
     vocabulary = SourceVocabulary.from_text(pair.body)
     missing: list[str] = []
     for position, word in enumerate(words):

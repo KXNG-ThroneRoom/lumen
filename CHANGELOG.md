@@ -2,6 +2,16 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-23 — Fixes from the review of framing analysis
+
+- **More accusing words are blocked, including disguised ones.** Lookalike letters, hyphens and invisible characters no longer get a word past the check.
+- **Refused model text is never repeated.** Invented quotes, unknown techniques and blocked wording are replaced by a placeholder before a run is stored.
+- **Restatements that change the facts are refused.** Code now checks the order of figures and names, opposite words, what each "not" applies to, conditions, and any word the article does not use.
+- **A party is no longer treated as its own opponent.** "Labour Party" and "Labour's" are one party, and Greens are handled like every other party.
+- **More figure styles match:** `40k`, `20 pct`, `US$5 million` and `USD 5 million`.
+- **More quoted speech is credited to its speaker,** as in `Smith's "reckless plan"` and `"disgraceful" in the view of Republicans`.
+- **Framing rules are now `lumen.framing.v0.2`.** Runs stored under the older rules are not replayed, and their restatements are hidden.
+
 ## 2026-12-23 — Framing analysis and headline checks
 
 - **Persuasive wording can be listed for real articles.** `POST /documents/{id}/framing` returns wording devices from a fixed list of 26 techniques, always labeled "analysis, not fact". It never changes a claim's status or band.
