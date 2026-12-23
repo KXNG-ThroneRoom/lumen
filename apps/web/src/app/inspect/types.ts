@@ -117,6 +117,15 @@ export type ExtractedClaim = {
   status?: string;
   status_reason?: string | null;
   attribution_warning?: string | null;
+  verifiability?:
+    | 'checkable'
+    | 'checkable_with_missing_context'
+    | 'not_checkable_opinion'
+    | 'not_checkable_future'
+    | 'not_checkable_unfalsifiable';
+  anonymous_attribution?: boolean;
+  missing_denominator?: boolean;
+  decontextualized_context?: string | null;
 };
 
 export type RejectedClaim = {

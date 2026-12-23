@@ -227,3 +227,17 @@ def locate_quote(text: str, quote: str, *, hint_paragraph: int | None) -> tuple[
         if hit:
             return hit
     return None
+
+
+def sentence_containing(paragraph: str, start: int, end: int) -> str:
+    first, cut = 0, len(paragraph)
+    for match in _BOUNDARY.finditer(paragraph):
+        before = re.search(r"\S*\Z", paragraph[max(first, match.start() - 60) : match.start()])
+        if not spans_multiple_sentences(before.group() + paragraph[match.start() : match.end() + 2]):
+            continue
+        if match.end() <= start:
+            first = match.end()
+        elif match.end() >= end:
+            cut = match.end()
+            break
+    return paragraph[first:cut].strip()

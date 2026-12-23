@@ -23,7 +23,7 @@ from app.claims.extract import (
     normalized_quote_count,
     reads_as_reported_speech,
 )
-from app.claims.types import ClaimKind, ExtractionRun
+from app.claims.types import ClaimKind, ExtractedClaim, ExtractionRun, VerifiabilityKind
 from app.llm import FakeLLM as ScriptedLLM
 from app.llm.types import LLMCallRecord, LLMError, LLMUsage, PromptSpec
 from app.storage import Store
@@ -647,3 +647,225 @@ def test_accepted_claims_are_unchecked_and_run_is_not_deterministic():
     assert claim.status_reason.startswith("No evidence has been looked for yet")
     assert run.deterministic is False
     assert any("not deterministic" in line for line in EXTRACTION_LIMITATIONS)
+
+
+def _only(text, quote=None, claim=None, **kwargs):
+    run, _ = _run([[_claim(1, quote or text, claim or text, **kwargs)]], text=text)
+    assert len(run.claims) == 1, run.rejected
+    return run.claims[0]
+
+
+@pytest.mark.parametrize(
+    "text, kind, expected",
+    [
+        ("The bridge closed on Tuesday.", "factual", VerifiabilityKind.CHECKABLE),
+        ("Crime rose 12% in April.", "statistical", VerifiabilityKind.CHECKABLE),
+        ("Crime rose 12%.", "statistical", VerifiabilityKind.CHECKABLE_WITH_MISSING_CONTEXT),
+        ("It closed on Tuesday.", "factual", VerifiabilityKind.CHECKABLE_WITH_MISSING_CONTEXT),
+        ("The plan is a mess.", "opinion", VerifiabilityKind.NOT_CHECKABLE_OPINION),
+        ("The plan is shameful.", "factual", VerifiabilityKind.NOT_CHECKABLE_OPINION),
+        ("The bridge will close in May.", "factual", VerifiabilityKind.NOT_CHECKABLE_FUTURE),
+        ("The closure will cause delays.", "causal", VerifiabilityKind.NOT_CHECKABLE_FUTURE),
+        ("The true cause is unknowable.", "factual", VerifiabilityKind.NOT_CHECKABLE_UNFALSIFIABLE),
+        ("The cause can never be known.", "factual", VerifiabilityKind.NOT_CHECKABLE_UNFALSIFIABLE),
+    ],
+)
+def test_verifiability_is_set_by_code(text, kind, expected):
+    for model_opinion in (True, False):
+        assert _only(text, kind=kind, checkable=model_opinion).verifiability is expected
+
+
+@pytest.mark.parametrize(
+    "text, asserted_by",
+    [
+        ("Sources say the merger is close.", "unnamed sources"),
+        ("Officials said the road was closed.", "unnamed officials"),
+        ("The merger is close, according to people familiar with the matter.", "unnamed people"),
+        ("Critics argue the plan is flawed.", "critics"),
+        ("Kestrel Rail has reportedly held talks.", "the article"),
+        ("A fire was reported near the depot.", "the article"),
+        ("Officials in Kyiv said the bridge fell.", "unnamed officials"),
+        ("Officials said Russia attacked.", "Lena Hartigan"),
+    ],
+)
+def test_unnamed_sources_are_flagged(text, asserted_by):
+    assert _only(text, asserted_by=asserted_by).anonymous_attribution is True
+
+
+@pytest.mark.parametrize(
+    "text, asserted_by",
+    [
+        ("Lena Hartigan said the road was closed.", "Lena Hartigan"),
+        ("The minister said the bridge is safe.", "the minister"),
+        ("A fire was reported by Reuters.", "Reuters"),
+        ("Union official Jane Doe said talks reportedly failed.", "Jane Doe"),
+        ("Émile Zola said critics claim too much.", "Émile Zola"),
+        ("Residents were told to boil water.", "the article"),
+        ("The bridge is safe.", "the article"),
+    ],
+)
+def test_named_sources_and_plain_statements_are_not_flagged(text, asserted_by):
+    assert _only(text, asserted_by=asserted_by).anonymous_attribution is False
+
+
+def test_unnamed_source_is_read_from_the_whole_sentence():
+    text = "The merger is close, according to people familiar with the matter. The bridge is safe."
+    assert _only(text, quote="The merger is close", claim="The merger is close.").anonymous_attribution is True
+    assert _only(text, quote="The bridge is safe.", claim="The bridge is safe.").anonymous_attribution is False
+
+
+@pytest.mark.parametrize(
+    "text, kind, expected",
+    [
+        ("Crime doubled.", "statistical", True),
+        ("Crime doubled.", "factual", True),
+        ("Support jumped 12%.", "statistical", True),
+        ("Sales surged.", "statistical", True),
+        ("A fall of 12 percent hit the firm.", "statistical", True),
+        ("Drivers are three times more likely to crash.", "statistical", True),
+        ("Crime doubled since 2019.", "statistical", False),
+        ("Support jumped from 12% to 20%.", "statistical", False),
+        ("40% of voters agreed.", "statistical", False),
+        ("Sales fell 3% compared with last year.", "statistical", False),
+        ("The bridge is 40 metres long.", "statistical", False),
+        ("The dog jumped the fence.", "factual", False),
+        ("Crime doubled. The survey of 900 people ended in 2024.", "statistical", False),
+    ],
+)
+def test_missing_comparison_base_is_flagged(text, kind, expected):
+    quote = text.split(". ")[0].rstrip(".")
+    assert _only(text, quote=quote, claim=quote, kind=kind).missing_denominator is expected
+
+
+GROUNDING_TEXT = (
+    "The World Health Organization warned Russian forces in the U.S. on Tuesday. "
+    "Exports from São Tomé rose. The minister told people who it was."
+)
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "The WHO warned Russian forces.",
+        "Russia's forces were warned in the United States.",
+        "Exports from Sao Tome rose on Tuesday.",
+        "Shipments from São Tomé’s ports rose.",
+        "Officials were warned.",
+    ],
+)
+def test_valid_paraphrases_are_accepted(claim):
+    run, _ = _run([[_claim(1, "Exports from São Tomé rose.", claim)]], text=GROUNDING_TEXT)
+    assert run.rejected == []
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "The World Health Organization warned Iran.",
+        "Iran was warned on Tuesday.",
+        "Vladimir Putin was warned.",
+        "The CIA was warned.",
+        "The minister, Lena McKay, told people.",
+        "Anti-Iranian exports rose.",
+        "Exports rose, IT staff were told.",
+    ],
+)
+def test_names_missing_from_the_article_are_rejected(claim):
+    run, _ = _run([[_claim(1, "Exports from São Tomé rose.", claim)]], text=GROUNDING_TEXT)
+    assert run.claims == []
+    assert [r.reason for r in run.rejected] == ["unsupported_restatement"]
+
+
+SYMMETRY_ARTICLE = "\n\n".join(
+    [
+        "Party A cut taxes on Tuesday. Party A will cut taxes again next year.",
+        "Critics argued Party A misled voters. Party A leader Ana Ruiz said Party B misled voters.",
+        "Support for Party A jumped 12%. Party A is shameful.",
+        "Company A reportedly bribed Company B on Monday. Company A sales doubled.",
+    ]
+)
+SYMMETRY_PROPOSALS = [
+    (1, "Party A cut taxes on Tuesday.", "Party A cut taxes on Tuesday.", "factual", "the article"),
+    (1, "Party A will cut taxes again next year.", "Party A will cut taxes again next year.", "factual", "Party A"),
+    (2, "Critics argued Party A misled voters.", "Critics argued Party A misled voters.", "factual", "critics"),
+    (2, "Critics argued Party A misled voters.", "Party A misled voters.", "factual", "the article"),
+    (2, "Party A leader Ana Ruiz said Party B misled voters.", "Ana Ruiz said Party B misled voters.", "factual", "Ana Ruiz"),
+    (3, "Support for Party A jumped 12%.", "Support for Party A jumped 12%.", "statistical", "the article"),
+    (3, "Party A is shameful.", "Party A is shameful.", "factual", "the article"),
+    (4, "Company A reportedly bribed Company B on Monday.", "Company A reportedly bribed Company B on Monday.", "factual", "the article"),
+    (4, "Company A sales doubled.", "Company A sales doubled.", "statistical", "the article"),
+    (4, "Company A sales doubled.", "Company A sales doubled under Zorblatt.", "statistical", "the article"),
+]
+
+
+def _rename(value, names):
+    pattern = re.compile("|".join(sorted(map(re.escape, names), key=len, reverse=True)))
+    return pattern.sub(lambda match: names[match.group()], value)
+
+
+def _decisions(names):
+    proposals = [
+        _claim(n, _rename(quote, names), _rename(claim, names), kind=kind, asserted_by=_rename(by, names))
+        for n, quote, claim, kind, by in SYMMETRY_PROPOSALS
+    ]
+    run, _ = _run([proposals], text=_rename(SYMMETRY_ARTICLE, names))
+    accepted = [
+        (c.kind, c.verifiability, c.anonymous_attribution, c.missing_denominator, c.attributed, c.attribution_warning,
+         c.ambiguity_note, c.status)
+        for c in run.claims
+    ]
+    return accepted, [r.reason for r in run.rejected]
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        {"Party A": "Party B", "Party B": "Party A", "Company A": "Company B", "Company B": "Company A"},
+        {"Party A": "Democrats", "Party B": "Republicans"},
+        {"Party A": "Republicans", "Party B": "Democrats"},
+        {"Party A": "Labour", "Party B": "Reform UK", "Company A": "Exxon", "Company B": "Greenpeace"},
+        {"Ana Ruiz": "Émile O’Neill"},
+    ],
+)
+def test_swapping_the_parties_never_changes_a_decision(names):
+    accepted, rejected = _decisions({"Party A": "Party A"})
+    assert len(accepted) == 8 and rejected == ["attribution_lost", "unsupported_restatement"]
+    assert any(item[2] for item in accepted) and any(item[3] for item in accepted)
+    assert _decisions(names) == (accepted, rejected)
+
+
+def test_runs_stored_before_the_new_fields_keep_their_id():
+    run, _ = _run([[_claim(3, "Prices for wheat remain volatile.", "Wheat prices remain volatile.")]])
+    body = run.model_dump(mode="json")
+    new_fields = ("verifiability", "anonymous_attribution", "missing_denominator", "decontextualized_context")
+    legacy = {**body, "claims": [{k: v for k, v in c.items() if k not in new_fields} for c in body["claims"]]}
+    content = {k: v for k, v in legacy.items() if k not in ("run_id", "created_at", "llm_calls")}
+    calls = [[call["cache_key"], call["output_sha256"]] for call in legacy["llm_calls"]]
+    payload = canonical_json({"run": content, "prompt_sha256": _prompt().sha256, "calls": calls})
+    legacy_id = "run-" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+    restored = ExtractionRun.model_validate(legacy)
+    assert restored.claims[0].verifiability is VerifiabilityKind.CHECKABLE
+    assert compute_run_id(restored, _prompt().sha256) == legacy_id
+
+
+def test_older_opinions_and_predictions_are_not_labeled_checkable():
+    base = _only("The bridge closed on Tuesday.").model_dump(mode="json")
+    del base["verifiability"]
+    for kind, expected in (("opinion", "not_checkable_opinion"), ("prediction", "not_checkable_future")):
+        assert ExtractedClaim.model_validate({**base, "kind": kind}).verifiability.value == expected
+
+
+def test_changed_signal_gets_a_new_run_id():
+    run, _ = _run([[_claim(3, "Prices for wheat remain volatile.", "Wheat prices remain volatile.")]])
+    flagged = run.model_copy(update={"claims": [run.claims[0].model_copy(update={"missing_denominator": True})]})
+    assert compute_run_id(flagged, _prompt().sha256) != run.run_id
+
+
+def test_separate_context_is_never_merged_into_the_claim():
+    claim = _only("It closed on Tuesday.")
+    assert claim.text == "It closed on Tuesday." and claim.decontextualized_context is None
+
+
+@pytest.mark.parametrize("text, expected", [("Party A will cut taxes.", True), ("A will was found.", False), ("He left a will.", False)])
+def test_a_party_named_a_is_not_read_as_the_noun_will(text, expected):
+    assert is_about_future(text) is expected

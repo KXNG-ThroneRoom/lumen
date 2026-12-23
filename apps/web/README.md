@@ -47,7 +47,7 @@ Open the local Next.js URL printed by the dev server, usually `http://localhost:
 
 The `/inspect` page takes a public news article link, asks the local Lumen API to fetch and read it, and shows the article details and every step Lumen recorded. It does not show the full article text; it links to the source instead. The Claims section lists claims a language model proposed, each with an exact quote from the article. No claim is checked against evidence yet.
 
-Extracting claims needs Anthropic credentials on the API server, sends the article text to Anthropic, and may cost money. Reading an article does not.
+Extracting claims sends the article text to the model provider set on the API server (Anthropic by default) and may cost money. Reading an article does not.
 
 1. Start the API from the repository root (port 8000):
 

@@ -6,7 +6,7 @@ Lumen is a tool for inspecting claims, evidence, uncertainty, provenance, and au
 
 This file has two parts:
 
-- **Part A — True today.** Limits of the code that exists now: the v0.6 controlled demo, and the real-article path (fetching and claim extraction).
+- **Part A — True today.** Limits of the code that exists now: the v0.6 controlled demo, and the real-article path (fetching, pasted text and claim extraction).
 - **Part B — Will apply once the rest of the pipeline ships.** Limits of the stages still being built per `docs/PLAN.md`. These do not describe current behavior.
 
 Some limits apply in both cases and are listed under "Applies in both".
@@ -20,17 +20,21 @@ Related references:
 
 ## Part A — True today
 
-### Real articles (`/inspect`, `POST /ingest/url`, `POST /documents/{id}/claims`)
+### Real articles (`/inspect`, `POST /ingest/url`, `POST /ingest/text`, `POST /documents/{id}/claims`)
 
 - **Nothing is checked against evidence yet.** Claims are listed as "unchecked". There is no evidence search, source-independence check, contradiction check, or confidence band for real articles.
-- **Claims are proposed by a language model.** It can miss claims, split or merge them badly, misread who is making a claim, or misstate its type. Code rejects any claim whose quote is not in the article, which blocks invented quotes but not every misreading. A restatement can still distort the quote it comes from, and this is not measured yet.
+- **Claims are proposed by a language model.** It can miss claims, split or merge them badly, misread who is making a claim, or misstate its type. Code rejects any claim whose quote is not in the article, which blocks invented quotes but not every misreading. It also rejects a restatement that uses a number, name or acronym the article never uses. That check looks only for whether the name appears somewhere in the article, so it does not catch a real name attached to the wrong action, an invented name written in lowercase, or a wrong name in the "who says so" field. It can also reject a fair paraphrase. A restatement can still distort the quote it comes from, and this is not measured yet.
 - **Error rates are not published yet.** An early evaluation set exists in `evals/claims/`. It is eight short synthetic articles labeled by one person, so it is a development signal, not a measure of accuracy on real news.
 - **Extraction is not deterministic.** A fresh run on the same article can give a slightly different list. Recorded model calls replay exactly.
-- **Article text leaves your machine.** Claim extraction sends the article text to Anthropic and needs Anthropic credentials. The local-model option is not built yet.
+- **Claim signals come from word rules.** Whether a claim can be checked, whether its source is unnamed, and whether a statistic lacks a comparison base are decided by fixed English word patterns. They miss wording they do not know, can misread names and sentence breaks, and have no measured error rate. A time window or sample anywhere in the paragraph is enough to clear the missing-comparison flag, even if it belongs to another figure.
+- **Article text leaves your machine unless you choose a local model.** By default, claim extraction sends the text to Anthropic. With `LUMEN_LLM_PROVIDER=local` it stays on your machine. With `openai_compat` it goes to the endpoint you name.
+- **Local model quality is unmeasured.** No local model has been evaluated for claim extraction. Smaller models may miss more claims or have more proposals rejected.
+- **Recorded cost can be too low.** Models without a known price are recorded as costing zero and labeled `zero_assumed_unpriced_model`. The provider may still charge for them.
+- **Pasted text is unverified.** Lumen cannot confirm who wrote it, where it appeared, or whether it is complete or edited. A link supplied with it is never opened. If the same text is submitted twice, the first set of details is kept.
 - **Some sites cannot be read.** Lumen does not bypass paywalls, logins, robots.txt, or bot blocking.
 - **Text extraction is imperfect.** It can miss parts of an article or include text that is not part of it, such as a stray headline.
 - **Page details are not verified.** Title, author, date, and publisher come from the page itself.
-- **Full article copies are kept locally.** Lumen stores the original page and extracted text on the machine it runs on. The article and claims API responses return details and quotes, never the full text.
+- **Full article copies are kept locally.** Lumen stores the original page or pasted text and the extracted text on the machine it runs on. The article and claims API responses return details and quotes, never the full text.
 
 ### Controlled demo (v0.6)
 

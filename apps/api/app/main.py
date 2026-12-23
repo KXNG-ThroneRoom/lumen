@@ -7,18 +7,30 @@ from typing import cast
 
 from functools import lru_cache
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from .audit import append_audit_event, create_genesis_event, verify_audit_chain
 
 from .briefing import generate_briefing
 from .claim_extraction import extract_claims
 from .claims import EXTRACTION_LIMITATIONS, extract_claims as extract_article_claims
 from .claims.types import ExtractionRun
-from .llm import AnthropicLLM
+from .llm import create_llm_client
 from .llm.types import LLMClient, LLMError
 from .contradiction import detect_contradictions
 from .demo_fixtures import build_demo_fixture
-from .ingest import IngestError, UrlIngestPublicResponse, UrlIngestRequest, ingest_url, to_public
+from .ingest import (
+    IngestError,
+    TextIngestRequest,
+    TextIngestResponse,
+    UrlIngestPublicResponse,
+    UrlIngestRequest,
+    ingest_text,
+    ingest_url,
+    to_public,
+)
 from .manual_input import build_manual_ingest_response, normalize_manual_text
 from .models import (
     AnalysisRequest,
@@ -268,8 +280,27 @@ def ingest_url_route(request: UrlIngestRequest, store: Store = Depends(get_store
                 "stage": exc.stage,
                 "message": exc.message,
                 "upstream_status": exc.status_code,
-                "next_step": "Lumen does not bypass paywalls or logins. Pasting the article text yourself is the next input being built.",
+                "next_step": "Lumen does not bypass paywalls or logins. If you have the article text, you can submit it yourself through POST /ingest/text.",
             },
+        ) from exc
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_without_submitted_text(request: Request, exc: RequestValidationError) -> Response:
+    if request.url.path != "/ingest/text":
+        return await request_validation_exception_handler(request, exc)
+    issues = [{"type": item["type"], "loc": list(item["loc"]), "msg": item["msg"]} for item in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": issues})
+
+
+@app.post("/ingest/text", response_model=TextIngestResponse)
+def ingest_text_route(request: TextIngestRequest, store: Store = Depends(get_store)) -> TextIngestResponse:
+    try:
+        return ingest_text(store=store, **request.model_dump())
+    except IngestError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": exc.code, "stage": exc.stage, "message": exc.message},
         ) from exc
 
 
@@ -280,7 +311,7 @@ def get_document(document_id: str, store: Store = Depends(get_store)) -> dict[st
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "No such document."})
     events: list[LedgerEvent] = store.events(subject_id=document_id)
     return {
-        "document": document.model_dump(mode="json"),
+        "document": document.to_public().model_dump(mode="json"),
         "audit_events": [event.model_dump(mode="json") for event in events],
     }
 
@@ -292,13 +323,20 @@ def ledger_verify(store: Store = Depends(get_store)) -> dict[str, object]:
 
 @lru_cache(maxsize=1)
 def _default_llm() -> LLMClient:
-    return AnthropicLLM(store=_default_store())
+    return create_llm_client(store=_default_store())
 
 
 def get_llm() -> LLMClient:
     """FastAPI dependency; tests override it with a fake model client."""
 
-    return _default_llm()
+    try:
+        return _default_llm()
+    except (LLMError, ValueError) as exc:
+        code = exc.code if isinstance(exc, LLMError) else "invalid_configuration"
+        raise HTTPException(
+            status_code=503,
+            detail={"code": code, "stage": "configuration", "message": str(exc)},
+        ) from exc
 
 
 _LLM_STATUS = {"no_credentials": 503, "rate_limited": 503, "overloaded": 503, "refused": 422}

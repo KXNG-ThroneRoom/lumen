@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..llm.types import LLMCallRecord
 
@@ -22,6 +22,24 @@ class ClaimKind(str, Enum):
     CAUSAL = "causal"  # X caused / led to Y
     PREDICTION = "prediction"  # about the future
     OPINION = "opinion"  # value judgment; kept so readers can see it was not treated as fact
+
+
+class VerifiabilityKind(str, Enum):
+    CHECKABLE = "checkable"
+    CHECKABLE_WITH_MISSING_CONTEXT = "checkable_with_missing_context"
+    NOT_CHECKABLE_OPINION = "not_checkable_opinion"
+    NOT_CHECKABLE_FUTURE = "not_checkable_future"
+    NOT_CHECKABLE_UNFALSIFIABLE = "not_checkable_unfalsifiable"
+
+
+_VERIFIABILITY_BY_KIND = {
+    ClaimKind.OPINION: VerifiabilityKind.NOT_CHECKABLE_OPINION,
+    ClaimKind.PREDICTION: VerifiabilityKind.NOT_CHECKABLE_FUTURE,
+}
+
+
+def default_verifiability(kind: ClaimKind) -> VerifiabilityKind:
+    return _VERIFIABILITY_BY_KIND.get(kind, VerifiabilityKind.CHECKABLE)
 
 
 class ExtractedClaim(BaseModel):
@@ -42,6 +60,16 @@ class ExtractedClaim(BaseModel):
     status: str = "unchecked"
     status_reason: str = "No evidence has been looked for yet, so nothing supports or contradicts this claim."
     attribution_warning: str | None = None  # set by code when the quote reads as reported speech but no speaker was named
+    verifiability: VerifiabilityKind = VerifiabilityKind.CHECKABLE
+    anonymous_attribution: bool = False
+    missing_denominator: bool = False
+    decontextualized_context: str | None = None
+
+    @model_validator(mode="after")
+    def _default_verifiability_from_kind(self) -> "ExtractedClaim":
+        if "verifiability" not in self.model_fields_set:
+            self.verifiability = default_verifiability(self.kind)
+        return self
 
 
 class RejectedClaim(BaseModel):

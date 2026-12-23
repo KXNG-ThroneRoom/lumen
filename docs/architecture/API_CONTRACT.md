@@ -224,22 +224,61 @@ Response (`lumen.ingest.url.v1`, `mode: "url_ingest"`): `already_stored`, `docum
 
 Failures return `detail` with `code`, `stage`, `message`, `upstream_status`, and `next_step`. Status is 422 when the caller can fix the input (`invalid_url`, `blocked_url`, `not_html`, `no_main_text`, `too_short`, `unsupported_content_type`) and 502 otherwise.
 
+### POST /ingest/text
+
+Stores text the user pasted: an article, a social post, a transcript or an excerpt. Makes no network calls and no model calls. It is separate from `POST /ingest/manual`, which belongs to the controlled demo path and stores nothing.
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `text` | string | yes | 1 to 200,000 characters. |
+| `content_kind` | string | no | `article_text` (default), `social_post`, `transcript` or `excerpt`. |
+| `title` | string/null | no | Up to 500 characters. |
+| `source_label` | string/null | no | Up to 200 characters. |
+| `author` | string/null | no | Up to 200 characters. |
+| `published_at` | string/null | no | Up to 100 characters. Kept as typed. |
+| `unverified_source_url` | string/null | no | Up to 2,048 characters. Never opened. |
+
+Response (`lumen.ingest.text.v1`, `mode: "text_ingest"`): `already_stored`, `document`, `provenance_notice`, `ignored_details`, `audit_events`, `audit_verification`, `limitations`, `limitations_ref`. It never includes the submitted text.
+
+- NUL characters are removed, then the text is archived as UTF-8 (`raw_sha256`). `document_id` is `doc-` plus the first 16 characters of that hash.
+- A reading copy with uniform line endings and blank lines is stored separately (`text_sha256`). Claims quote this copy.
+- `document.input_method` is `manual_text`. `requested_url` and `final_url` are always null.
+- `document.metadata` holds `provenance: "user_supplied_unverified"`, `content_kind`, `source_label`, `unverified_user_supplied_url`, `source_url_fetched: false`, word and character counts, and what was cleaned.
+- Submitting identical text again returns the stored document with `already_stored: true`. Its original details are kept, and `ignored_details` names any newly submitted detail that differs. The new details are still recorded in the ledger.
+
+Ledger events: `text_ingested`, then `document_stored` or `document_seen_again`. Refused text is recorded as `text_ingest_failed` with its code and length only.
+
+Failures are 422. Unusable text returns `detail` with `code` (`empty_text`, `no_readable_text`, `invalid_text`, `text_too_long`), `stage` and `message`. A malformed request returns a `detail` list of `type`, `loc` and `msg`. Neither repeats what was submitted.
+
 ### GET /documents/{document_id}
 
 Returns `document` and its `audit_events`. 404 if unknown.
 
 ### POST /documents/{document_id}/claims
 
-Runs model-assisted claim extraction on a stored article. Sends the article text to the model provider and may cost money. Identical calls already recorded are replayed without a new request.
+Runs model-assisted claim extraction on a stored document, whether fetched or pasted. Sends its text to the selected model provider and may cost money. Providers are described in `apps/api/README.md`. Identical calls already recorded are replayed without a new request.
 
 Returns an `ExtractionRun`: `run_id`, `document_id`, `text_sha256`, `method`, `deterministic` (always `false`), `model`, `prompt_id`, `prompt_version`, `claims`, `rejected`, `stats`, `llm_calls`, `limitations`, `created_at`.
 
 - Every claim has a `quote` that is an exact slice of the article text, with `quote_start` and `quote_end` computed by code.
 - Every claim has `status: "unchecked"` and a `status_reason`. No confidence is assigned at this stage.
-- `run_id` is a fingerprint of the run's content: document, text, prompt, model, claims, rejections, limitations, and each call's settings and output. It leaves out timestamps, latency, and whether a call was replayed. A different result gets a different ID.
+- Every claim also carries signals set by fixed word rules, never by the model:
+
+| Field | Meaning |
+| --- | --- |
+| `verifiability` | `checkable`, `checkable_with_missing_context`, `not_checkable_opinion`, `not_checkable_future` or `not_checkable_unfalsifiable`. |
+| `anonymous_attribution` | The sentence relies on an unnamed source ("officials said", "reportedly", "was reported") and names no speaker. |
+| `missing_denominator` | The quote uses a relative figure ("doubled", "12%") and its paragraph gives no baseline, sample or time window. |
+| `decontextualized_context` | Reserved for context a reader needs, kept apart from `text`. Always null at present. |
+
+- `verifiability` is separate from `checkable`, which is the model's own proposal. The two can disagree.
+- Runs stored before these fields existed are returned without them by `GET /documents/{document_id}/claims`.
+- `rejected[].reason` is one of `empty_claim`, `quote_too_long`, `quote_not_found`, `quote_multi_sentence`, `unsupported_number`, `unsupported_restatement`, `attribution_lost` or `duplicate`. `unsupported_restatement` means the claim text uses a name or acronym that the article never uses.
+- `llm_calls[].params` records the call settings. For `local` and `openai_compat` providers it includes `base_url`, `response_format` and `cost_basis`.
+- `run_id` is a fingerprint of the run's content: document, text, prompt, model, claims, rejections, limitations, each call's settings and output, and any signal that differs from its default. It leaves out timestamps, latency, and whether a call was replayed. A different result gets a different ID.
 - When an identical run is already stored, that run is returned with its original `created_at`. `llm_calls` describes the current request, so replayed calls show `replayed: true`.
 
-Failures return `detail` with `code`, `stage: "claims"`, and `message`. Status is 404 for an unknown document, 503 for `no_credentials`, `rate_limited`, or `overloaded`, 422 for `refused`, and 502 otherwise. Failures are recorded in the ledger.
+Failures return `detail` with `code`, `stage: "claims"`, and `message`. Status is 404 for an unknown document, 503 for `no_credentials`, `rate_limited`, or `overloaded`, 422 for `refused`, and 502 otherwise. These failures are recorded in the ledger. If the server's provider settings are incomplete or conflicting, the response is 503 with `stage: "configuration"` and code `invalid_configuration` or `no_credentials`; no call is attempted and nothing is recorded.
 
 ### GET /documents/{document_id}/claims
 

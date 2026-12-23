@@ -2,6 +2,15 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-23 — Model choice, pasted text and claim signals
+
+- **Model choice.** Claim extraction can use the Anthropic API (default), the installed `claude` command, a model server on the same machine, or any OpenAI-compatible endpoint. Lumen never switches provider on its own.
+- **Pasted text.** `POST /ingest/text` stores article text, social posts, transcripts and excerpts, labeled as unverified. Links supplied with the text are never opened.
+- **Invented names are rejected.** A claim that uses a name or acronym the article never uses is thrown out and counted.
+- **New claim signals, set by code:** how checkable a claim is, whether its source is unnamed, and whether a statistic lacks a comparison base.
+- **Fixed: a party or company called "A" was treated differently.** "Party A will cut taxes" was not recognized as a prediction, while "Party B will cut taxes" was.
+- **Known gaps:** local model quality is unmeasured, the claim signals have no measured error rate, and the inspect page does not show them or accept pasted text yet.
+
 ## 2026-12-23 — Extraction run IDs, local-only access and documentation catch-up
 
 - **Fixed: reruns could return an old result.** An extraction run's ID ignored the effort setting and Lumen's own acceptance rules, so changing either and running again returned the earlier stored run. The ID is now a fingerprint of the run's content: the claims, rejections, prompt, model, and each call's settings and output. A different result always gets its own record.

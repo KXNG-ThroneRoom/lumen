@@ -7,7 +7,10 @@ checked. A fetched article is a container of claims, not a verified fact.
 
 from __future__ import annotations
 
-from typing import Any
+import re
+import unicodedata
+from datetime import datetime, timezone
+from typing import Any, Literal, get_args
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
@@ -15,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .article import ArticleExtractionError, ExtractedArticle, extract_article
 from .fetch import FetchError, FetchLimits, Resolver, fetch_url
 from .models import AuditVerification
-from .storage import LedgerEvent, Store, StoredDocument
+from .storage import LedgerEvent, StorageError, Store, StoredDocument
 
 URL_INGEST_LIMITATIONS = [
     "A fetched article is a container of claims. Fetching it does not verify anything it says.",
@@ -24,6 +27,19 @@ URL_INGEST_LIMITATIONS = [
     "Lumen does not bypass paywalls or logins. A blocked or partial page yields a partial or failed result.",
     "Reading an article checks nothing. Its claims are listed in a separate step, and none are checked against evidence yet.",
 ]
+
+
+MAX_TEXT_CHARS = 200_000
+TEXT_PROVENANCE_NOTICE = "User-supplied text; source identity and completeness are unverified."
+TEXT_INGEST_LIMITATIONS = [
+    "Pasted text is a container of claims. Storing it does not verify anything it says.",
+    "Lumen cannot confirm who wrote this text, where it was published, or whether it is complete or was edited.",
+    "The title, source, author, date and link were typed in by the user and were not checked. No link was opened.",
+    "Storing text checks nothing. Its claims are listed in a separate step, and none are checked against evidence yet.",
+]
+
+ContentKind = Literal["article_text", "social_post", "transcript", "excerpt"]
+_BLANK_LINES = re.compile(r"\n[^\S\n]*\n\s*")
 
 
 class UrlIngestRequest(BaseModel):
@@ -236,3 +252,168 @@ def ingest_url(
         subject_id=document_id,
     )
     return _response(store, document, article, already_stored=False)
+
+
+class TextIngestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+    title: str | None = Field(default=None, max_length=500)
+    source_label: str | None = Field(default=None, max_length=200)
+    author: str | None = Field(default=None, max_length=200)
+    published_at: str | None = Field(default=None, max_length=100)
+    unverified_source_url: str | None = Field(default=None, max_length=2048)
+    content_kind: ContentKind = "article_text"
+
+
+class TextIngestResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = "lumen.ingest.text.v1"
+    mode: str = "text_ingest"
+    already_stored: bool
+    document: StoredDocument
+    provenance_notice: str = TEXT_PROVENANCE_NOTICE
+    ignored_details: list[str]
+    audit_events: list[LedgerEvent]
+    audit_verification: AuditVerification
+    limitations: list[str] = Field(min_length=1)
+    limitations_ref: str = "LIMITATIONS.md"
+
+
+def _clean_detail(value: str | None) -> str | None:
+    if value is None:
+        return None
+    printable = "".join(" " if unicodedata.category(ch) in ("Cc", "Cs") else ch for ch in value)
+    return " ".join(printable.split()) or None
+
+
+def _normalize_text(text: str) -> str:
+    unified = text.replace("\r\n", "\n").replace("\r", "\n")
+    return _BLANK_LINES.sub("\n\n", unified).strip()
+
+
+def _text_problem(text: str) -> tuple[str, str] | None:
+    if len(text) > MAX_TEXT_CHARS:
+        return "text_too_long", f"The text is longer than {MAX_TEXT_CHARS:,} characters. Submit a shorter part of it."
+    if not text.strip():
+        return "empty_text", "The text is empty."
+    if any(unicodedata.category(ch) == "Cs" for ch in text):
+        return "invalid_text", "The text contains characters that are not valid Unicode text."
+    if all(unicodedata.category(ch)[0] in "CZ" for ch in text):
+        return "no_readable_text", "The text contains only control or invisible characters."
+    return None
+
+
+def ingest_text(
+    text: str,
+    *,
+    store: Store,
+    title: str | None = None,
+    source_label: str | None = None,
+    author: str | None = None,
+    published_at: str | None = None,
+    unverified_source_url: str | None = None,
+    content_kind: ContentKind = "article_text",
+) -> TextIngestResponse:
+    problem = _text_problem(text)
+    if content_kind not in get_args(ContentKind):
+        problem = ("invalid_content_kind", f"The content kind must be one of: {', '.join(get_args(ContentKind))}.")
+    if problem is not None:
+        code, message = problem
+        store.append_event(
+            operation="text_ingest_failed",
+            reason="User-supplied text was refused before storage.",
+            input_payload={"characters": len(text)},
+            output_payload={"code": code},
+            metadata={"code": code, "characters": len(text)},
+        )
+        raise IngestError(code, message, stage="validate")
+
+    submitted = text.replace("\x00", "")
+    readable = _normalize_text(submitted)
+    raw_sha256 = store.put_blob(submitted.encode("utf-8"))
+    text_sha256 = store.put_blob(readable.encode("utf-8"))
+    document_id = _document_id(raw_sha256)
+    cleaned_author = _clean_detail(author)
+    metadata: dict[str, Any] = {
+        "provenance": "user_supplied_unverified",
+        "content_kind": content_kind,
+        "source_label": _clean_detail(source_label),
+        "unverified_user_supplied_url": _clean_detail(unverified_source_url),
+        "source_url_fetched": False,
+        "word_count": len(readable.split()),
+        "character_count": len(readable),
+        "nul_characters_removed": len(text) - len(submitted),
+        "whitespace_normalized": readable != submitted,
+    }
+    document = StoredDocument(
+        document_id=document_id,
+        input_method="manual_text",
+        requested_url=None,
+        final_url=None,
+        raw_sha256=raw_sha256,
+        raw_content_type="text/plain; charset=utf-8",
+        text_sha256=text_sha256,
+        title=_clean_detail(title),
+        site_name=None,
+        authors=[cleaned_author] if cleaned_author else [],
+        published_at=_clean_detail(published_at),
+        fetched_at=datetime.now(timezone.utc),
+        metadata=metadata,
+    )
+    details = _user_details(document)
+    store.append_event(
+        operation="text_ingested",
+        reason="Archived user-supplied text. Its source, author and completeness are unverified and no link was opened.",
+        input_payload={"raw_sha256": raw_sha256},
+        output_payload={"text_sha256": text_sha256},
+        subject_id=document_id,
+        metadata={"raw_sha256": raw_sha256, "text_sha256": text_sha256, **metadata, **details},
+    )
+
+    existing = store.get_document(document_id)
+    if existing is None:
+        try:
+            store.save_document(document)
+        except StorageError:
+            existing = store.get_document(document_id)
+            if existing is None:
+                raise
+    if existing is None:
+        store.append_event(
+            operation="document_stored",
+            reason="Stored the document record linking the archived submission to its readable text.",
+            input_payload={"raw_sha256": raw_sha256, "text_sha256": text_sha256},
+            output_payload=document.model_dump(mode="json"),
+            subject_id=document_id,
+        )
+    else:
+        store.append_event(
+            operation="document_seen_again",
+            reason="The supplied text is identical to an already stored document; no new document was created.",
+            input_payload={"raw_sha256": raw_sha256},
+            output_payload={"document_id": document_id},
+            subject_id=document_id,
+        )
+    stored = existing or document
+    kept = _user_details(stored)
+    return TextIngestResponse(
+        already_stored=existing is not None,
+        document=stored.to_public(),
+        ignored_details=[name for name, value in details.items() if value and value != kept[name]],
+        audit_events=store.events(subject_id=document_id),
+        audit_verification=store.verify_ledger(),
+        limitations=TEXT_INGEST_LIMITATIONS,
+    )
+
+
+def _user_details(document: StoredDocument) -> dict[str, Any]:
+    return {
+        "title": document.title,
+        "source_label": document.metadata.get("source_label"),
+        "author": ", ".join(document.authors) or None,
+        "published_at": document.published_at,
+        "unverified_user_supplied_url": document.metadata.get("unverified_user_supplied_url"),
+        "content_kind": document.metadata.get("content_kind"),
+    }

@@ -204,6 +204,11 @@ class StoredDocument(BaseModel):
     def _utc(cls, value: datetime) -> datetime:
         return _to_utc(value)
 
+    def to_public(self) -> "StoredDocument":
+        hidden = {"text", "raw_text", "submitted_text"}
+        kept = {key: value for key, value in self.metadata.items() if key not in hidden}
+        return self.model_copy(update={"metadata": kept})
+
 
 class LedgerEvent(BaseModel):
     model_config = ConfigDict(extra="forbid")

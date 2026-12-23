@@ -3,19 +3,48 @@
 Local backend for Lumen. It has two paths:
 
 - a **controlled demo path** that is deterministic and makes no network or model calls;
-- a **real-article path** that fetches public articles and uses a language model to propose claims.
+- a **real-article path** that fetches public articles or accepts pasted text, and uses a language model to propose claims.
 
 Neither presents conclusions as final truth. The job of both is to make the method inspectable: claims, quotes, uncertainty, reasons, limitations, and audit references.
 
 Real-article routes:
 
 - `POST /ingest/url` — fetches one public article through the safety guard, archives it, and extracts its text.
+- `POST /ingest/text` — stores pasted article text, a social post, a transcript or an excerpt. Any link supplied with it is kept as an unverified label and never opened.
 - `GET /documents/{document_id}` — stored article details and audit events.
 - `POST /documents/{document_id}/claims` — model-assisted claim extraction. Every accepted claim quotes the article exactly.
 - `GET /documents/{document_id}/claims` — the most recently stored extraction run.
 - `GET /ledger/verify` — verifies the persistent audit ledger.
 
-Claim extraction needs Anthropic credentials in the server's environment, sends the article text to Anthropic, and costs money unless the same call is already recorded. The model defaults to `claude-haiku-5-5`; set `LUMEN_MODEL` to change it. There is no local-model client yet. Tests use a fake client and never call a model.
+### Choosing a model provider
+
+Set `LUMEN_LLM_PROVIDER` before starting the server. Lumen uses only the provider you choose and never switches to another one if it fails.
+
+| `LUMEN_LLM_PROVIDER` | Where the text goes | Needs |
+| --- | --- | --- |
+| `anthropic` (default) | Anthropic API | Anthropic credentials in the server's environment |
+| `claude_cli` | Anthropic, through the installed `claude` command | Claude Code installed and signed in |
+| `local` | A model server on this machine | `LUMEN_MODEL` |
+| `openai_compat` | The endpoint you name | `LUMEN_LLM_BASE_URL` and `LUMEN_MODEL` |
+
+| Setting | Use |
+| --- | --- |
+| `LUMEN_MODEL` | Model name. Defaults to `claude-haiku-5-5` for `anthropic` and `claude_cli`. Required for the other two. |
+| `LUMEN_LLM_BASE_URL` | Endpoint address up to, but not including, `/chat/completions`. `local` defaults to `http://localhost:11434/v1` (Ollama) and accepts only addresses on this machine. |
+| `LUMEN_LLM_API_KEY_ENV` | Name of the environment variable that holds the endpoint's key, if it needs one. |
+| `LUMEN_LLM_RESPONSE_FORMAT` | `json_schema` (default), `json_object` or `none`. Use the last two if the server does not support JSON schemas. |
+
+Example with Ollama:
+
+```bash
+LUMEN_LLM_PROVIDER=local LUMEN_MODEL=<installed model> uvicorn --app-dir apps/api app.main:app
+```
+
+- The model server's context window must fit the prompt plus about 1,200 words of article. Some servers cut longer input without an error, which leads to missed claims.
+- `local` and `openai_compat` record the `effort` setting but do not send it (`effort_sent: false`).
+- Cost is recorded as zero for a local endpoint (`cost_basis: zero_local_endpoint`). It is also recorded as zero when Lumen has no price for the model (`cost_basis: zero_assumed_unpriced_model`); in that case the provider may still charge you.
+- `claude_cli` runs with tools, project instructions and session history turned off. It records the cost Claude Code reports, which on a subscription is an estimate, not a charge.
+- Every provider records its calls and replays identical ones without a new request. Tests make no model or network calls.
 
 Controlled demo routes:
 
@@ -89,6 +118,7 @@ python -m compileall apps/api/app
 
 Limitations:
 
+- Pasted text is stored as the user supplied it. Its source, author and completeness are unverified.
 - On the real-article path, claims are proposed by a model, can be incomplete or misstated, and are not checked against evidence.
 - On the controlled demo path, claim extraction is a transparent placeholder and returns limitation metadata.
 - Contradiction detection is fixture/rule based only and does not run on real articles.
