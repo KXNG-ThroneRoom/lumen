@@ -49,7 +49,7 @@ Two paths exist side by side. The real pipeline is partly built, per `docs/PLAN.
 - Controlled manual text input through the API. Submitted text, source labels, and URLs are treated as user assertions, not facts. A URL supplied with manual text is stored as metadata only and is not fetched.
 - Deterministic confidence rules with visible reasons, a local hash-chained audit trace, and visible limitations.
 
-What does not exist yet: evidence search beyond related coverage, confidence bands on the `/inspect` page, screenshot and share input, published error rates, the phone app, or a hosted service.
+What does not exist yet: evidence search beyond related coverage, confidence bands on the `/inspect` page, a screenshot upload page (the API accepts screenshots with text read elsewhere), share input, published error rates, the phone app, or a hosted service.
 
 ## What Lumen is not
 

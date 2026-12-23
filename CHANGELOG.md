@@ -2,6 +2,16 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-23 — Screenshots and public challenges
+
+- **Screenshots can be added.** `POST /ingest/screenshot` stores a PNG, JPEG or WebP image with text read from it. Claims, coverage, evidence, framing and briefings then work as for pasted text.
+- **Signals, never a ruling on the image.** `GET /documents/{id}/provenance` lists file format, size, metadata, Content Credentials and missing context, each with its limitation. It always says that missing Content Credentials are normal.
+- **Handles stay unverified.** They are always labeled "handle shown in image: @X (unverified)", whatever the caller sends.
+- **Two readings are compared.** If OCR and a vision model differ in wording, figures, negation or handle, the report and the briefing say so.
+- **Screenshots never count as primary or official sources,** so an edited image cannot earn the primary-document bonus.
+- **Challenges and replies are recorded.** `POST /challenges`, `GET /challenges` and `POST /challenges/{id}/resolve` store every challenge and every decision permanently. Nothing is overwritten, and no score changes.
+- **Known gaps:** Lumen does not read text from images itself, submitters are not verified, and neither feature has a page yet.
+
 ## 2026-12-23 — Fixes from the review of framing analysis
 
 - **More accusing words are blocked, including disguised ones.** Lookalike letters, hyphens and invisible characters no longer get a word past the check.

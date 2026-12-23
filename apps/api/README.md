@@ -3,7 +3,7 @@
 Local backend for Lumen. It has two paths:
 
 - a **controlled demo path** that is deterministic and makes no network or model calls;
-- a **real-article path** that fetches public articles or accepts pasted text, and uses a language model to propose claims.
+- a **real-article path** that fetches public articles or accepts pasted text or screenshots, and uses a language model to propose claims.
 
 Neither presents conclusions as final truth. The job of both is to make the method inspectable: claims, quotes, uncertainty, reasons, limitations, and audit references.
 
@@ -11,6 +11,8 @@ Real-article routes:
 
 - `POST /ingest/url` — fetches one public article through the safety guard, archives it, and extracts its text.
 - `POST /ingest/text` — stores pasted article text, a social post, a transcript or an excerpt. Any link supplied with it is kept as an unverified label and never opened.
+- `POST /ingest/screenshot` — stores an image with text already read from it, and lists provenance signals. Never says whether an image shows what it appears to show.
+- `GET /documents/{document_id}/provenance` — the most recently stored provenance report for a screenshot.
 - `GET /documents/{document_id}` — stored article details and audit events.
 - `POST /documents/{document_id}/claims` — model-assisted claim extraction. Every accepted claim quotes the article exactly.
 - `GET /documents/{document_id}/claims` — the most recently stored extraction run.
@@ -22,6 +24,9 @@ Real-article routes:
 - `GET /documents/{document_id}/framing` — the most recently stored framing run.
 - `POST /documents/{document_id}/analyze` — runs every stage and returns a briefing with a status and confidence band for each claim.
 - `GET /documents/{document_id}/briefing` — the briefing for the newest stored stages. No network or model calls.
+- `POST /challenges` — files a challenge to an output or rule, or a publisher's reply.
+- `GET /challenges` — lists challenges with their current status and every decision. Filter with `document_id` and `target_id`.
+- `POST /challenges/{challenge_id}/resolve` — adds a decision. Nothing earlier is changed.
 - `GET /ledger/verify` — verifies the persistent audit ledger.
 
 ### Getting a briefing
@@ -85,6 +90,34 @@ curl -X POST http://127.0.0.1:8000/documents/<document_id>/framing \
 - Every device quotes the article exactly and says whether the words belong to the article or to someone it quotes.
 - Results describe wording. They do not show that anything is untrue, and they never change a claim's status or band.
 - Rules, techniques and response fields are in `docs/architecture/API_CONTRACT.md`.
+
+### Adding a screenshot
+
+Lumen does not read text from images. Read it with your own OCR tool or vision model and send it along:
+
+```bash
+curl -X POST http://127.0.0.1:8000/ingest/screenshot \
+  -H 'content-type: application/json' \
+  -d "{\"image_base64\": \"$(base64 < post.png | tr -d '\n')\", \"ocr_text\": \"<text in the image>\"}"
+```
+
+- This makes no network or model calls. For a large image, put the JSON in a file and send it with `-d @file.json`.
+- Send `vlm_post` as well to have the two readings compared. If they differ, the report warns you to inspect the original.
+- The returned `document_id` works with every other document route.
+- PNG, JPEG and WebP headers are read without extra packages. If Pillow is installed, it is used only for the picture fingerprint.
+
+### Challenging an output
+
+```bash
+curl -X POST http://127.0.0.1:8000/challenges \
+  -H 'content-type: application/json' \
+  -d '{"target_kind": "rule_version", "target_id": "lumen.rules.v0.3", "quoted_text": "<rule text>",
+       "failure_mode": "<what goes wrong>", "evidence_submitted": "<why>", "rule_version_referenced": "lumen.rules.v0.3",
+       "proposed_correction": "<what should change>", "severity": "medium", "reproducible": true}'
+```
+
+- Entries are permanent, so leave out personal details.
+- Submitter labels are self-described. The process is in `ADVERSARIAL_REVIEW.md`.
 
 ### Choosing a model provider
 
@@ -189,6 +222,7 @@ python -m compileall apps/api/app
 Limitations:
 
 - Pasted text is stored as the user supplied it. Its source, author and completeness are unverified.
+- Screenshot signals describe a file, not whether its content is true or who posted it.
 - On the real-article path, claims are proposed by a model, can be incomplete or misstated. The evidence check covers only documents you supply or the coverage check found, and its error rate on real news is unmeasured.
 - On the controlled demo path, claim extraction is a transparent placeholder and returns limitation metadata.
 - Independence is counted by fixed rules that miss paraphrased copying, shared ownership and common unnamed sources. The rules have no measured error rate.

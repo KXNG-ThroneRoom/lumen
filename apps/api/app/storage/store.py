@@ -186,6 +186,11 @@ def manual_text_document_id(raw: bytes) -> str:
     return "doc-" + sha256(b"manual_text\x00" + raw).hexdigest()[:16]
 
 
+def screenshot_document_id(image_sha256: str, text_sha256: str | None) -> str:
+    identity = f"screenshot\x00{image_sha256}{text_sha256 or ''}"
+    return "doc-" + sha256(identity.encode("ascii")).hexdigest()[:16]
+
+
 class StoredDocument(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -481,7 +486,10 @@ class Store:
             raise StorageError("raw_sha256 must be 64 lowercase hex characters")
         if doc.text_sha256 is not None and not _HEX64.match(doc.text_sha256):
             raise StorageError("text_sha256 must be 64 lowercase hex characters")
-        if doc.input_method == "manual_text":
+        if doc.input_method == "manual_text" and (doc.raw_content_type or "").startswith("image/"):
+            self.get_blob(doc.raw_sha256)
+            expected_id = screenshot_document_id(doc.raw_sha256, doc.text_sha256)
+        elif doc.input_method == "manual_text":
             expected_id = manual_text_document_id(self.get_blob(doc.raw_sha256))
         else:
             expected_id = "doc-" + doc.raw_sha256[:16]

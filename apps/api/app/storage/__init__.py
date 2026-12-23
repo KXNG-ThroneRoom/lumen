@@ -9,6 +9,7 @@ from .store import (
     compute_event_hash,
     default_data_dir,
     manual_text_document_id,
+    screenshot_document_id,
 )
 
 __all__ = [
@@ -20,4 +21,5 @@ __all__ = [
     "compute_event_hash",
     "default_data_dir",
     "manual_text_document_id",
+    "screenshot_document_id",
 ]

@@ -42,7 +42,23 @@ Coverage search (`apps/api/app/coverage/`):
 
 `related_urls` works without `discover` and accepts up to 10 addresses. One request can therefore fetch up to 20 article pages: 10 supplied and 10 found by search. All of them go through the URL guard. The ledger marks each fetch as `user_supplied` or `coverage_discovery`.
 
-Stored data: original pages, extracted text, and model outputs are kept in the local data directory, which git ignores.
+Screenshots (`apps/api/app/screenshots/`):
+
+- image files are untrusted. Lumen reads their headers with its own bounds-checked parsers, accepts only PNG, JPEG and WebP up to 10 MB, and refuses damaged files;
+- compressed text inside a PNG is unpacked only up to 64 KB;
+- if Pillow is installed, it decodes the image for the fingerprint only, up to 40 million pixels. Lumen does not install it. Keep it updated, since image decoders are a common target;
+- no network or model calls are made, and a supplied link is never opened;
+- the original image is stored unchanged and may hold location or device details. No API response returns the image or those details, except a software name;
+- the size limit applies after the request has been read, so a public deployment also needs a request size limit in front of the API.
+
+Challenges (`apps/api/app/challenges/`):
+
+- challenges and decisions are insert-only, and each is referenced by hash from the ledger;
+- there is no authentication. Submitter and resolver labels are claims, and anyone who can reach the API can file or resolve a challenge;
+- submitted text is untrusted and returned as written, so any page that shows it must escape it;
+- there is no rate limit and no way to remove an entry. Add access control and moderation before exposing these routes publicly.
+
+Stored data: original pages, screenshots, extracted text, and model outputs are kept in the local data directory, which git ignores.
 
 The API has no authentication. Anyone who can reach it can make it fetch pages and spend model credits, so keep it bound to your own machine. `docker-compose.yml` publishes both ports on `127.0.0.1` only. The web app forwards `/api/*` to the API, so `npm run dev` and `npm run start` also listen on `127.0.0.1` only.
 

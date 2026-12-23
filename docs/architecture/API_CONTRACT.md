@@ -250,6 +250,54 @@ Ledger events: `text_ingested`, then `document_stored` or `document_seen_again`.
 
 Failures are 422. Unusable text returns `detail` with `code` (`empty_text`, `no_readable_text`, `invalid_text`, `text_too_long`), `stage` and `message`. The ingestion step also defines `invalid_content_kind` for an unknown `content_kind`; over HTTP, request validation catches that value first. A malformed request, including an unknown `content_kind`, returns a `detail` list of `type`, `loc` and `msg`. Neither repeats what was submitted.
 
+### POST /ingest/screenshot
+
+Stores a user-supplied image and any text already read from it, then lists provenance signals. Makes no network calls and no model calls. Lumen does not read the text from the image itself: the caller supplies `ocr_text`, `vlm_post` or both.
+
+It never says whether an image shows what it appears to show. Every response carries this notice, word for word: "User-supplied screenshot/image; platform UI can be edited or cropped; absence of Content Credentials (C2PA) is normal and is not evidence of manipulation."
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `image_base64` | string | yes | Plain base64, without a `data:` prefix. PNG, JPEG or WebP, up to 10 MB decoded. |
+| `declared_mime` | string/null | no | Compared with the detected format. |
+| `ocr_text` | string/null | no | Up to 200,000 characters. |
+| `vlm_post` | object/null | no | A vision model's reading. Same fields as `extracted_post` below; only `body_text` is required. |
+| `unverified_source_url` | string/null | no | Up to 2,048 characters. Never opened. |
+| `title` | string/null | no | Up to 500 characters. |
+
+Response (`lumen.ingest.screenshot.v1`, `mode: "screenshot_ingest"`): `already_stored`, `document`, `provenance`, `provenance_notice`, `ignored_details`, `audit_events`, `audit_verification`, `limitations`, `limitations_ref`.
+
+**Document.** `document_id` is `doc-` plus the first 16 hex characters of the SHA-256 of `screenshot`, a zero byte, the image hash and the text hash, so it cannot be taken for a fetched page or pasted text. `input_method` is `manual_text`, `raw_content_type` is the detected image type, `raw_sha256` is the original image and `text_sha256` is the text. `metadata.provenance` is `user_supplied_screenshot`. The stored text is the OCR text, or the model's `body_text` if there is no OCR text. With no text at all, `text_sha256` is null and only the provenance is available. Every later stage works as for pasted text, with one difference: the evidence stage never treats a screenshot as a primary document, an official statement or direct reporting, whatever link came with it.
+
+**Provenance report.**
+
+| Field | Meaning |
+| --- | --- |
+| `image_sha256`, `byte_size`, `width`, `height`, `container_format` | Read from the file. |
+| `declared_mime`, `mime_mismatch` | The declared type, and whether it differs from the detected one. |
+| `perceptual_hash` | `dhash:` plus 16 hex characters if Pillow is installed and can decode the image. Otherwise `byteband:`, a fingerprint of the file's bytes that only helps to spot the same file. |
+| `has_exif`, `exif_software` | Whether there is an EXIF block, and a software name from EXIF or from PNG text. |
+| `c2pa_present`, `c2pa_note` | Whether a Content Credentials block was found. No signature is checked. The note always says: "Absence of Content Credentials (C2PA) is normal and is not evidence of manipulation." |
+| `screen_geometry_match` | The size fits a known screen, or a tall phone shape, and EXIF names no camera. |
+| `provenance_class` | `screenshot_of_post`, `screenshot_of_headline`, `screenshot_of_article_excerpt`, `chart_or_graphic` or `unknown_image`, from fixed rules over the text. |
+| `missing_context[]` | `missing_url`, `missing_timestamp`, `headline_only`, `possible_crop`, `missing_full_thread`. `missing_url` means that no link is visible in the image, even if one was supplied with it. |
+| `ocr_vlm_similarity`, `ocr_model_disagreement` | Described below. |
+| `extracted_post` | `platform_guess`, `visible_handle`, `handle_disclosure`, `timestamp_text`, `body_text`, `quoted_post_text`, `link_text`, `truncation_cues`. Null if there is no text. Body and quoted text are shortened to 500 characters. |
+| `signals[]` | `signal_id`, `value`, `explanation` and `limitation` for each signal. |
+| `limitations[]` | Always includes the notice above. |
+
+- `handle_disclosure` is always written by code as `handle shown in image: @X (unverified)`. A value sent by the caller is replaced. A handle is never stored as an author.
+- **Two readings.** With both an OCR text and a model reading, `ocr_vlm_similarity` is the lower of word overlap and word-order similarity, from 0 to 1. Interface lines such as dates and like counts are left out if that matches better. `ocr_model_disagreement` is true below 0.70. It is also true at any similarity if the model reading has a figure the OCR text lacks, if the number of negations differs, or if the handles differ. The report then says: "OCR and vision-model text diverged; inspect original screenshot before trusting extracted quotes."
+- The briefing for a screenshot shows the same notice and limitations. It repeats the divergence warning if any stored report for that document has one.
+
+**Records and replay.** The report is stored as a `screenshot_provenance` record. Ledger events: `screenshot_ingested`, then `document_stored`. An identical request adds nothing, and events missing after an interruption are added next time. The same image and text with a different model reading adds a second report to the same document. The first title and link are kept, and `ignored_details` names any that differ.
+
+Failures are 422 with `code`, `stage` and `message`: `invalid_base64`, `empty_image`, `image_too_large`, `unsupported_image`, `corrupt_image`, `invalid_text`, `no_readable_text` or `text_too_long`. They are recorded as `screenshot_ingest_failed` with the code and size only. A malformed request returns a `detail` list and does not repeat what was sent.
+
+### GET /documents/{document_id}/provenance
+
+Returns `latest`, `report_count`, `any_ocr_model_disagreement` and `limitations`. `latest` is null for a document that is not a screenshot. 404 if the document is unknown.
+
 ### GET /documents/{document_id}
 
 Returns `document` and its `audit_events`. 404 if unknown.
@@ -706,6 +754,38 @@ Each row may carry two signals, always in these words:
 - `divergence`, when at least two different streams fall on opposing sides: "Independent streams diverge on this claim (S supporting, C contradicting)." If both sides come from a single stream, the text is instead "One independent stream contains both supporting and contradicting passages on this claim."
 
 Code refuses any signal that uses words suggesting intent, such as "hid", "concealed", "omitted", "suppressed", "ignored" or "downplayed".
+
+### POST /challenges
+
+Files a challenge to an output or a rule, or a publisher's reply. This is the API form of the challenge packet in `ADVERSARIAL_REVIEW.md`. Makes no network or model calls.
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `target_kind` | string | yes | `claim`, `evidence_edge`, `coverage_report`, `framing_detection`, `rule_version` or `briefing`. |
+| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version only has to look like `lumen.rules.v0.3`. |
+| `subject_document_id` | string/null | unless `rule_version` | The document the output belongs to. |
+| `quoted_text` | string | yes | Up to 300 characters. |
+| `failure_mode`, `proposed_correction` | string | yes | Up to 1,000 characters each. |
+| `evidence_submitted` | string | yes | Up to 1,000 characters. |
+| `rule_version_referenced` | string | yes | Up to 200 characters. |
+| `severity` | string | yes | `low`, `medium`, `high` or `blocking`. |
+| `reproducible` | boolean | yes | |
+| `audit_ref` | string/null | no | Up to 200 characters. |
+| `submitted_by_label` | string | no | `public_submitter` (default), `publisher_right_of_reply` or `auditor`. Self-described and not verified. |
+
+Returns the stored challenge: the fields above plus `challenge_id`, `status: "open"` and `created_at`. Text over a limit is refused, never cut. Sending an identical challenge returns the first one.
+
+Failures are 422: `subject_document_not_found`, `subject_document_required`, `target_not_found`, or a malformed request, which returns a `detail` list and does not repeat what was sent.
+
+### GET /challenges
+
+Optional filters: `document_id` and `target_id`. Returns `challenges`, `total` and `limitations`. Each entry has the original `challenge`, its `effective_status` and every entry in `resolutions`, oldest first. The original always shows `status: "open"`; `effective_status` comes from the newest decision. An unknown document returns an empty list.
+
+### POST /challenges/{challenge_id}/resolve
+
+Adds a decision. Body: `status` (`accepted`, `partially_accepted`, `rejected_with_reason`, `deferred` or `needs_human_decision`), `reason` (up to 1,000 characters), `resolver_label` (up to 200, not verified) and optional `audit_ref`. Returns the stored decision with `resolution_id`, `challenge_id` and `resolved_at`. 404 `challenge_not_found` if unknown.
+
+Challenges and decisions are stored as separate insert-only records (`challenge`, `challenge_resolution`) with `challenge_submitted` and `challenge_resolved` ledger events. A new decision never changes the challenge or an earlier decision. Repeating the newest decision adds nothing. No challenge or decision changes a claim, a score or a stored result.
 
 ### GET /ledger/verify
 
