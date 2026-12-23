@@ -308,6 +308,79 @@ Failures return `detail` with `code`, `stage: "claims"`, and `message`. Status i
 
 Returns `latest`, `run_count`, and `limitations`. 404 if no claims have been extracted. `latest` is the run stored most recently. Repeating an older, already stored run does not make it the latest.
 
+### POST /documents/{document_id}/coverage
+
+Compares a stored document with related articles and counts how many separate evidence streams they form. Follows `CONSTITUTION.md` Article VII: many outlets repeating one origin are one stream. Uses fixed rules only and makes no model calls. Makes no network calls unless `related_urls` or `discover` is used.
+
+| Field | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `related_document_ids` | list of strings | `[]` | Up to 30 stored documents. |
+| `related_urls` | list of strings | `[]` | Up to 10. Each is fetched and stored as by `POST /ingest/url`. |
+| `discover` | boolean | `false` | Searches GDELT and Google News for related articles. |
+| `max_candidates` | integer | `5` | 1 to 10. The most search results Lumen will try to fetch. |
+
+Response: an `IndependenceReport` plus `failed_urls`. It never includes full article text.
+
+| Field | Meaning |
+| --- | --- |
+| `report_id` | `cov-` plus 16 hex characters, a fingerprint of the report's content without its timestamp. Warnings, failed addresses and search results are part of that content; see below. |
+| `subject_document_id`, `analyzed_document_ids`, `total_articles` | What was compared. |
+| `independent_evidence_streams` | The number of clusters. Never the article count. |
+| `clusters[]` | `cluster_id`, `root_document_id`, `root_origin_label`, `member_document_ids`, `dependency_reasons`, `overlap_receipts`. |
+| `cross_stream_overlaps[]` | Shared passages between articles that were kept in separate streams. |
+| `dependency_signals[]` | `document_id`, `signal_kind`, `matched_text`, `origin_label`, `target_document_id`. |
+| `warnings` | What the reader needs to know about this count. When there are more articles than streams, the first states both numbers. |
+| `rule_version` | `lumen.independence.v0.1`. |
+| `limitations`, `created_at` | As elsewhere. |
+| `metadata.discovery` | Null when no search was asked for. Otherwise `query`, `selected_urls` (the results Lumen tried to fetch) and `services[]`: `name`, `host`, `outcome` (`answered` or `failed`), `returned_urls`, and `hidden_links`, the number of links that did not reveal the publisher. |
+| `failed_urls[]` | `url`, `code`, `stage`, `message` for each entry in `related_urls` that could not be read. The rest of the analysis still runs. |
+
+**Overlap receipts.** Text is split into words, ignoring case, punctuation and invisible characters, then into runs of five words (shingles). Jaccard is shared shingles over all shingles. Containment is shared shingles over the shorter article's shingles, so a short reprint of a long story is caught. The first matching row applies:
+
+| `match_kind` | Rule | Joins streams |
+| --- | --- | --- |
+| `exact_copy` | Same words, or Jaccard of at least 0.92 | yes |
+| `near_duplicate` | Jaccard of at least 0.45 | yes |
+| `trimmed_reprint` | Containment of at least 0.65 | yes |
+| `shared_passage` | An unbroken run of at least 18 shared words | no, but disclosed |
+
+Unless the two texts are word for word the same, the first three also need at least 18 shared words. `shared_excerpt` is copied from the source document, at most 240 characters, and never more than half the words of the shorter article. `source_doc_id` is the earlier article.
+
+**Dependency signals.** `matched_text` is the credit, link or sentence that was found, cut to 120 characters and to half the length of the document's text, whichever is shorter.
+
+| `signal_kind` | Found from | Joins streams when |
+| --- | --- | --- |
+| `wire_credit` | Dateline, byline, "Reporting by" line, closing credit, copyright line or publisher naming Associated Press, Reuters, Agence France-Presse, Bloomberg News or Storyful. Photo and image credits such as "Credit: Reuters" do not count. | another article has the same credit and shares names |
+| `press_release_origin` | PR Newswire, Business Wire or GlobeNewswire credit, or a link to a press release | same credit and shared names, or the same link |
+| `syndication_notice` | "Originally published by", "Distributed by" and similar, a canonical link to another site, or two articles with the same address | same notice and shared names, the named outlet is in the set and shares names, or the same address |
+| `single_social_origin` | A link to a post, a handle next to wording such as "in a post on X", or words quoted from a post on a named platform | same post; or same handle, shared names and dates not known to be more than 72 hours apart; or same platform, a speaker name in common and the same quoted words |
+| `shared_byline_dateline` | The same named author on two articles that share names, published within 48 hours. Both dates must be known. | always |
+| `citation_link` | A link to another analyzed article on a related subject, or wording that credits its outlet or wire service | the citing article joins the stream it depends on, but never joins two streams to each other |
+| `circular_reference` | Citations that lead back to where they started | always |
+
+- "Shares names" means at least three capitalized names in common, making up at least 40% of the names in the article with fewer.
+- A link counts as a citation only if the two articles share at least three names making up 20% of the names in the article with fewer, or at least five longer words making up 30% of such words in the article with fewer. A link to a social post always counts. Links that fail this test are listed in `warnings`.
+- An article that cites several separate sources, such as a roundup, is placed with the earliest of them. The others stay separate, and `warnings` names them. If a group of articles joined by other signals contains a citation, the whole group depends on the cited source only when the group's own root cites it.
+- Posts are recognized on X (Twitter), Truth Social, Bluesky, Threads, Mastodon, Instagram, Facebook and TikTok. If a handle or quotation could refer to different linked posts, it joins nothing and `warnings` says so. Quoted words match when at least six in a row are the same, or when a whole quotation of four or more words is.
+- The root of a stream is the earliest dated article that does not cite another article in it. If the citations form a loop, the earliest article is used. Undated articles come last, then document ID decides. Missing, implausible or imprecise dates are disclosed in `warnings`.
+- `warnings` also names credits that appear in more than one stream, links to the same page outside the set, and articles that may cover a different event.
+- The order of `related_document_ids` and `related_urls` does not change the result or the `report_id`.
+- Copying is measured in runs of whole words, so trimmed reprints in Chinese, Japanese, Thai and other text written without spaces can be missed. Names are not recognized in scripts without capital letters. `limitations` says so in every report.
+
+**Search.** With `discover: true`, up to six words from the document's title, or from its first usable claim if it has no usable title, are sent to `api.gdeltproject.org` and `news.google.com`. Article text is never sent. Every result is fetched through the same guard as `POST /ingest/url`. Google News links that hide the publisher's address are not opened. Results that share few names with the document are left out and listed in `warnings`. Failed searches and fetches are also listed there.
+
+The report is stored as a `coverage_report` record with a `coverage_clustered` ledger event. Repeating an analysis with the same result returns the stored report and adds no coverage event. If an earlier attempt stored the report but stopped before writing its event, the next identical analysis adds the missing event.
+
+`report_id` covers everything in the report except the timestamp. The same articles can therefore get a new `report_id`, and a new stored report, when an address fails that worked before, fails with a different error, or when a search service fails or returns different results. Compare `clusters`, not `report_id`, to see whether the grouping changed.
+
+The event's metadata repeats `discovery`. `url_fetched` and `url_fetch_failed` events carry `ingest_source`: `user_supplied` or `coverage_discovery`.
+
+Failures: 404 for an unknown document, 422 with code `related_document_not_found` for an unknown related document, and 422 for a malformed request.
+
+### GET /documents/{document_id}/coverage
+
+Returns `latest`, `report_count` and `limitations`. `latest` is null and `report_count` is 0 if no analysis has run. 404 if the document is unknown. `latest` is the report stored most recently. Repeating an older, already stored analysis does not make it the latest.
+
 ### GET /ledger/verify
 
 Returns `AuditVerification` for the persistent ledger. `GET /audit/verify` covers only the in-memory demo ledger. The verification rules above apply to both.

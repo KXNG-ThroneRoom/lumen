@@ -17,6 +17,17 @@ from .briefing import generate_briefing
 from .claim_extraction import extract_claims
 from .claims import EXTRACTION_LIMITATIONS, extract_claims as extract_article_claims
 from .claims.types import ExtractionRun
+from .coverage import (
+    COVERAGE_LIMITATIONS,
+    RECORD_KIND as COVERAGE_RECORD_KIND,
+    CoverageLookup,
+    CoverageRequest,
+    CoverageResponse,
+    IndependenceReport,
+    analyze_coverage,
+    failure_warnings,
+    ingest_candidates,
+)
 from .llm import create_llm_client
 from .llm.types import LLMClient, LLMError
 from .contradiction import detect_contradictions
@@ -377,3 +388,45 @@ def get_document_claims(document_id: str, store: Store = Depends(get_store)) -> 
     if not runs:
         raise HTTPException(status_code=404, detail={"code": "not_extracted", "message": "No claims have been extracted for this document yet."})
     return {"latest": runs[-1], "run_count": len(runs), "limitations": EXTRACTION_LIMITATIONS}
+
+
+@app.post("/documents/{document_id}/coverage", response_model=CoverageResponse)
+def analyze_document_coverage(
+    document_id: str, request: CoverageRequest, store: Store = Depends(get_store)
+) -> CoverageResponse:
+    document = store.get_document(document_id)
+    if document is None or document.text_sha256 is None:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "No such document."})
+    for related_id in request.related_document_ids:
+        related = store.get_document(related_id)
+        if related is None or related.text_sha256 is None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "related_document_not_found",
+                    "stage": "coverage",
+                    "message": f"No stored document with text has the ID {related_id}.",
+                },
+            )
+    ingested = ingest_candidates(sorted(request.related_urls), lambda url: ingest_url(url, store=store))
+    report = analyze_coverage(
+        document_id,
+        [*request.related_document_ids, *ingested.document_ids],
+        store,
+        discover=request.discover,
+        max_candidates=request.max_candidates,
+        extra_warnings=failure_warnings(ingested.failed),
+    )
+    return CoverageResponse(**report.model_dump(), failed_urls=ingested.failed)
+
+
+@app.get("/documents/{document_id}/coverage", response_model=CoverageLookup)
+def get_document_coverage(document_id: str, store: Store = Depends(get_store)) -> CoverageLookup:
+    if store.get_document(document_id) is None:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "No such document."})
+    reports = store.list_records(COVERAGE_RECORD_KIND, subject_id=document_id)
+    return CoverageLookup(
+        latest=IndependenceReport.model_validate(reports[-1]) if reports else None,
+        report_count=len(reports),
+        limitations=COVERAGE_LIMITATIONS,
+    )

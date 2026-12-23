@@ -38,6 +38,12 @@ TEXT_INGEST_LIMITATIONS = [
     "Storing text checks nothing. Its claims are listed in a separate step, and none are checked against evidence yet.",
 ]
 
+IngestSource = Literal["user_supplied", "coverage_discovery"]
+_URL_ORIGINS: dict[IngestSource, str] = {
+    "user_supplied": "user-supplied URL",
+    "coverage_discovery": "URL found by the related-coverage search",
+}
+
 ContentKind = Literal["article_text", "social_post", "transcript", "excerpt"]
 _BLANK_LINES = re.compile(r"\n[^\S\n]*\n\s*")
 
@@ -139,18 +145,20 @@ def ingest_url(
     resolver: Resolver | None = None,
     limits: FetchLimits | None = None,
     respect_robots: bool = True,
+    ingest_source: IngestSource = "user_supplied",
 ) -> UrlIngestResponse:
     """Fetch, archive, extract and store one article. Raises IngestError."""
 
+    origin = _URL_ORIGINS[ingest_source]
     try:
         fetched = fetch_url(url, transport=transport, resolver=resolver, limits=limits, respect_robots=respect_robots)
     except FetchError as exc:
         store.append_event(
             operation="url_fetch_failed",
-            reason="Guarded fetch of a user-supplied URL did not produce a usable page.",
+            reason=f"Guarded fetch of a {origin} did not produce a usable page.",
             input_payload={"requested_url": url},
             output_payload={"code": exc.code, "status_code": exc.status_code},
-            metadata={"code": exc.code, "status_code": exc.status_code},
+            metadata={"code": exc.code, "status_code": exc.status_code, "ingest_source": ingest_source},
         )
         raise IngestError(exc.code, exc.message, stage="fetch", status_code=exc.status_code) from exc
 
@@ -170,11 +178,11 @@ def ingest_url(
     }
     store.append_event(
         operation="url_fetched",
-        reason="Fetched a user-supplied URL through the URL safety guard and archived the raw bytes unmodified.",
+        reason=f"Fetched a {origin} through the URL safety guard and archived the raw bytes unmodified.",
         input_payload={"requested_url": url},
         output_payload=fetch_record,
         subject_id=document_id,
-        metadata=fetch_record,
+        metadata={**fetch_record, "ingest_source": ingest_source},
     )
 
     try:

@@ -23,6 +23,18 @@ Model calls (`apps/api/app/llm/`):
 - article text is untrusted and may contain instructions aimed at the model. The model has no tools and can only propose claims, and code rejects any claim whose quote is not in the article. This limits prompt injection but does not rule it out;
 - prompt and article text are not written to logs. Successful calls, including the model's output, are kept in the local store so they can be replayed.
 
+Coverage search (`apps/api/app/coverage/`):
+
+- runs only when a request sets `discover` to true;
+- contacts two fixed HTTPS hosts, `api.gdeltproject.org` and `news.google.com`. Neither a request nor an article can change them. These two calls do not pass through the URL guard;
+- sends them up to six words from the title or a claim, and never article text;
+- does not follow redirects from either service and limits response size;
+- refuses any feed that declares a document type or entity, whatever its text encoding, before reading its contents;
+- fetches every result through the same URL guard as user-supplied addresses, and tries at most 10 per request;
+- records the query, the services contacted and the addresses they returned in the report and the ledger.
+
+`related_urls` works without `discover` and accepts up to 10 addresses. One request can therefore fetch up to 20 article pages: 10 supplied and 10 found by search. All of them go through the URL guard. The ledger marks each fetch as `user_supplied` or `coverage_discovery`.
+
 Stored data: original pages, extracted text, and model outputs are kept in the local data directory, which git ignores.
 
 The API has no authentication. Anyone who can reach it can make it fetch pages and spend model credits, so keep it bound to your own machine. `docker-compose.yml` publishes both ports on `127.0.0.1` only. The web app forwards `/api/*` to the API, so `npm run dev` and `npm run start` also listen on `127.0.0.1` only.

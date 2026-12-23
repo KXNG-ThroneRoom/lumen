@@ -19,9 +19,27 @@ Public article URL
   -> Text and page details extracted (apps/api/app/article.py)
   -> Model proposes claims; code accepts or rejects them (apps/api/app/claims, apps/api/app/llm)
   -> Claims shown as unchecked on /inspect
+
+Stored document + related articles
+  -> Shared text, credits, posts, bylines and citations found by fixed rules (apps/api/app/coverage)
+  -> Articles with a common origin grouped into one evidence stream
+  -> Independence report with quoted receipts
 ```
 
-Each step is written to a persistent, append-only ledger. Evidence search, source independence, and scoring are not connected to this path yet. `docs/PLAN.md` sets what comes next, and `API_CONTRACT.md` documents the routes.
+Each step is written to a persistent, append-only ledger. The independence report is available through the API only: `/inspect` does not show it, and it does not change any claim's status. Evidence search and scoring are not connected to this path yet. `docs/PLAN.md` sets what comes next, and `API_CONTRACT.md` documents the routes.
+
+### Coverage modules
+
+| Module | Role |
+| --- | --- |
+| `documents.py` | Loads stored text, links, dates and names for comparison. |
+| `similarity.py` | Measures copied text and finds the longest shared passage. |
+| `social.py` | Recognizes social posts, handles and words quoted from posts. |
+| `origin.py` | Finds credits and shared origins, then groups articles into streams. |
+| `discovery.py` | Searches GDELT and Google News, only when asked. |
+| `analyze.py` | Runs the steps, then stores the report and its ledger event. |
+
+Grouping uses exact comparison of every pair of articles. `similarity.py` also provides MinHash estimates for larger sets; no result depends on them today. Thresholds and grouping rules are listed in `API_CONTRACT.md`.
 
 ## v0.2 architecture flow
 
