@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 
 from ..claims.matching import tolerant_normalize
-from .language import AxisWord, DatePart, Quantity, Reading, is_past_form, read
+from .language import POUND_MASS, POUND_WORD, AxisWord, DatePart, Quantity, Reading, is_past_form, read
 from .types import EvidenceStance
 
 MIN_MATCHED_UNITS = 2
@@ -12,6 +12,10 @@ MIN_ALIGNMENT = 0.6
 MIN_SUPPORT_ALIGNMENT = 0.8
 MIN_ARGUMENT_OVERLAP = 0.6
 EXACT_FIGURE_TOLERANCE = 0.0005
+CONVERSION_TOLERANCE = 0.03
+DEGREE_TOLERANCE = 1.0
+EXTENTS = frozenset("tall wide long deep high thick".split())
+CALLED_FALSE = "one of the two calls the statement false"
 OPPOSITES = frozenset({EvidenceStance.SUPPORTED, EvidenceStance.CONTRADICTED})
 
 
@@ -19,6 +23,7 @@ OPPOSITES = frozenset({EvidenceStance.SUPPORTED, EvidenceStance.CONTRADICTED})
 class RuleReading:
     stance: EvidenceStance
     reason: str
+    unresolved_conflict: bool = False
 
 
 @dataclass
@@ -204,11 +209,29 @@ def _role(reading: Reading, item: Quantity) -> str:
     return "by" if moves else "level"
 
 
+def _aligned(wanted: Quantity, item: Quantity) -> tuple[Quantity, Quantity]:
+    def weighed(first: Quantity, second: Quantity) -> Quantity:
+        if first.unit == "£" and first.nouns == POUND_WORD and second.unit == "mass":
+            return replace(first, unit="mass", measure=POUND_MASS)
+        return first
+
+    return weighed(wanted, item), weighed(item, wanted)
+
+
+def _same_kind(wanted: Quantity, item: Quantity) -> bool:
+    if wanted.unit != item.unit:
+        return False
+    if wanted.unit == "count":
+        return wanted.head in item.nouns or item.head in wanted.nouns
+    extents = wanted.nouns & EXTENTS, item.nouns & EXTENTS
+    return not all(extents) or bool(extents[0] & extents[1])
+
+
 def _comparable(claim: Reading, wanted: Quantity, evidence: Reading, item: Quantity) -> bool:
     pair = "pair:"
     if wanted.unit.startswith(pair) or item.unit.startswith(pair):
         return wanted.unit.startswith(pair) and item.unit.startswith(pair)
-    if wanted.unit != item.unit or (wanted.unit == "count" and not wanted.nouns & item.nouns):
+    if not _same_kind(wanted, item):
         return False
     if wanted.rate != item.rate or not _same_actor(claim, wanted.index, evidence, item.index, item.clause):
         return False
@@ -219,32 +242,49 @@ def _comparable(claim: Reading, wanted: Quantity, evidence: Reading, item: Quant
 def _figure_result(wanted: Quantity, item: Quantity) -> str:
     if wanted.unit.startswith("pair:"):
         return "same" if wanted.unit == item.unit else "different"
-    slack = EXACT_FIGURE_TOLERANCE * max(abs(value) for value in (wanted.low, wanted.high, item.low, item.high) if abs(value) < 1e300)
-    if wanted.low - slack <= item.low and item.high <= wanted.high + slack:
+    converted = wanted.measure != item.measure
+    low, high = wanted.base if converted else (wanted.low, wanted.high)
+    found_low, found_high = item.base if converted else (item.low, item.high)
+    tolerance = CONVERSION_TOLERANCE if converted else EXACT_FIGURE_TOLERANCE
+    slack = tolerance * max(abs(value) for value in (low, high, found_low, found_high) if abs(value) < 1e300)
+    if converted and wanted.unit == "temperature":
+        slack = DEGREE_TOLERANCE
+    if low - slack <= found_low and found_high <= high + slack:
         return "same"
-    if item.low <= wanted.low and wanted.high <= item.high:
+    if found_low <= low and high <= found_high:
         return "loose"
-    if wanted.high < item.low - slack or item.high < wanted.low - slack:
-        return "loose" if _rounds_to(wanted, item) else "different"
+    if high < found_low - slack or found_high < low - slack:
+        close = _converts_to(wanted, item) or _converts_to(item, wanted) if converted else _rounds_to(wanted, item)
+        return "loose" if close else "different"
     return "loose"
+
+
+def _digits(value: float) -> int:
+    return len(f"{abs(value):.10g}".replace(".", "").strip("0"))
+
+
+def _converts_to(source: Quantity, target: Quantity) -> bool:
+    if source.low != source.high or target.low != target.high or target.measure is None:
+        return False
+    value = (source.base[0] - target.measure.offset) / target.measure.factor
+    return float(f"{value:.{max(1, _digits(target.low))}g}") == target.low
 
 
 def _rounds_to(wanted: Quantity, item: Quantity) -> bool:
     if wanted.low != wanted.high or item.low != item.high:
         return False
     coarse, fine = sorted((wanted, item), key=lambda value: len(f"{value.low:.10g}".rstrip("0").replace(".", "")))
-    digits = len(f"{coarse.low:.10g}".replace(".", "").strip("0"))
-    fine_digits = len(f"{fine.low:.10g}".replace(".", "").strip("0"))
-    return fine_digits > digits and float(f"{fine.low:.{max(1, digits)}g}") == coarse.low
+    digits = _digits(coarse.low)
+    return _digits(fine.low) > digits and float(f"{fine.low:.{max(1, digits)}g}") == coarse.low
 
 
 def _compare_figures(claim: Reading, evidence: Reading, signals: _Signals) -> int:
     compared = 0
     for wanted in claim.quantities:
         results = {
-            _figure_result(wanted, item): item
-            for item in evidence.quantities
-            if _comparable(claim, wanted, evidence, item)
+            _figure_result(left, right): right
+            for left, right in (_aligned(wanted, item) for item in evidence.quantities)
+            if _comparable(claim, left, evidence, right)
         }
         compared += bool(results)
         if "same" in results:
@@ -289,8 +329,11 @@ def _units(claim: Reading, evidence: Reading) -> Iterator[bool]:
 
 
 def read_stance(claim_text: str, evidence_quote: str) -> RuleReading:
-    first, second = read(claim_text), read(evidence_quote)
-    if tolerant_normalize(claim_text).casefold().rstrip(".") == tolerant_normalize(evidence_quote).casefold().rstrip("."):
+    return compare_readings(read(claim_text), read(evidence_quote))
+
+
+def compare_readings(first: Reading, second: Reading) -> RuleReading:
+    if tolerant_normalize(first.text).casefold().rstrip(".") == tolerant_normalize(second.text).casefold().rstrip("."):
         if first.pieces and not first.unsettled:
             return RuleReading(EvidenceStance.SUPPORTED, "the passage states the claim in the same words")
         return _insufficient("the passage does not settle the claim")
@@ -324,25 +367,34 @@ def read_stance(claim_text: str, evidence_quote: str) -> RuleReading:
     if changed:
         return _insufficient(changed)
     _compare_negation(claim, evidence, negated, signals)
-    if claim.denies_all != evidence.denies_all:
-        signals.opposed.append("one of the two calls the statement false")
+    denied = claim.denied(claim), evidence.denied(claim)
+    if None in denied:
+        return _insufficient("the passage calls something false, but it is not clear that it means this claim")
+    if denied[0] != denied[1]:
+        if not denied[0] and claim.reports_speech():
+            return _insufficient("the claim is about what someone said, and the passage says the statement itself is false")
+        signals.opposed.append(CALLED_FALSE)
     _compare_dates(claim, evidence, axis_clauses | action_clauses or shared_clauses, signals)
     return _decide(claim, signals, bool(negated[0] or negated[1]), matched / total)
 
 
 def _decide(claim: Reading, signals: _Signals, any_negation: bool, alignment: float) -> RuleReading:
+    def unresolved(reason: str) -> RuleReading:
+        conflict = bool(signals.opposed or signals.differing_figure)
+        return RuleReading(EvidenceStance.INSUFFICIENT, reason, unresolved_conflict=conflict)
+
     figures_first = signals.differing_figure is not None or any(axis.axis == "direction" for axis in claim.axes)
     if signals.differing_date and figures_first:
-        return _insufficient(f"the passage covers a different date: {signals.differing_date}")
-    if len(signals.opposed) > 1 and len(set(signals.opposed)) > 1 and "one of the two calls the statement false" in signals.opposed:
-        return _insufficient("the passage reverses the claim more than once")
+        return unresolved(f"the passage covers a different date: {signals.differing_date}")
+    if CALLED_FALSE in signals.opposed and len(set(signals.opposed)) > 1:
+        return unresolved("the passage reverses the claim more than once")
     if signals.opposed:
         if any("more than one way" in item or "different ways" in item for item in signals.unclear):
-            return _insufficient(signals.unclear[0])
+            return unresolved(signals.unclear[0])
         return RuleReading(EvidenceStance.CONTRADICTED, signals.opposed[0])
     if signals.differing_figure or signals.differing_date:
         if any_negation:
-            return _insufficient("a figure or date differs but the wording is negated")
+            return unresolved("a figure or date differs but the wording is negated")
         if signals.differing_figure:
             return RuleReading(EvidenceStance.CONTRADICTED, f"the figures differ: {signals.differing_figure}")
         return RuleReading(EvidenceStance.CONTRADICTED, f"the dates differ: {signals.differing_date}")
@@ -358,11 +410,20 @@ def check_stance_deterministic(claim_text: str, evidence_quote: str) -> Evidence
 
 
 def reconcile_checkers(
-    primary_stance: EvidenceStance, secondary_stance: EvidenceStance | None
+    primary_stance: EvidenceStance, secondary_stance: EvidenceStance | None, unresolved_conflict: bool = False
 ) -> tuple[bool, str | None]:
-    if secondary_stance is None or {primary_stance, secondary_stance} != OPPOSITES:
+    if secondary_stance is None:
         return False, None
+    primary, secondary = EvidenceStance(primary_stance), EvidenceStance(secondary_stance)
+    readings = {primary, secondary}
+    opposed = readings == OPPOSITES
+    mixed = EvidenceStance.CONFLICTING in readings and bool(readings & OPPOSITES)
+    missed = primary is EvidenceStance.INSUFFICIENT and secondary is EvidenceStance.CONTRADICTED
+    unsettled = unresolved_conflict and secondary is EvidenceStance.INSUFFICIENT and primary in OPPOSITES
+    if not (opposed or mixed or missed or unsettled):
+        return False, None
+    detail = " after finding a reversed wording or figure it could not settle" if unsettled else ""
     return True, (
-        f"checkers disagree: the first checker read this passage as {EvidenceStance(primary_stance).value}, "
-        f"the fixed-rule checker as {EvidenceStance(secondary_stance).value}. Neither reading was discarded."
+        f"checkers disagree: the first checker read this passage as {primary.value}, "
+        f"the fixed-rule checker as {secondary.value}{detail}. Neither reading was discarded."
     )

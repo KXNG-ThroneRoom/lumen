@@ -8,9 +8,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..llm.types import Effort, LLMCallRecord
 
-RULE_VERSION = "lumen.evidence.v0.1"
+RULE_VERSION = "lumen.evidence.v0.2"
 MAX_RATIONALE_CHARS = 280
 MAX_PROPOSED_QUOTE_CHARS = 300
+MAX_PRIOR_CHECK_CHARS = 300
 MAX_EVIDENCE_DOCUMENTS = 30
 PRIOR_CHECK_DISCLAIMER = "Prior external examination shown as context only; not a Lumen verdict."
 
@@ -19,6 +20,7 @@ RunMethod = Literal["model_assisted", "deterministic_rule"]
 RejectionReason = Literal[
     "quote_not_found",
     "quote_too_long",
+    "quote_too_short",
     "quote_multi_sentence",
     "self_reference",
     "empty_quote",
@@ -32,9 +34,10 @@ EVIDENCE_LIMITATIONS: list[str] = [
     "Every quote shown was found word for word in the evidence document by code. A real quote can still be read wrongly.",
     "The fixed-rule checker compares English words, names, figures, dates and negation. It misses paraphrase, sarcasm "
     "and context from other sentences, and usually answers insufficient when unsure.",
-    "Passages longer than 50 words are not used as quotes, and only the closest few passages per claim are compared.",
-    "Streams are counted from the latest source-independence report. Documents that report does not cover are never "
-    "counted as extra independent streams.",
+    "Sentences longer than 50 words or 360 characters are never quoted or compared, and a model is shown only the closest "
+    "few sentences per claim.",
+    "Streams are counted by the source-independence rules. A document that shares an origin with the article being checked "
+    "is listed but never counted, for or against, even if it adds reporting of its own.",
     "How close a source is to the original is judged from its address, credits and wording. For pasted text those "
     "details were typed in by the user and are not verified.",
     "Earlier fact-checks are shown in their publisher's own words as context. They do not affect any stance or count.",

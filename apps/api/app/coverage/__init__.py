@@ -1,6 +1,6 @@
-from .analyze import RECORD_KIND, analyze_coverage
+from .analyze import RECORD_KIND, analyze_coverage, group_documents
 from .discovery import failure_warnings, ingest_candidates
-from .documents import CoverageError
+from .documents import CoverageError, load_document
 from .types import (
     COVERAGE_LIMITATIONS,
     RULE_VERSION,
@@ -35,5 +35,7 @@ __all__ = [
     "ReportMetadata",
     "analyze_coverage",
     "failure_warnings",
+    "group_documents",
     "ingest_candidates",
+    "load_document",
 ]

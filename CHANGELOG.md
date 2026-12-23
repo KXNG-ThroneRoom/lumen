@@ -2,6 +2,15 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-23 — Fixes from the review of evidence comparison
+
+- **Reprints of the article never count as support.** They add 0 streams on either side. Documents missing from the coverage report are now grouped by the same rules before anything is counted.
+- **Quotes are capped at 360 characters** as well as 50 words, so text without spaces cannot leak an article. Quotes with no content, such as "the", are rejected.
+- **Contradictions the model skips are shown.** The fixed-rule checker reads every related sentence in each document, and more kinds of disagreement are flagged.
+- **Better reading of wording.** "Did not, despite pressure, approve" is a denial. "Is a myth" and "falsely claimed" count against a claim. Miles and kilometers are converted before figures are compared.
+- **Safer fact-check files.** Deeply nested files are refused, only web links are kept, and long wording is cut.
+- **Evaluation set grown to 43 cases** covering each of these faults.
+
 ## 2026-12-23 — Evidence for and against claims
 
 - **Claims can be compared with other stored articles.** `POST /documents/{id}/evidence` lists passages that support, contradict or give context to each claim. Every quote is checked word for word by code; invented ones are rejected and counted.

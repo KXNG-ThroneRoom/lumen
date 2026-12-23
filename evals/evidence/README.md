@@ -21,6 +21,14 @@ Gates. The script exits with an error if any fails:
 | Stream counts correct on both sides | Cases with scripted proposals, except those with a deliberate misreading | 100% |
 | Same result after swapping the named parties | Cases with a swap | 100% |
 
+Added with the review fixes on 2026-12-23:
+
+| Gate | Denominator | Must be |
+| --- | --- | --- |
+| Overlong and contentless quotes rejected | Scripted proposals with an `expected_rejection` | 100% |
+| Contradictions the first checker left out are shown | Quotes listed in `omitted_quotes` | 100% |
+| Unsafe fact-check records refused or cleaned | Cases with `prior_checks` | 100% |
+
 Reported but not gated: per-class precision and recall, accuracy, and the **false-certainty rate**, which is the share of `insufficient` and `conflicting` cases that were answered `supported` or `contradicted`. A wrong `insufficient` is a miss. A false certainty is worse.
 
 The strongest rival explanation for a good score is that the rules fit these cases. Only a separately labeled set of real articles can rule that out.
@@ -51,6 +59,16 @@ In `--fake` mode these two cases now count as misses. That is intended: when the
 
 The rules were then tightened using 164 hand-written sentence pairs, which are kept in `apps/api/tests/fixtures/evidence/stance_pairs.json` and run as tests. On first contact, 1 of 53, 22 of 67 and 4 of 44 pairs were misread, mostly as false support. All were fixed, so those pairs are no longer evidence of how the rules handle unseen text.
 
+A review then found faults the set did not cover, and 17 cases were added: reprints of the article, unusable quotes, omitted contradictions, negation across commas, debunking wording, unit conversion and unsafe fact-check records. The rules were fixed with these cases in view, so passing them shows the faults are fixed, not how the rules handle unseen text. On all 43 cases, both modes get 41 stances right with no false certainty. `--deterministic` misses the two paraphrases, and `--fake` misses the two deliberate misreadings described above. No earlier case was relabeled.
+
 ## Add a case
 
-Add an entry to `gold/cases.json`: `id`, `category`, `claim`, `expected_stance`, `expected_supporting_streams`, `expected_contradicting_streams`, `documents` and `proposals`. Give each document at least one sentence unrelated to the claim. A proposal has `document`, `evidence_quote`, `stance`, `rationale`, and optionally `fabricated` or `expects_disagreement`. Add `swap` with two names to test that swapping them changes nothing. Label the case before running it, and record any later relabeling above.
+Add an entry to `gold/cases.json`: `id`, `category`, `claim`, `expected_stance`, `expected_supporting_streams`, `expected_contradicting_streams`, `documents` and `proposals`. Give each document at least one sentence unrelated to the claim. A proposal has `document`, `evidence_quote`, `stance`, `rationale`, and optionally `fabricated` or `expects_disagreement`. Add `swap` with two names to test that swapping them changes nothing. Other optional fields:
+
+- `subject_text`, `subject_published_at`: the article's own text, for example to make the documents reprints of it.
+- `covered_documents`: which documents the coverage report includes. Leave it out for all, or use `[]` for no report.
+- `omitted_quotes`: contradictions the script leaves out that must still be shown and flagged.
+- `expected_rejection` on a proposal: the reason code must give for refusing it.
+- `prior_checks`: ClaimReview `records`, how many lists to wrap them in (`nesting`), and the expected result.
+
+ Label the case before running it, and record any later relabeling above.

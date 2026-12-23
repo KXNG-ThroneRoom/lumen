@@ -14,14 +14,22 @@ from ..audit import canonical_json
 from ..claims.matching import locate_quote, paragraph_of, paragraph_spans, sentence_containing, spans_multiple_sentences
 from ..claims.types import ExtractedClaim, ExtractionRun, VerifiabilityKind
 from ..coverage import RECORD_KIND as COVERAGE_RECORD_KIND
-from ..coverage import IndependenceReport
+from ..coverage import DependencySignal, IndependenceReport, group_documents, load_document
 from ..llm.prompts import load_prompt
 from ..llm.types import Effort, LLMCallRecord, LLMClient, PromptSpec
 from ..storage import StorageError, Store, StoredDocument
 from .claimreview import ClaimReviewError, configured_claimreview_records, find_prior_checks
-from .deterministic_checker import OPPOSITES, read_stance, reconcile_checkers
+from .deterministic_checker import OPPOSITES, RuleReading, compare_readings, read_stance, reconcile_checkers
 from .language import Reading, read
-from .passages import MAX_QUOTE_WORDS, Passage, closest_passages, split_passages
+from .passages import (
+    MAX_QUOTE_WORDS,
+    PASSAGES_PER_CLAIM,
+    Passage,
+    closest_passages,
+    quote_size_problem,
+    relevant_passages,
+    split_passages,
+)
 from .proximity import classify_source_proximity
 from .types import (
     EVIDENCE_LIMITATIONS,
@@ -83,9 +91,18 @@ class _Source:
     text: str
     text_sha256: str
     passages: list[Passage]
+    oversized: list[Passage]
     proximity: SourceProximity
     hops: int
-    cluster_id: str | None
+    cluster_id: str
+
+
+@dataclass(frozen=True)
+class _Grouping:
+    clusters: dict[str, str]
+    signals: list[DependencySignal]
+    report_id: str | None
+    uncovered: list[str]
 
 
 @dataclass(frozen=True)
@@ -99,12 +116,16 @@ def validate_evidence_quote(text: str, quote: str) -> tuple[int, int] | Rejectio
         return "empty_quote"
     if len(quote.split()) > MAX_QUOTE_WORDS:
         return "quote_too_long"
+    if quote_size_problem(quote) == "quote_too_short":
+        return "quote_too_short"
     located = locate_quote(text, quote, hint_paragraph=None)
     if located is None:
         return "quote_not_found"
-    if spans_multiple_sentences(text[located[0] : located[1]]):
-        return "quote_multi_sentence"
-    return located
+    found = text[located[0] : located[1]]
+    problem = quote_size_problem(found)
+    if problem is not None:
+        return problem
+    return "quote_multi_sentence" if spans_multiple_sentences(found) else located
 
 
 def _load_claims(store: Store, subject_document_id: str, claims_run_id: str | None) -> ExtractionRun:
@@ -131,21 +152,35 @@ def _stored_document(store: Store, document_id: str) -> StoredDocument:
     return document
 
 
-def _load_source(
-    store: Store, document: StoredDocument, report: IndependenceReport | None, clusters: Mapping[str, str]
-) -> _Source:
+def _group_by_origin(
+    store: Store, subject_document_id: str, evidence_ids: list[str], report: IndependenceReport | None
+) -> _Grouping:
+    reported = {member: item.cluster_id for item in report.clusters for member in item.member_document_ids} if report else {}
+    uncovered = sorted({subject_document_id, *evidence_ids} - reported.keys())
+    if report is not None and not uncovered:
+        return _Grouping(reported, report.dependency_signals, report.report_id, [])
+    known = sorted({subject_document_id, *evidence_ids, *reported})
+    stored = [item for item in known if (found := store.get_document(item)) is not None and found.text_sha256 is not None]
+    _, graph = group_documents(load_document(item, store) for item in stored)
+    clusters = {member: item.cluster_id for item in graph.clusters for member in item.member_document_ids}
+    return _Grouping(clusters, graph.signals, None, uncovered)
+
+
+def _load_source(store: Store, document: StoredDocument, grouping: _Grouping) -> _Source:
     document_id = document.document_id
     text = store.get_blob(str(document.text_sha256)).decode("utf-8")
-    signals = [item for item in report.dependency_signals if item.document_id == document_id] if report else []
+    signals = [item for item in grouping.signals if item.document_id == document_id]
     proximity, hops = classify_source_proximity(document, text, signals)
+    passages = split_passages(text)
     return _Source(
         document_id=document_id,
         text=text,
         text_sha256=str(document.text_sha256),
-        passages=split_passages(text),
+        passages=[item for item in passages if quote_size_problem(item.text) is None],
+        oversized=[item for item in passages if quote_size_problem(item.text) == "quote_too_long"],
         proximity=proximity,
         hops=hops,
-        cluster_id=clusters.get(document_id),
+        cluster_id=grouping.clusters[document_id],
     )
 
 
@@ -172,8 +207,9 @@ def _edge(
     rationale: str,
     second_stance: EvidenceStance | None = None,
     llm_call_id: str | None = None,
+    disagreement: tuple[bool, str | None] = (False, None),
 ) -> EvidenceEdge:
-    disagree, note = reconcile_checkers(stance, second_stance)
+    disagree, note = disagreement
     identity = canonical_json([claim_id, source.document_id, *span, stance.value, method])
     return EvidenceEdge(
         edge_id="edge-" + sha256(identity.encode("utf-8")).hexdigest()[:16],
@@ -195,23 +231,54 @@ def _edge(
     )
 
 
+def _rule_edge(item: _ClaimText, source: _Source, passage: Passage, result: RuleReading) -> EvidenceEdge:
+    span = passage.start, passage.end
+    return _edge(item.claim.claim_id, source, span, result.stance, "deterministic_rule", f"Fixed rules: {result.reason}.")
+
+
+def _decided_edges(item: _ClaimText, source: _Source) -> list[EvidenceEdge]:
+    kept: dict[EvidenceStance, list[EvidenceEdge]] = {EvidenceStance.SUPPORTED: [], EvidenceStance.CONTRADICTED: []}
+    for passage in relevant_passages(item.reading, source.passages):
+        result = compare_readings(item.reading, passage.reading)
+        if result.stance in kept and len(kept[result.stance]) < PASSAGES_PER_CLAIM:
+            kept[result.stance].append(_rule_edge(item, source, passage, result))
+    return [edge for edges in kept.values() for edge in edges]
+
+
 def _rule_edges(item: _ClaimText, source: _Source) -> list[EvidenceEdge]:
-    usable = [passage for passage in source.passages if len(passage.text.split()) <= MAX_QUOTE_WORDS]
+    decided = _decided_edges(item, source)
+    if decided:
+        return decided
+    nearest = closest_passages(item.reading, source.passages, 1)
+    return [_rule_edge(item, source, passage, compare_readings(item.reading, passage.reading)) for passage in nearest]
+
+
+def _omission_note(stance: EvidenceStance, returned: set[EvidenceStance]) -> str | None:
+    against = {EvidenceStance.CONFLICTING, *(OPPOSITES - {stance})}
+    if stance is not EvidenceStance.CONTRADICTED and not returned & against:
+        return None
+    others = ", ".join(sorted(item.value for item in returned))
+    answer = f"it labeled other passages in this document {others}" if others else "it returned nothing from this document"
+    return (
+        f"checkers disagree: the fixed-rule checker read this passage as {stance.value}, "
+        f"but the first checker did not return it; {answer}. Neither reading was discarded."
+    )
+
+
+def _omitted_edges(item: _ClaimText, source: _Source, returned: list[EvidenceEdge]) -> list[EvidenceEdge]:
+    claim_id = item.claim.claim_id
+    own = [edge for edge in returned if edge.claim_id == claim_id]
+    stances = {edge.stance for edge in own}
     edges = []
-    for passage in closest_passages(item.reading, usable):
-        result = read_stance(item.claim.text, passage.text)
-        edges.append(
-            _edge(
-                item.claim.claim_id,
-                source,
-                (passage.start, passage.end),
-                result.stance,
-                "deterministic_rule",
-                f"Fixed rules: {result.reason}.",
-            )
-        )
-    decided = [edge for edge in edges if edge.stance is not EvidenceStance.INSUFFICIENT]
-    return decided or edges[:1]
+    for edge in _decided_edges(item, source):
+        if any(
+            other.evidence_quote_start < edge.evidence_quote_end and edge.evidence_quote_start < other.evidence_quote_end
+            for other in own
+        ):
+            continue
+        note = _omission_note(edge.stance, stances)
+        edges.append(edge.model_copy(update={"checkers_disagree": note is not None, "disagreement_note": note}))
+    return edges
 
 
 def _user_content(claims: list[_ClaimText], passages: list[Passage]) -> str:
@@ -261,9 +328,19 @@ def _accept_proposals(
         wording = next((item.rationale for item in items if item.stance is stance), "")
         if not wording and stance is EvidenceStance.CONFLICTING:
             wording = "The model labeled this passage both as support and as a contradiction."
-        second = read_stance(claims[claim_id].text, _full_sentence(source.text, span)).stance
+        second = read_stance(claims[claim_id].text, _full_sentence(source.text, span))
         edges.append(
-            _edge(claim_id, source, span, stance, "dual_checked", _neutral_rationale(wording, stance), second, call_id)
+            _edge(
+                claim_id,
+                source,
+                span,
+                stance,
+                "dual_checked",
+                _neutral_rationale(wording, stance),
+                second.stance,
+                call_id,
+                reconcile_checkers(stance, second.stance, second.unresolved_conflict),
+            )
         )
     return edges, rejected
 
@@ -290,19 +367,18 @@ def _model_edges(
         accepted, refused = _accept_proposals(output.edges, offered, source, record.call_id)
         edges.extend(accepted)
         rejected.extend(refused)
+    for item in claims:
+        edges.extend(_omitted_edges(item, source, edges))
     return edges, rejected, calls
 
 
 def _streams(edges: list[EvidenceEdge]) -> int:
-    known = {edge.cluster_id for edge in edges if edge.cluster_id is not None}
-    return len(known) or int(bool(edges))
+    return len({edge.cluster_id for edge in edges})
 
 
-def _overall_stance(edges: list[EvidenceEdge], subject_cluster: str | None) -> EvidenceStance:
+def _overall_stance(edges: list[EvidenceEdge]) -> EvidenceStance:
     readings: set[EvidenceStance] = set()
     for edge in edges:
-        if edge.cluster_id is not None and edge.cluster_id == subject_cluster:
-            continue
         readings.add(edge.stance)
         if edge.checkers_disagree and edge.second_checker_stance is not None:
             readings.add(edge.second_checker_stance)
@@ -313,44 +389,61 @@ def _overall_stance(edges: list[EvidenceEdge], subject_cluster: str | None) -> E
 
 
 def _summarize(
-    claim_id: str, edges: list[EvidenceEdge], subject_cluster: str | None, prior_checks: list[PriorFactCheckMatch]
+    claim_id: str, edges: list[EvidenceEdge], subject_cluster: str, prior_checks: list[PriorFactCheckMatch]
 ) -> ClaimEvidenceSummary:
     ordered = sorted(edges, key=lambda edge: (edge.primary_hop_distance, edge.evidence_document_id, edge.evidence_quote_start))
     supporting = [edge for edge in ordered if edge.stance is EvidenceStance.SUPPORTED]
     contradicting = [edge for edge in ordered if edge.stance is EvidenceStance.CONTRADICTED]
-    primary = SourceProximity.PRIMARY_DOCUMENT
+    counted = [edge for edge in ordered if edge.cluster_id != subject_cluster]
+    independent = {stance: [edge for edge in counted if edge.stance is stance] for stance in OPPOSITES}
+    primary = {edge.stance for edge in counted if edge.source_proximity is SourceProximity.PRIMARY_DOCUMENT}
     return ClaimEvidenceSummary(
         claim_id=claim_id,
-        overall_stance=_overall_stance(ordered, subject_cluster),
+        overall_stance=_overall_stance(counted),
         supporting_edges=supporting,
         contradicting_edges=contradicting,
         context_edges=[edge for edge in ordered if edge.stance not in OPPOSITES],
-        supporting_independent_streams=_streams(supporting),
-        contradicting_independent_streams=_streams(contradicting),
-        has_primary_support=any(edge.source_proximity is primary for edge in supporting),
-        has_primary_contradiction=any(edge.source_proximity is primary for edge in contradicting),
+        supporting_independent_streams=_streams(independent[EvidenceStance.SUPPORTED]),
+        contradicting_independent_streams=_streams(independent[EvidenceStance.CONTRADICTED]),
+        has_primary_support=EvidenceStance.SUPPORTED in primary,
+        has_primary_contradiction=EvidenceStance.CONTRADICTED in primary,
         any_checker_disagreement=any(edge.checkers_disagree for edge in ordered),
         prior_checks=prior_checks,
     )
 
 
 def _run_notes(
-    sources: list[_Source], subject_cluster: str | None, skipped_claims: int, used_model: bool, index_problem: str | None
+    sources: list[_Source],
+    compared: list[_ClaimText],
+    grouping: _Grouping,
+    subject_cluster: str,
+    skipped_claims: int,
+    used_model: bool,
+    index_problem: str | None,
 ) -> list[str]:
     notes = [MODEL_LIMITATION] if used_model else []
     if not sources:
         notes.append("No evidence documents were supplied, so no claim was compared with anything.")
-    unplaced = sorted(item.document_id for item in sources if item.cluster_id is None)
-    if unplaced:
+    if sources and grouping.report_id is None:
         notes.append(
-            "The independence of these documents was not checked, so together they never count as more than one stream: "
-            f"{', '.join(unplaced)}."
+            "No stored independence report covered every document, so streams were grouped again for this run by the same "
+            f"rules, without saving a report. Not covered before: {', '.join(grouping.uncovered)}."
         )
-    same = sorted(item.document_id for item in sources if subject_cluster and item.cluster_id == subject_cluster)
+    same = sorted(item.document_id for item in sources if item.cluster_id == subject_cluster)
     if same:
         notes.append(
-            "These documents share an origin with the article being checked. Their passages are listed and their stream is "
-            f"counted, but they do not affect the overall stance: {', '.join(same)}."
+            "These documents share an origin with the article being checked. Their passages are listed, but they count as no "
+            f"independent stream and do not affect the overall stance: {', '.join(same)}."
+        )
+    long = sorted(
+        item.document_id
+        for item in sources
+        if any(relevant_passages(claim.reading, item.oversized) for claim in compared)
+    )
+    if long:
+        notes.append(
+            "These documents have related sentences that are too long to quote, so those sentences were not compared: "
+            f"{', '.join(long)}."
         )
     if skipped_claims:
         notes.append(f"{skipped_claims} claims were not compared because no evidence could settle them, such as opinions.")
@@ -372,6 +465,18 @@ def _compute_run_id(run: EvidenceRun, claims: ExtractionRun, sources: list[_Sour
     return "evid-" + sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
+def _prior_checks(
+    store: Store, claims: ExtractionRun, subject_document_id: str, records: Iterable[Mapping[str, Any]] | None
+) -> tuple[dict[str, list[PriorFactCheckMatch]], str | None]:
+    def search(listed: Iterable[Mapping[str, Any]]) -> dict[str, list[PriorFactCheckMatch]]:
+        return find_prior_checks(claims.claims, records=listed, store=store, subject_document_id=subject_document_id)
+
+    try:
+        return search(configured_claimreview_records() if records is None else records), None
+    except ClaimReviewError as exc:
+        return search([]), str(exc)
+
+
 def check_evidence(
     subject_document_id: str,
     evidence_document_ids: Iterable[str],
@@ -384,16 +489,17 @@ def check_evidence(
     claimreview_records: Iterable[Mapping[str, Any]] | None = None,
 ) -> EvidenceRun:
     subject = store.get_document(subject_document_id)
-    if subject is None:
-        raise EvidenceError("document_not_found", f"No stored document has the ID {subject_document_id}.")
+    if subject is None or subject.text_sha256 is None:
+        raise EvidenceError("document_not_found", f"No stored document with text has the ID {subject_document_id}.")
     claims = _load_claims(store, subject_document_id, claims_run_id)
     report = coverage_report or latest_coverage_report(store, subject_document_id)
-    clusters = {member: item.cluster_id for item in report.clusters for member in item.member_document_ids} if report else {}
-    subject_cluster = clusters.get(subject_document_id)
     requested = set(evidence_document_ids)
     documents = [_stored_document(store, item) for item in sorted(requested - {subject_document_id})]
     own_copies = [item.document_id for item in documents if item.text_sha256 == subject.text_sha256]
-    sources = [_load_source(store, item, report, clusters) for item in documents if item.document_id not in own_copies]
+    offered = [item for item in documents if item.document_id not in own_copies]
+    grouping = _group_by_origin(store, subject_document_id, [item.document_id for item in offered], report)
+    subject_cluster = grouping.clusters[subject_document_id]
+    sources = [_load_source(store, item, grouping) for item in offered]
 
     compared = [_ClaimText(claim, read(claim.text)) for claim in claims.claims if claim.verifiability not in NOT_COMPARED]
     prompt = load_prompt(PROMPT_ID) if llm is not None else None
@@ -414,22 +520,15 @@ def check_evidence(
         rejected.extend(refused)
         calls.extend(made)
 
-    index_problem = None
-    if claimreview_records is None:
-        try:
-            claimreview_records = configured_claimreview_records()
-        except ClaimReviewError as exc:
-            claimreview_records, index_problem = [], str(exc)
-    prior = find_prior_checks(
-        claims.claims, records=claimreview_records, store=store, subject_document_id=subject_document_id
-    )
+    prior, index_problem = _prior_checks(store, claims, subject_document_id, claimreview_records)
     served = ",".join(dict.fromkeys(call.served_model for call in calls))
-    notes = _run_notes(sources, subject_cluster, len(claims.claims) - len(compared), llm is not None, index_problem)
+    skipped = len(claims.claims) - len(compared)
+    notes = _run_notes(sources, compared, grouping, subject_cluster, skipped, llm is not None, index_problem)
     run = EvidenceRun(
         run_id="pending",
         subject_document_id=subject_document_id,
         claims_run_id=claims.run_id,
-        coverage_report_id=report.report_id if report else None,
+        coverage_report_id=grouping.report_id,
         evidence_document_ids=[item.document_id for item in sources],
         method="deterministic_rule" if llm is None else "model_assisted",
         deterministic=llm is None,

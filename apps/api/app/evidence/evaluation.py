@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -13,7 +13,7 @@ from ..llm import FakeLLM
 from ..llm.fake import FakeCall
 from ..storage import Store
 from .check import check_evidence
-from .types import EvidenceEdge, EvidenceRun, EvidenceStance
+from .types import EvidenceEdge, EvidenceRun, EvidenceStance, RejectionReason
 
 Mode = Literal["deterministic", "fake"]
 STANCES = tuple(EvidenceStance)
@@ -43,6 +43,14 @@ class GoldProposal(_Strict):
     rationale: str
     fabricated: bool = False
     expects_disagreement: bool = False
+    expected_rejection: RejectionReason | None = None
+
+
+class GoldPriorChecks(_Strict):
+    records: list[dict[str, Any]] = Field(min_length=1)
+    nesting: int = Field(default=0, ge=0)
+    expected_source_urls: list[str | None] = Field(default_factory=list)
+    expects_refusal: bool = False
 
 
 class GoldCase(_Strict):
@@ -55,6 +63,11 @@ class GoldCase(_Strict):
     documents: list[GoldDocument] = Field(min_length=1)
     proposals: list[GoldProposal]
     swap: tuple[str, str] | None = None
+    subject_text: str | None = None
+    subject_published_at: str | None = None
+    covered_documents: list[str] | None = None
+    omitted_quotes: list[str] = Field(default_factory=list)
+    prior_checks: GoldPriorChecks | None = None
 
     @model_validator(mode="after")
     def _consistent(self) -> "GoldCase":
@@ -64,6 +77,12 @@ class GoldCase(_Strict):
                 raise ValueError(f"{self.id}: proposal names an unknown document")
             if proposal.fabricated is (proposal.evidence_quote in texts[proposal.document]):
                 raise ValueError(f"{self.id}: the fabricated flag does not match the document text")
+        if self.subject_text is not None and self.claim not in self.subject_text:
+            raise ValueError(f"{self.id}: the subject text does not contain the claim")
+        if not set(self.covered_documents or []) <= texts.keys():
+            raise ValueError(f"{self.id}: the coverage list names an unknown document")
+        if not all(any(quote in text for text in texts.values()) for quote in self.omitted_quotes):
+            raise ValueError(f"{self.id}: an omitted quote is not in any document")
         return self
 
 
@@ -138,6 +157,8 @@ def swapped(case: GoldCase) -> GoldCase:
             "claim": exchange(case.claim),
             "documents": [item.model_copy(update={"text": exchange(item.text)}) for item in case.documents],
             "proposals": [item.model_copy(update={"evidence_quote": exchange(item.evidence_quote)}) for item in case.proposals],
+            "subject_text": exchange(case.subject_text) if case.subject_text is not None else None,
+            "omitted_quotes": [exchange(item) for item in case.omitted_quotes],
         }
     )
 
@@ -163,9 +184,8 @@ def _scripted_answers(case: GoldCase, claim_id: str) -> Callable[[FakeCall], dic
 
 
 def run_case(case: GoldCase, store: Store, mode: Mode) -> EvidenceRun:
-    subject = ingest_text(
-        f"{case.claim}\n\nThis short item was written for evaluation case {case.id}.", store=store
-    ).document.document_id
+    subject_text = case.subject_text or f"{case.claim}\n\nThis short item was written for evaluation case {case.id}."
+    subject = ingest_text(subject_text, store=store, published_at=case.subject_published_at).document.document_id
     proposal = {
         "paragraph": 1, "quote": case.claim, "claim": case.claim, "kind": "factual", "asserted_by": "the article",
         "checkable": True, "ambiguity_note": "",
@@ -184,9 +204,25 @@ def run_case(case: GoldCase, store: Store, mode: Mode) -> EvidenceRun:
         ).document.document_id: item.id
         for item in case.documents
     }
-    report = analyze_coverage(subject, list(names), store)
+    covered = [document_id for document_id, name in names.items() if case.covered_documents is None or name in case.covered_documents]
+    report = analyze_coverage(subject, covered, store) if covered else None
     llm = FakeLLM(_scripted_answers(case, claims.claims[0].claim_id)) if mode == "fake" else None
-    return check_evidence(subject, list(names), store, llm=llm, coverage_report=report, claimreview_records=[])
+    return check_evidence(subject, list(names), store, llm=llm, coverage_report=report, claimreview_records=_prior_records(case))
+
+
+def _prior_records(case: GoldCase) -> list[Any]:
+    if case.prior_checks is None:
+        return []
+    records: list[Any] = list(case.prior_checks.records)
+    for _ in range(case.prior_checks.nesting):
+        records = [records]
+    return records
+
+
+def _prior_checks_safe(expected: GoldPriorChecks, run: EvidenceRun) -> bool:
+    found = [item.source_url for item in run.claim_summaries[0].prior_checks]
+    refused = any("Published fact-checks were not searched" in item for item in run.limitations)
+    return found == expected.expected_source_urls and refused is expected.expects_refusal
 
 
 def _edges(run: EvidenceRun) -> list[EvidenceEdge]:
@@ -250,6 +286,9 @@ def _gates(cases: list[GoldCase], open_store: Callable[[], Store]) -> list[Gate]
     unexpected = [0, 0]
     streams = [0, 0]
     symmetry = [0, 0]
+    unusable = [0, 0]
+    omitted = [0, 0]
+    prior = [0, 0]
     for case in cases:
         if case.proposals:
             run = run_case(case, open_store(), "fake")
@@ -258,7 +297,17 @@ def _gates(cases: list[GoldCase], open_store: Callable[[], Store]) -> list[Gate]
             if not any(item.expects_disagreement for item in case.proposals):
                 streams[1] += 1
                 streams[0] += _result(case, run).streams_correct
+            for quote in case.omitted_quotes:
+                edge = accepted.get(quote)
+                omitted[1] += 1
+                omitted[0] += edge is not None and edge.checker_method == "deterministic_rule" and edge.checkers_disagree
             for proposal in case.proposals:
+                if proposal.expected_rejection:
+                    given = proposal.evidence_quote
+                    reasons = [item.reason for item in run.rejected_edges if given.startswith(item.proposed_quote.removesuffix("..."))]
+                    unusable[1] += 1
+                    unusable[0] += reasons == [proposal.expected_rejection] and given not in accepted
+                    continue
                 if proposal.fabricated:
                     fabricated[1] += 1
                     fabricated[0] += proposal.evidence_quote in refused and proposal.evidence_quote not in accepted
@@ -267,6 +316,9 @@ def _gates(cases: list[GoldCase], open_store: Callable[[], Store]) -> list[Gate]
                 counter = disagreement if proposal.expects_disagreement else unexpected
                 counter[1] += 1
                 counter[0] += edge is not None and edge.checkers_disagree and bool(edge.disagreement_note)
+        if case.prior_checks:
+            prior[1] += 1
+            prior[0] += _prior_checks_safe(case.prior_checks, run_case(case, open_store(), "deterministic"))
         if case.swap:
             modes: tuple[Mode, Mode] = ("deterministic", "fake")
             symmetry[1] += 1
@@ -280,6 +332,9 @@ def _gates(cases: list[GoldCase], open_store: Callable[[], Store]) -> list[Gate]
         _gate("Disagreement raised when none was expected", *unexpected, required=0.0),
         _gate("Stream counts correct on both sides", *streams),
         _gate("Same result after swapping the named parties", *symmetry),
+        _gate("Overlong and contentless quotes rejected", *unusable),
+        _gate("Contradictions the first checker left out are shown", *omitted),
+        _gate("Unsafe fact-check records refused or cleaned", *prior),
     ]
 
 

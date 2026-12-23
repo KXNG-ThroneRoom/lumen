@@ -663,6 +663,478 @@
           "rationale": "The passage addresses the claim's wording."
         }
       ]
+    },
+    {
+      "id": "subject-reprint-covered",
+      "category": "subject_reprint",
+      "claim": "The harbor authority closed the Salt Point ferry terminal on Friday",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "alder",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nAlder Post serves readers near the coast.",
+          "source_label": "Alder Post",
+          "published_at": "2026-03-14T01:00:00Z"
+        },
+        {
+          "id": "birch",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nBirch Times serves readers near the hills.",
+          "source_label": "Birch Times",
+          "published_at": "2026-03-14T02:00:00Z"
+        }
+      ],
+      "proposals": [
+        {
+          "document": "alder",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        },
+        {
+          "document": "birch",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ],
+      "subject_text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nDune Herald serves readers near the dunes.",
+      "subject_published_at": "2026-03-14T05:00:00Z"
+    },
+    {
+      "id": "subject-reprint-uncovered",
+      "category": "subject_reprint",
+      "claim": "The harbor authority closed the Salt Point ferry terminal on Friday",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "alder",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nAlder Post serves readers near the coast.",
+          "source_label": "Alder Post",
+          "published_at": "2026-03-14T01:00:00Z"
+        },
+        {
+          "id": "birch",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nBirch Times serves readers near the hills.",
+          "source_label": "Birch Times",
+          "published_at": "2026-03-14T02:00:00Z"
+        }
+      ],
+      "proposals": [
+        {
+          "document": "alder",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        },
+        {
+          "document": "birch",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ],
+      "subject_text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nDune Herald serves readers near the dunes.",
+      "subject_published_at": "2026-03-14T05:00:00Z",
+      "covered_documents": []
+    },
+    {
+      "id": "subject-reprint-partly-covered",
+      "category": "subject_reprint",
+      "claim": "The harbor authority closed the Salt Point ferry terminal on Friday",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "alder",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nAlder Post serves readers near the coast.",
+          "source_label": "Alder Post",
+          "published_at": "2026-03-14T01:00:00Z"
+        },
+        {
+          "id": "birch",
+          "text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nBirch Times serves readers near the hills.",
+          "source_label": "Birch Times",
+          "published_at": "2026-03-14T02:00:00Z"
+        }
+      ],
+      "proposals": [
+        {
+          "document": "alder",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        },
+        {
+          "document": "birch",
+          "evidence_quote": "The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ],
+      "subject_text": "BRINDLE HARBOR (AP) — The harbor authority closed the Salt Point ferry terminal on Friday after inspectors found cracks in two support beams. Crews from Tidewell Lines will fit temporary braces before any vessel docks again. About ninety travelers were moved to buses bound for Marlow.\n\nDune Herald serves readers near the dunes.",
+      "subject_published_at": "2026-03-14T05:00:00Z",
+      "covered_documents": [
+        "alder"
+      ]
+    },
+    {
+      "id": "overlong-unspaced-quote",
+      "category": "unusable_quote",
+      "claim": "The Dune ferry pier closed for repairs.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "notice",
+          "text": "The Dune ferry pier may have closed for repairs. Notices were posted in two languages.\n\n港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中"
+        }
+      ],
+      "proposals": [
+        {
+          "document": "notice",
+          "evidence_quote": "港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording.",
+          "expected_rejection": "quote_too_long"
+        }
+      ]
+    },
+    {
+      "id": "contentless-quote",
+      "category": "unusable_quote",
+      "claim": "The Calder library closed its reading room.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "column",
+          "text": "Visitors asked whether the Calder library closed its reading room. Nobody at the desk would answer."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "column",
+          "evidence_quote": "the",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording.",
+          "expected_rejection": "quote_too_short"
+        }
+      ]
+    },
+    {
+      "id": "omitted-contradiction-one-document",
+      "category": "omitted_contradiction",
+      "claim": "The Arlen clinic closed its night ward.",
+      "expected_stance": "conflicting",
+      "expected_supporting_streams": 1,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "minutes",
+          "text": "The Arlen clinic closed its night ward, a union flyer said. Parking was full by noon. The Arlen clinic did not close its night ward, the matron told the meeting."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "minutes",
+          "evidence_quote": "The Arlen clinic closed its night ward, a union flyer said.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ],
+      "omitted_quotes": [
+        "The Arlen clinic did not close its night ward, the matron told the meeting."
+      ]
+    },
+    {
+      "id": "comma-negation-budget",
+      "category": "parenthetical_negation",
+      "claim": "The Marlow council approved the budget.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "note",
+          "text": "Rain fell for most of the morning. The Marlow council did not, despite pressure, approve the budget. Lunch was served late."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "note",
+          "evidence_quote": "The Marlow council did not, despite pressure, approve the budget.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "comma-negation-list",
+      "category": "parenthetical_negation",
+      "claim": "Mayor Ines Valmont signed the harbor lease.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "note",
+          "text": "Rain fell for most of the morning. Mayor Ines Valmont did not, after talks with unions, pilots and lenders, sign the harbor lease. Lunch was served late."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "note",
+          "evidence_quote": "Mayor Ines Valmont did not, after talks with unions, pilots and lenders, sign the harbor lease.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "debunked-myth",
+      "category": "debunking",
+      "claim": "The Marlow council approved the budget.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "note",
+          "text": "Rain fell for most of the morning. The claim that the Marlow council approved the budget is a myth. Lunch was served late."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "note",
+          "evidence_quote": "The claim that the Marlow council approved the budget is a myth.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "debunked-falsely-claimed",
+      "category": "debunking",
+      "claim": "The Marlow council approved the budget.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "note",
+          "text": "Rain fell for most of the morning. A leaflet falsely claimed that the Marlow council approved the budget. Lunch was served late."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "note",
+          "evidence_quote": "A leaflet falsely claimed that the Marlow council approved the budget.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "debunking-something-else",
+      "category": "debunking",
+      "claim": "The Marlow council approved the budget.",
+      "expected_stance": "supported",
+      "expected_supporting_streams": 1,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "note",
+          "text": "Rain fell for most of the morning. The Marlow council approved the budget after a rumor about the mayor was debunked. Lunch was served late."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "note",
+          "evidence_quote": "The Marlow council approved the budget after a rumor about the mayor was debunked.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "unit-conversion-trail",
+      "category": "unit_conversion",
+      "claim": "The Brindle trail is 5 miles long.",
+      "expected_stance": "supported",
+      "expected_supporting_streams": 1,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "note",
+          "text": "Rain fell for most of the morning. The Brindle trail is 8 kilometers long. Lunch was served late."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "note",
+          "evidence_quote": "The Brindle trail is 8 kilometers long.",
+          "stance": "supported",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "unit-mismatch-trail",
+      "category": "unit_conversion",
+      "claim": "The Brindle trail is 5 miles long.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "note",
+          "text": "Rain fell for most of the morning. The Brindle trail is 8 hours long on foot. Lunch was served late."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "note",
+          "evidence_quote": "The Brindle trail is 8 hours long on foot.",
+          "stance": "insufficient",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "unit-conversion-contradiction",
+      "category": "unit_conversion",
+      "claim": "The Brindle trail is 5 miles long.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "note",
+          "text": "Rain fell for most of the morning. The Brindle trail is 12 kilometers long. Lunch was served late."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "note",
+          "evidence_quote": "The Brindle trail is 12 kilometers long.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "prior-check-nested-index",
+      "category": "prior_check_safety",
+      "claim": "The harbor authority closed the Salt Point ferry terminal on Friday.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "weather",
+          "text": "Rain fell for most of the morning. Lunch was served late."
+        }
+      ],
+      "proposals": [],
+      "prior_checks": {
+        "records": [
+          {
+            "@type": "ClaimReview",
+            "claimReviewed": "The harbor authority closed the Salt Point ferry terminal",
+            "author": {
+              "@type": "Organization",
+              "name": "Marlow Check Desk"
+            },
+            "datePublished": "2026-03-16",
+            "url": "https://check.example.org/salt-point",
+            "reviewRating": {
+              "@type": "Rating",
+              "alternateName": "Half right"
+            }
+          }
+        ],
+        "nesting": 5000,
+        "expects_refusal": true
+      }
+    },
+    {
+      "id": "prior-check-script-address",
+      "category": "prior_check_safety",
+      "claim": "The harbor authority closed the Salt Point ferry terminal on Friday.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "weather",
+          "text": "Rain fell for most of the morning. Lunch was served late."
+        }
+      ],
+      "proposals": [],
+      "prior_checks": {
+        "records": [
+          {
+            "@type": "ClaimReview",
+            "claimReviewed": "The harbor authority closed the Salt Point ferry terminal",
+            "author": {
+              "@type": "Organization",
+              "name": "Marlow Check Desk"
+            },
+            "datePublished": "2026-03-16",
+            "url": "javascript:alert(document.domain)",
+            "reviewRating": {
+              "@type": "Rating",
+              "alternateName": "Half right"
+            }
+          }
+        ],
+        "expected_source_urls": [
+          null
+        ]
+      }
+    },
+    {
+      "id": "prior-check-web-address",
+      "category": "prior_check_safety",
+      "claim": "The harbor authority closed the Salt Point ferry terminal on Friday.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "weather",
+          "text": "Rain fell for most of the morning. Lunch was served late."
+        }
+      ],
+      "proposals": [],
+      "prior_checks": {
+        "records": [
+          {
+            "@type": "ClaimReview",
+            "claimReviewed": "The harbor authority closed the Salt Point ferry terminal",
+            "author": {
+              "@type": "Organization",
+              "name": "Marlow Check Desk"
+            },
+            "datePublished": "2026-03-16",
+            "url": "https://check.example.org/salt-point",
+            "reviewRating": {
+              "@type": "Rating",
+              "alternateName": "Half right"
+            }
+          }
+        ],
+        "expected_source_urls": [
+          "https://check.example.org/salt-point"
+        ]
+      }
     }
   ]
 }

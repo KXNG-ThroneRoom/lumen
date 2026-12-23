@@ -394,15 +394,15 @@ Compares a document's extracted claims with passages quoted from other stored do
 
 Unless `deterministic_only` is true, the claims and the closest sentences from each document are sent to the selected model provider, one call per document for every 20 claims. This may cost money. Identical calls already recorded are replayed.
 
-Response: an `EvidenceRun`. It quotes single passages of at most 50 words and never includes full article text.
+Response: an `EvidenceRun`. Each evidence quote is one passage of at most 50 words and 360 characters, and full article text is never included.
 
 | Field | Meaning |
 | --- | --- |
 | `run_id` | `evid-` plus 16 hex characters, a fingerprint of the content, the texts compared, the prompt and each call's settings and output. |
-| `claims_run_id`, `coverage_report_id` | The stored claim list and independence report that were used. |
+| `claims_run_id`, `coverage_report_id` | The stored claim list and independence report that were used. `coverage_report_id` is null when no report covered the article and every evidence document, so streams were grouped again for this run. |
 | `method`, `deterministic` | `model_assisted` and `false`, or `deterministic_rule` and `true`. |
 | `model`, `prompt_id`, `prompt_version` | Null when no model was used. |
-| `rule_version` | `lumen.evidence.v0.1`. |
+| `rule_version` | `lumen.evidence.v0.2`. |
 | `claim_summaries[]` | One per claim, described below. |
 | `rejected_edges[]` | Proposals code refused: `claim_id`, `evidence_document_id`, `proposed_quote` (cut to 300 characters), `proposed_stance`, `reason`. |
 | `llm_calls`, `limitations`, `created_at` | As for claim extraction. `limitations` ends with notes specific to the run. |
@@ -413,20 +413,35 @@ Response: an `EvidenceRun`. It quotes single passages of at most 50 words and ne
 
 | Field | Meaning |
 | --- | --- |
-| `overall_stance` | Set by code from the edges. `conflicting` when any passage supports the claim and another contradicts it, when one passage does both, or when the two checkers read a passage in opposite ways. |
+| `overall_stance` | Set by code from the edges. `conflicting` when any passage supports the claim and another contradicts it, when one passage does both, or when the two checkers read a passage in opposite ways. If one checker says `insufficient` and the other gives a side, that side is used and the disagreement stays flagged. |
 | `supporting_edges`, `contradicting_edges`, `context_edges` | The passages. `context_edges` holds `conflicting` and `insufficient` ones. |
-| `supporting_independent_streams`, `contradicting_independent_streams` | Distinct streams from the independence report, never article counts. Documents the report does not cover count as one stream together, and only if no known stream is on that side. |
-| `has_primary_support`, `has_primary_contradiction` | A passage on that side comes from a `primary_document`. |
-| `any_checker_disagreement` | At least one passage was read in opposite ways. Any later confidence step must widen its band and show "checkers disagree". |
+| `supporting_independent_streams`, `contradicting_independent_streams` | Distinct streams, never article counts. The article's own stream is always left out, so a reprint of the article adds 0 to either side. |
+| `has_primary_support`, `has_primary_contradiction` | A passage on that side comes from a `primary_document` outside the article's own stream. |
+| `any_checker_disagreement` | At least one passage has `checkers_disagree` set. Any later confidence step must widen its band and show "checkers disagree". |
 | `prior_checks` | Earlier examinations, shown as context. |
 
 **Evidence edge.** `evidence_quote` is an exact slice of the evidence document at `evidence_quote_start` to `evidence_quote_end`, computed by code. `rationale` is at most 280 characters. A model rationale that is empty or uses verdict words is replaced.
 
-**Two checkers.** With a model, `checker_method` is `dual_checked`: the model's stance is in `stance`, and the fixed-rule checker's reading of the full sentence around the quote is in `second_checker_stance`. If one says `supported` and the other `contradicted`, `checkers_disagree` is true and `disagreement_note` says so. The model's stance is kept, not overridden. `insufficient` from the rules means they could not tell, so it is not a disagreement. Without a model, `checker_method` is `deterministic_rule` and `second_checker_stance` is null. `model_assisted` is reserved for passages the second checker did not read; none are produced today.
+**Two checkers.** With a model, `checker_method` is `dual_checked`: the model's stance is in `stance`, and the fixed-rule checker's reading of the full sentence around the quote is in `second_checker_stance`. The model's stance is kept, not overridden. `checkers_disagree` is true, and `disagreement_note` says why, when:
 
-**Rejections.** `quote_not_found`, `quote_too_long` (over 50 words), `quote_multi_sentence`, `empty_quote`, `unknown_claim` (the model named a claim it was not given) and `self_reference` (the article itself, or a stored copy with identical text, was offered as its own evidence). Repeated proposals for one passage are merged. If they carry opposite labels, the passage is `conflicting`.
+- one says `supported` and the other `contradicted`;
+- one says `supported` or `contradicted` and the other `conflicting`;
+- the model says `insufficient` and the rules say `contradicted`;
+- the model picks a side and the rules say `insufficient` after finding a reversed wording or different figure they could not settle.
 
-**Reprints of the article.** Documents in the same stream as the article being checked are listed and their stream is counted, but they do not affect `overall_stance`. `limitations` names them.
+Any other `insufficient` from the rules means they could not tell, so it is not a disagreement.
+
+The rules also read every related sentence in each document, not only the ones the model chose. A supporting or contradicting sentence the model did not return is added as its own edge with `checker_method: "deterministic_rule"` and a null `second_checker_stance`, at most three per side for each claim and document. An added contradiction always has `checkers_disagree` set. Added support has it set only if the model labeled another passage in that document `contradicted` or `conflicting`.
+
+Without a model, `checker_method` is `deterministic_rule` and `second_checker_stance` is null. `model_assisted` is reserved for passages the second checker did not read; none are produced today.
+
+**Rejections.** `quote_not_found`, `quote_too_long` (over 50 words or 360 characters, measured on the text found in the document), `quote_too_short` (only filler words, or a single word under 12 characters), `quote_multi_sentence`, `empty_quote`, `unknown_claim` (the model named a claim it was not given) and `self_reference` (the article itself, or a stored copy with identical text, was offered as its own evidence). Repeated proposals for one passage are merged. If they carry opposite labels, the passage is `conflicting`.
+
+**Length limits.** Sentences over the quote limits are never shown to the model or compared. `limitations` names documents where a related sentence was left out for this reason.
+
+**Reprints of the article.** Documents in the same stream as the article being checked are listed, but they add 0 to both stream counts and do not affect `overall_stance` or the primary-source flags. For example, an article and three reprints of the same wire story give `supporting_independent_streams: 0`. `limitations` names them.
+
+**Grouping.** The latest independence report is used if it covers the article and every evidence document. Otherwise all of them, plus any other documents in that report, are grouped in memory by the same rules. Nothing is fetched and no report is saved. `limitations` says so.
 
 **Source proximity.** Fixed rules, first match wins:
 
@@ -440,7 +455,7 @@ Response: an `EvidenceRun`. It quotes single passages of at most 50 words and ne
 | `direct_reporting` | 1 | A named author and none of the above |
 | `unknown` | 3 | Anything else |
 
-**Prior checks.** Matched by names, figures and shared words (Jaccard of at least 0.5), at most three per claim. `display_text` always reads "previously examined — <publisher>, <date>, publisher wording: <verbatim>", and `disclaimer` is fixed. They never change a stance or a count. `claimreview_local_index` entries come from a local file named in `LUMEN_CLAIMREVIEW_INDEX`. `prior_lumen_run` entries are matching claims from other stored articles, and their wording is that claim's stored status.
+**Prior checks.** Matched by names, figures and shared words (Jaccard of at least 0.5), at most three per claim. `display_text` always reads "previously examined — <publisher>, <date>, publisher wording: <verbatim>", and `disclaimer` is fixed. They never change a stance or a count. `reviewed_claim` and `publisher_verdict_verbatim` are cut to 300 characters, and `publisher` and `published_at` to 120, ending in "..." when cut. `source_url` is null unless it is an `http://` or `https://` address. An index that is unreadable, nested more than 64 levels deep or over 500,000 entries is not used, and `limitations` says so. `claimreview_local_index` entries come from a local file named in `LUMEN_CLAIMREVIEW_INDEX`. `prior_lumen_run` entries are matching claims from other stored articles, and their wording is that claim's stored status.
 
 Opinions and claims that nothing could settle are listed but not compared.
 

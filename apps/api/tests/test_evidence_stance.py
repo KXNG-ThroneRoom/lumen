@@ -30,6 +30,7 @@ from app.evidence import (
     reconcile_checkers,
 )
 from app.evidence import check as check_module
+from app.evidence import claimreview as claimreview_module
 from app.evidence.claimreview import INDEX_ENV_VAR
 from app.evidence.evaluation import GoldSet, evaluate, render_report, swapped
 from app.evidence.types import EvidenceEdge, EvidenceRun, PriorFactCheckMatch
@@ -145,14 +146,25 @@ def test_party_swap_gives_the_same_reading_and_never_crosses_parties():
 
 
 def test_reconcile_flags_only_opposite_readings():
+    flagged = {
+        (SUPPORTED, CONTRADICTED), (CONTRADICTED, SUPPORTED), (SUPPORTED, CONFLICTING), (CONFLICTING, SUPPORTED),
+        (CONTRADICTED, CONFLICTING), (CONFLICTING, CONTRADICTED), (INSUFFICIENT, CONTRADICTED),
+    }
     for primary in EvidenceStance:
         for secondary in (*EvidenceStance, None):
             disagree, note = reconcile_checkers(primary, secondary)
-            assert disagree is ({primary, secondary} == {SUPPORTED, CONTRADICTED})
+            assert disagree is ((primary, secondary) in flagged)
             assert bool(note) is disagree
     note = reconcile_checkers(SUPPORTED, CONTRADICTED)[1]
     assert "checkers disagree" in note
     assert "supported" in note and "contradicted" in note
+
+
+@pytest.mark.parametrize("primary", EvidenceStance)
+def test_reconcile_flags_a_conflict_the_rules_saw_but_could_not_settle(primary):
+    disagree, note = reconcile_checkers(primary, INSUFFICIENT, unresolved_conflict=True)
+    assert disagree is (primary in {SUPPORTED, CONTRADICTED})
+    assert ("could not settle" in (note or "")) is disagree
 
 
 def test_fabricated_quotes_are_rejected_counted_and_shortened(store):
@@ -170,13 +182,15 @@ def test_fabricated_quotes_are_rejected_counted_and_shortened(store):
 
     run = check_evidence(subject, [evidence], store, llm=llm)
 
-    assert edges_of(run) == []
+    assert [(edge.checker_method, edge.evidence_quote) for edge in edges_of(run)] == [("deterministic_rule", DOCK_LOG_SENTENCE)]
     assert [item.reason for item in run.rejected_edges] == [
         "quote_not_found", "quote_not_found", "empty_quote", "quote_too_long", "quote_multi_sentence", "unknown_claim",
     ]
     assert all(len(item.proposed_quote) <= 300 for item in run.rejected_edges)
     assert run.rejected_edges[1].proposed_quote.endswith("...")
-    assert run.claim_summaries[0].overall_stance is INSUFFICIENT
+    assert run.claim_summaries[0].supporting_edges == []
+    assert run.claim_summaries[0].overall_stance is CONTRADICTED
+    assert run.claim_summaries[0].any_checker_disagreement is True
     event = operations(store, "evidence_checked")[0]
     assert event.metadata["rejected_edges"] == 6
     assert event.metadata["rejection_reasons"]["quote_not_found"] == 2
@@ -249,7 +263,9 @@ def test_documents_of_unknown_independence_never_add_streams(store):
 
     assert run.coverage_report_id is None
     assert run.claim_summaries[0].supporting_independent_streams == 1
-    assert any("independence of these documents was not checked" in item for item in run.limitations)
+    assert len({edge.cluster_id for edge in edges_of(run)}) == 1
+    assert any("streams were grouped again for this run" in item for item in run.limitations)
+    assert store.list_records("coverage_report") == []
 
 
 def test_a_reprint_from_the_articles_own_stream_does_not_decide_the_stance(store):
@@ -262,9 +278,257 @@ def test_a_reprint_from_the_articles_own_stream_does_not_decide_the_stance(store
     run = check_evidence(subject, copies, store)
 
     summary = run.claim_summaries[0]
-    assert summary.supporting_independent_streams == 1
+    assert len(summary.supporting_edges) == 3
+    assert summary.supporting_independent_streams == 0
     assert summary.overall_stance is INSUFFICIENT
     assert any("share an origin with the article being checked" in item for item in run.limitations)
+
+
+WIRE_CLAIM = "The harbor authority closed the Salt Point ferry terminal on Friday"
+
+
+@pytest.mark.parametrize("with_model", [False, True], ids=["rules", "model"])
+@pytest.mark.parametrize("covered", [0, 1, 3], ids=["no-report", "partial-report", "full-report"])
+def test_a_reprint_never_corroborates_the_article(store, covered, with_model):
+    subject = add(store, f"{WIRE}\n\nDune Herald serves readers near the dunes.", published_at="2026-03-14T05:00:00Z")
+    claim_id = extract(store, subject, WIRE_CLAIM).claims[0].claim_id
+    copies = wire_copies(store)
+    report = analyze_coverage(subject, copies[:covered], store) if covered else None
+    llm = answering(proposal(claim_id, WIRE_SENTENCE, "supported")) if with_model else None
+
+    run = check_evidence(subject, copies, store, llm=llm)
+
+    summary = run.claim_summaries[0]
+    assert len(summary.supporting_edges) == 3
+    assert (summary.supporting_independent_streams, summary.contradicting_independent_streams) == (0, 0)
+    assert summary.overall_stance is INSUFFICIENT
+    assert run.coverage_report_id == (report.report_id if covered == 3 else None)
+    assert len(store.list_records("coverage_report")) == bool(covered)
+
+
+def test_an_uncovered_reprint_does_not_hide_a_covered_independent_source(store):
+    subject = add(store, f"{WIRE}\n\nDune Herald serves readers near the dunes.", published_at="2026-03-14T05:00:00Z")
+    extract(store, subject, WIRE_CLAIM)
+    copies, log = wire_copies(store), add(store, DOCK_LOG)
+    analyze_coverage(subject, [log], store)
+
+    summary = check_evidence(subject, [*copies, log], store).claim_summaries[0]
+
+    assert (summary.supporting_independent_streams, summary.contradicting_independent_streams) == (0, 1)
+    assert summary.overall_stance is CONTRADICTED
+
+
+def test_a_reprint_with_primary_wording_gives_no_primary_support(store):
+    filing = f"UNITED STATES DISTRICT COURT\nCase No. 24-118\nTidewell Lines, Plaintiff.\n\n{WIRE}"
+    subject = add(store, f"{WIRE}\n\nDune Herald serves readers near the dunes.")
+    extract(store, subject, WIRE_CLAIM)
+
+    summary = check_evidence(subject, [add(store, filing)], store).claim_summaries[0]
+
+    assert [edge.source_proximity for edge in summary.supporting_edges] == [SourceProximity.PRIMARY_DOCUMENT]
+    assert summary.has_primary_support is False
+    assert summary.supporting_independent_streams == 0
+
+
+UNSPACED = ("港務局公佈了渡輪碼頭的維修紀錄並說明工程仍在進行中" * 200)[:3300]
+
+
+@pytest.mark.parametrize(
+    ("quote", "reason"),
+    [
+        (UNSPACED, "quote_too_long"),
+        ("the", "quote_too_short"),
+        ("of the", "quote_too_short"),
+        ("Friday", "quote_too_short"),
+        ("...", "quote_too_short"),
+    ],
+    ids=["unspaced", "the", "of-the", "one-word", "marks"],
+)
+def test_quotes_that_leak_or_say_nothing_are_rejected(store, quote, reason):
+    subject, claim_id = subject_with(store)
+    evidence = add(store, f"Was the end of the Salt Point ferry terminal on Friday... or later?\n\n{UNSPACED}")
+
+    run = check_evidence(subject, [evidence], store, llm=answering(proposal(claim_id, quote, "supported")))
+
+    assert [item.reason for item in run.rejected_edges] == [reason]
+    assert run.claim_summaries[0].supporting_edges == []
+    assert UNSPACED[:361] not in run.model_dump_json()
+
+
+def test_quote_limits_apply_to_the_text_found_in_the_document():
+    padded = "The pier" + "\u200b" * 400 + " closed on Friday."
+    assert check_module.validate_evidence_quote(padded, "The pier closed on Friday.") == "quote_too_long"
+    assert check_module.validate_evidence_quote("港口關閉了。", "港口關閉") == (0, 4)
+    exact = "Pier " + "x" * 355
+    assert check_module.validate_evidence_quote(exact, exact) == (0, 360)
+    assert check_module.validate_evidence_quote(exact + "x", exact + "x") == "quote_too_long"
+
+
+def test_the_model_is_never_offered_a_sentence_it_may_not_quote(store):
+    subject, claim_id = subject_with(store)
+    wordy = "The harbor authority closed the Salt Point ferry terminal " + "and then waited " * 20 + "on Friday."
+    dense = "The harbor authority closed the Salt Point ferry terminal " + "x" * 320 + " on Friday."
+    llm = answering()
+
+    run = check_evidence(subject, [add(store, f"{wordy} {dense} {DOCK_LOG_SENTENCE}")], store, llm=llm)
+
+    offered = [line for line in llm.calls[0].user_content.splitlines() if line.startswith("[")]
+    assert offered == [f"[1] {DOCK_LOG_SENTENCE}"]
+    assert any("too long to quote" in item for item in run.limitations)
+
+
+BOTH_SIDES = f"{WIRE_CLAIM}, a flyer said. Rain fell all day. {DOCK_LOG_SENTENCE}"
+
+
+def test_a_contradiction_the_model_left_out_is_still_shown(store):
+    subject, claim_id = subject_with(store)
+    llm = answering(proposal(claim_id, f"{WIRE_CLAIM}, a flyer said.", "supported"))
+
+    summary = check_evidence(subject, [add(store, BOTH_SIDES)], store, llm=llm).claim_summaries[0]
+
+    left_out = summary.contradicting_edges[0]
+    assert left_out.evidence_quote == DOCK_LOG_SENTENCE
+    assert left_out.checker_method == "deterministic_rule"
+    assert left_out.checkers_disagree is True
+    assert "did not return it" in left_out.disagreement_note
+    assert summary.supporting_edges[0].checkers_disagree is False
+    assert summary.overall_stance is CONFLICTING
+    assert summary.any_checker_disagreement is True
+
+
+@pytest.mark.parametrize("with_model", [False, True], ids=["rules", "model"])
+def test_a_denial_is_found_behind_many_supporting_sentences(store, with_model):
+    subject, claim_id = subject_with(store)
+    echoes = " ".join(f"{WIRE_CLAIM}, flyer number {number} said." for number in range(40, 48))
+    llm = answering(proposal(claim_id, f"{WIRE_CLAIM}, flyer number 40 said.", "supported")) if with_model else None
+
+    summary = check_evidence(subject, [add(store, f"{echoes} {DOCK_LOG_SENTENCE}")], store, llm=llm).claim_summaries[0]
+
+    assert [edge.evidence_quote for edge in summary.contradicting_edges] == [DOCK_LOG_SENTENCE]
+    assert len(summary.supporting_edges) <= 4
+    assert summary.overall_stance is CONFLICTING
+
+
+def test_support_the_model_left_out_is_listed_and_flagged_only_against_an_opposite_reading(store):
+    subject, claim_id = subject_with(store)
+    evidence = add(store, BOTH_SIDES)
+    against = answering(proposal(claim_id, DOCK_LOG_SENTENCE, "contradicted"))
+
+    opposed = check_evidence(subject, [evidence], store, llm=against).claim_summaries[0]
+    silent = check_evidence(subject, [add(store, WIRE)], store, llm=answering()).claim_summaries[0]
+
+    assert opposed.supporting_edges[0].checkers_disagree is True
+    assert opposed.overall_stance is CONFLICTING
+    assert silent.supporting_edges[0].checker_method == "deterministic_rule"
+    assert silent.any_checker_disagreement is False
+
+
+def test_a_model_that_calls_a_denial_insufficient_is_flagged(store):
+    subject, claim_id = subject_with(store)
+    llm = answering(proposal(claim_id, DOCK_LOG_SENTENCE, "insufficient"))
+
+    summary = check_evidence(subject, [add(store, DOCK_LOG)], store, llm=llm).claim_summaries[0]
+
+    assert summary.context_edges[0].checkers_disagree is True
+    assert summary.context_edges[0].second_checker_stance is CONTRADICTED
+    assert summary.contradicting_edges == []
+
+
+COUNCIL = "The council approved the budget."
+
+
+@pytest.mark.parametrize(
+    ("passage", "expected"),
+    [
+        ("The council did not, despite pressure, approve the budget.", CONTRADICTED),
+        ("The council didn't, however, approve the budget.", CONTRADICTED),
+        ("The council has not, as of Friday, approved the budget.", CONTRADICTED),
+        ("The council did not (despite pressure) approve the budget.", CONTRADICTED),
+        ("The council did not \u2014 despite pressure \u2014 approve the budget.", CONTRADICTED),
+        ("The council did not, despite pressure from unions, mayors, and donors, approve the budget.", CONTRADICTED),
+        ("The council failed, despite pressure, to approve the budget.", CONTRADICTED),
+        ("At no point, officials said, did the council approve the budget.", CONTRADICTED),
+        ("The council did not, despite pressure, time, and cost, approve the budget.", INSUFFICIENT),
+        ("The council did, despite pressure, approve the budget.", SUPPORTED),
+        ("The council approved the budget, but did not, despite pressure, set a date.", SUPPORTED),
+    ],
+)
+def test_negation_reaches_across_a_parenthetical(passage, expected):
+    assert check_stance_deterministic(COUNCIL, passage) is expected
+
+
+@pytest.mark.parametrize(
+    ("passage", "expected"),
+    [
+        *[(f"The claim that the council approved the budget is {cue}.", CONTRADICTED) for cue in (
+            "a myth", "false", "untrue", "fabricated", "a hoax", "baseless", "simply not true")],
+        ("The council approved the budget is a myth.", CONTRADICTED),
+        ("It is a myth that the council approved the budget.", CONTRADICTED),
+        ("It is not true that the council approved the budget.", CONTRADICTED),
+        ("The mayor falsely claimed the council approved the budget.", CONTRADICTED),
+        ("The mayor wrongly claimed that the council approved the budget.", CONTRADICTED),
+        ("The post misleadingly claimed that the council approved the budget.", CONTRADICTED),
+        ("Analysts debunked the claim that the council approved the budget.", CONTRADICTED),
+        ("The claim that the council approved the budget has been debunked.", CONTRADICTED),
+        ("The mayor lied that the council approved the budget.", CONTRADICTED),
+        ("A viral hoax said the council approved the budget.", CONTRADICTED),
+        ("There is no truth to the claim that the council approved the budget.", CONTRADICTED),
+        ("The claim that the council approved the budget is not a hoax.", INSUFFICIENT),
+        ("The claim that the council approved the budget is misleading.", INSUFFICIENT),
+        ("It is false that the council rejected the budget.", INSUFFICIENT),
+        ("The council approved the budget after a rumor about the mayor was debunked.", SUPPORTED),
+        ("The mayor, who falsely claimed the road was safe, said the council approved the budget.", SUPPORTED),
+    ],
+)
+def test_debunking_words_reverse_only_the_statement_they_cover(passage, expected):
+    assert check_stance_deterministic(COUNCIL, passage) is expected
+
+
+def test_a_claim_about_speech_is_not_contradicted_by_calling_the_speech_false():
+    for verb in ("said", "claimed"):
+        claim = f"The mayor {verb} the council approved the budget."
+        passage = f"The mayor falsely {verb} the council approved the budget."
+        assert check_stance_deterministic(claim, passage) is INSUFFICIENT
+
+
+@pytest.mark.parametrize(
+    ("claimed", "found", "expected"),
+    [
+        ("5 miles long", "8 kilometers long", SUPPORTED),
+        ("5 miles long", "8 km long", SUPPORTED),
+        ("five miles long", "eight kilometres long", SUPPORTED),
+        ("100 cm tall", "1 meter tall", SUPPORTED),
+        ("5 feet 10 inches tall", "178 cm tall", SUPPORTED),
+        ("5 miles long", "8 hours long", INSUFFICIENT),
+        ("3 miles long", "5 km long", INSUFFICIENT),
+        ("100 feet tall", "30 metres wide", INSUFFICIENT),
+        ("5 miles long", "12 kilometers long", CONTRADICTED),
+        ("5 miles long", "7 miles long", CONTRADICTED),
+        ("5 miles long", "5 kilometers long", CONTRADICTED),
+    ],
+)
+def test_figures_are_compared_by_unit(claimed, found, expected):
+    assert check_stance_deterministic(f"The Brindle wall is {claimed}.", f"The Brindle wall is {found}.") is expected
+
+
+@pytest.mark.parametrize(
+    ("claimed", "found", "expected"),
+    [
+        ("32 F", "0 C", SUPPORTED),
+        ("32 degrees Fahrenheit", "0 degrees Celsius", SUPPORTED),
+        ("-5\u00b0C", "23\u00b0F", SUPPORTED),
+        ("32 F", "20 C", CONTRADICTED),
+    ],
+)
+def test_temperatures_are_converted(claimed, found, expected):
+    assert check_stance_deterministic(f"Lake Arlen reached {claimed} on Monday.", f"Lake Arlen reached {found} on Monday.") is expected
+
+
+def test_pounds_of_weight_and_money_are_kept_apart():
+    claim = "The Marlow parcel weighed 10 pounds."
+    assert check_stance_deterministic(claim, "The Marlow parcel weighed 4.5 kilograms.") is not CONTRADICTED
+    assert check_stance_deterministic(claim, "The Marlow parcel weighed 9 kilograms.") is CONTRADICTED
+    assert check_stance_deterministic("The museum lost $2 million.", "The museum lost \u20ac2 million.") is INSUFFICIENT
 
 
 @pytest.mark.parametrize("with_model", [False, True], ids=["rules", "model"])
@@ -536,6 +800,83 @@ def test_claimreview_index_reads_json_and_json_lines(tmp_path):
             load_claimreview_index(path)
 
 
+@pytest.mark.parametrize("depth", [70, 100_000])
+def test_a_deeply_nested_index_is_refused_cleanly(store, tmp_path, monkeypatch, depth):
+    index = tmp_path / "nested.json"
+    index.write_text("[" * depth + json.dumps(CLAIMREVIEW) + "]" * depth, encoding="utf-8")
+    with pytest.raises(ClaimReviewError):
+        load_claimreview_index(index)
+
+    subject, _ = subject_with(store)
+    monkeypatch.setenv(INDEX_ENV_VAR, str(index))
+    run = check_evidence(subject, [], store)
+
+    assert run.claim_summaries[0].prior_checks == []
+    assert any("Published fact-checks were not searched" in item for item in run.limitations)
+
+
+@pytest.mark.parametrize("field", ["wrapper", "author"])
+def test_deeply_nested_records_do_not_overflow(store, field):
+    subject, _ = subject_with(store)
+    record = CLAIMREVIEW
+    if field == "author":
+        author = CLAIMREVIEW["author"]
+        for _ in range(20_000):
+            author = {"name": author}
+        record = {**CLAIMREVIEW, "author": author}
+    else:
+        for _ in range(20_000):
+            record = {"@graph": [record]}
+
+    run = check_evidence(subject, [], store, claimreview_records=[record])
+
+    assert run.claim_summaries[0].prior_checks == []
+    assert any("nested too deeply" in item for item in run.limitations)
+
+
+def test_claimreview_entry_count_is_capped(monkeypatch):
+    monkeypatch.setattr(claimreview_module, "MAX_INDEX_NODES", 10)
+    with pytest.raises(ClaimReviewError):
+        claimreview_module.find_prior_checks([], records=[CLAIMREVIEW] * 11)
+
+
+@pytest.mark.parametrize(
+    ("address", "kept"),
+    [
+        ("https://check.example.org/a", True),
+        ("HTTP://check.example.org/a", True),
+        ("javascript:alert(1)", False),
+        (" JavaScript:alert(1)//https://check.example.org", False),
+        ("data:text/html,<b>x</b>", False),
+        ("file:///etc/hosts", False),
+        ("//check.example.org/a", False),
+        ("https://", False),
+        ("https://check.example.org/a\njavascript:alert(1)", False),
+    ],
+)
+def test_prior_checks_link_only_to_web_addresses(store, address, kept):
+    subject, _ = subject_with(store)
+
+    match = check_evidence(
+        subject, [], store, claimreview_records=[{**CLAIMREVIEW, "url": address}]
+    ).claim_summaries[0].prior_checks[0]
+
+    assert match.source_url == (address if kept else None)
+
+
+def test_prior_check_wording_is_capped(store):
+    subject, _ = subject_with(store)
+    long = {**CLAIMREVIEW, "reviewRating": {"alternateName": "Half right " * 200}, "author": "Desk " * 200}
+
+    match = check_evidence(subject, [], store, claimreview_records=[long]).claim_summaries[0].prior_checks[0]
+
+    assert len(match.publisher_verdict_verbatim) == 300 and match.publisher_verdict_verbatim.endswith("...")
+    assert len(match.publisher) == 120
+    wordy = {**CLAIMREVIEW, "claimReviewed": f"{CLAIMREVIEW['claimReviewed']} {'x' * 900}"}
+    found = check_evidence(subject, [], store, claimreview_records=[wordy]).claim_summaries[0].prior_checks[0]
+    assert len(found.reviewed_claim) == 300
+
+
 def test_configured_index_is_used_and_a_broken_one_is_disclosed(store, tmp_path, monkeypatch):
     subject, _ = subject_with(store)
     index = tmp_path / "index.json"
@@ -711,7 +1052,8 @@ def test_gold_set_covers_every_required_case_type():
     assert {case.expected_stance for case in GOLD.cases} == set(EvidenceStance)
     assert {
         "direct_support", "numeric_contradiction", "negation_contradiction", "conflicting", "insufficient", "wire_echo",
-        "fabricated_quote", "ideological_symmetry",
+        "fabricated_quote", "ideological_symmetry", "subject_reprint", "unusable_quote", "omitted_contradiction",
+        "parenthetical_negation", "debunking", "unit_conversion", "prior_check_safety",
     } <= {case.category for case in GOLD.cases}
     for case in GOLD.cases:
         assert swapped(swapped(case)) == case

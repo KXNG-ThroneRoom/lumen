@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 
 from ..claims.grounding import FUNCTION_WORDS, GENERIC_OPENERS, strip_marks
@@ -10,12 +10,15 @@ from ..claims.grounding import FUNCTION_WORDS, GENERIC_OPENERS, strip_marks
 MAX_NEGATION_WORDS = 6
 APPROXIMATE_MARGIN = 0.1
 NEARBY_CHARS = 60
+MAX_ASIDE_WORDS = 30
+MAX_CUE_GAP = 5
 
 _SCAN = re.compile(
     r"(?P<pair>(?<![\w.,$£€])\d{1,3}[-–]\d{1,3}(?![\w%-]|\.\d))"
     r"|(?P<number>(?<![\w.])(?P<currency>[$£€])?\s?(?P<value>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     r"(?:\s?(?P<scale>thousand|million|billion|trillion|bn|k|m)\b)?"
-    r"(?:[\s-]?(?P<ratio>%|percentage[\s-]points?|per\s?cent(?:age\s+points?)?))?(?!\w))"
+    r"(?:[\s-]?(?P<ratio>%|percentage[\s-]points?|per\s?cent(?:age\s+points?)?))?"
+    r"(?:[\s-]?(?P<measure>km/h|kph|mph|km|cm|mm|kg|lbs?|oz|ft|mi|°\s?[cf]|(?-i:[CF])))?(?!\w))"
     r"|(?P<word>[^\W_]*[^\W\d_][^\W_]*(?:['’ʼ][^\W\d_]+)*)"
     r"|(?P<boundary>[,;:()—]|\s[-–]\s)",
     re.I,
@@ -29,7 +32,62 @@ _SMALL_NUMBERS = {
         start=2,
     )
 } | {name: value * 10 for value, name in enumerate("thirty forty fifty sixty seventy eighty ninety".split(), start=3)}
-_MONEY_WORDS = {"dollar": "$", "pound": "£", "euro": "€"}
+_MONEY_WORDS = {"dollar": "$", "usd": "$", "pound": "£", "gbp": "£", "euro": "€", "eur": "€"}
+
+
+@dataclass(frozen=True)
+class Measure:
+    name: str
+    dimension: str
+    factor: float
+    offset: float = 0.0
+    rate: str | None = None
+
+
+_MEASURES = {
+    form: Measure(words.split()[0], dimension, factor)
+    for dimension, factor, words in (
+        ("length", 0.001, "millimeter millimetre mm"),
+        ("length", 0.01, "centimeter centimetre cm"),
+        ("length", 1.0, "meter metre"),
+        ("length", 1000.0, "kilometer kilometre km"),
+        ("length", 0.0254, "inch inches"),
+        ("length", 0.3048, "foot feet ft"),
+        ("length", 0.9144, "yard"),
+        ("length", 1609.344, "mile mi"),
+        ("mass", 0.001, "gram gramme"),
+        ("mass", 1.0, "kilogram kilogramme kilo kg"),
+        ("mass", 0.45359237, "lb"),
+        ("mass", 0.028349523125, "ounce oz"),
+        ("mass", 1000.0, "tonne"),
+        ("volume", 0.001, "milliliter millilitre ml"),
+        ("volume", 1.0, "liter litre"),
+        ("area", 4046.8564224, "acre"),
+        ("area", 10000.0, "hectare"),
+        ("duration", 1.0, "seconds"),
+        ("duration", 60.0, "minute"),
+        ("duration", 3600.0, "hour"),
+        ("duration", 86400.0, "day"),
+        ("duration", 604800.0, "week"),
+        ("calendar", 1.0, "month"),
+        ("calendar", 12.0, "year"),
+        ("calendar", 120.0, "decade"),
+        ("calendar", 1200.0, "century centuries"),
+    )
+    for word in words.split()
+    for form in (word, f"{word}s")
+}
+_SPEEDS = {
+    "mph": Measure("mile", "length", 1609.344, rate="hour"),
+    "km/h": Measure("kilometer", "length", 1000.0, rate="hour"),
+    "kph": Measure("kilometer", "length", 1000.0, rate="hour"),
+}
+_CELSIUS = Measure("celsius", "temperature", 1.0)
+_FAHRENHEIT = Measure("fahrenheit", "temperature", 5 / 9, -160 / 9)
+_TEMPERATURES = {"c": _CELSIUS, "celsius": _CELSIUS, "f": _FAHRENHEIT, "fahrenheit": _FAHRENHEIT}
+_POWERS = {"square": ("area", 2, 1.0), "sq": ("area", 2, 1.0), "cubic": ("volume", 3, 1000.0)}
+POUND_MASS = _MEASURES["lb"]
+POUND_WORD = frozenset({"pound"})
 
 MONTHS = frozenset(
     "january february march april may june july august september october november december".split()
@@ -104,6 +162,39 @@ _NEGATORS_BEFORE_TO = frozenset("fail failed fails refuse refused refuses declin
 _NOT_A_NEGATION_AFTER = frozenset("only just until merely".split())
 _NO_FINDING = frozenset("evidence proof indication sign signs record".split())
 _FALSITY = frozenset("false untrue incorrect baseless unfounded wrong".split())
+_FALSE_ADJECTIVES = _FALSITY | frozenset(
+    "fabricated fake bogus inaccurate disproven disproved discredited debunked fictitious fictional groundless erroneous "
+    "unsupported".split()
+)
+_FALSE_NOUNS = frozenset("myth hoax fabrication falsehood lie fiction".split())
+_FALSE_ADVERBS = frozenset(
+    "falsely wrongly misleadingly erroneously incorrectly inaccurately mistakenly baselessly untruthfully dishonestly".split()
+)
+_LYING = frozenset("lied lying".split())
+_DOUBTFUL = frozenset("misleading exaggerated unproven unverified unsubstantiated doubtful questionable".split())
+_TRUTH = frozenset("true accurate correct factual".split())
+_DEBUNKING = frozenset(
+    "debunk debunks debunked debunking disprove disproves disproved disproving discredit discredits discredited".split()
+)
+ASSERTIONS = frozenset(
+    "claim claims claimed claiming assert asserts asserted asserting allege alleges alleged alleging say says said saying "
+    "state states stated stating tell tells told telling report reports reported reporting suggest suggests suggested "
+    "suggesting insist insists insisted imply implies implied announce announces announced declare declares declared "
+    "argue argues argued maintain maintains maintained post posts posted tweet tweeted write writes wrote believe believes "
+    "believed describe described".split()
+)
+_CLAIM_NOUNS = frozenset(
+    "claim claims rumor rumors rumour rumours report reports story stories allegation allegations assertion assertions "
+    "statement statements post posts narrative notion idea suggestion suggestions theory theories belief news".split()
+)
+_CONTRASTS = frozenset("but while whereas although though".split())
+_RELATIVES = frozenset("who which that".split())
+_AUXILIARIES = frozenset("has have had did does do was were is are will would can could".split())
+_FILLERS = frozenset("just also now still long since already so another pure total complete outright even yet ever once".split())
+_UNRESOLVED = frozenset("confirm verify determine establish know say prove substantiate corroborate".split())
+_SAID = frozenset("said says told according adding saying".split())
+_RESUMING = frozenset("be been being have yet even ever once actually".split())
+_OCCASIONS = frozenset("point time stage moment way".split())
 _COPULAS = frozenset("is was are were be been as".split())
 _POSSIBLE = frozenset(
     "might could possibly perhaps reportedly allegedly alleged likely unlikely whether unclear unconfirmed unknown "
@@ -121,7 +212,7 @@ _REQUESTS_BEFORE_NOT = frozenset("urged asked ordered advised told warned".split
 _QUALIFIERS = frozenset(
     "all every each some most many few several only both first second third fourth last former once before after "
     "until since inside outside without except than half partly mostly deputy acting vice interim assistant ex "
-    "north south east west nearly almost hardly barely scarcely falsely".split()
+    "north south east west nearly almost hardly barely scarcely falsely wrongly".split()
 )
 _NARROWING = frozenset(
     "some most few only former second third fourth once half partly mostly deputy acting vice interim assistant ex except "
@@ -131,6 +222,7 @@ _PREPOSITIONS = frozenset("in of at on from near for with to by within across un
 _DETERMINERS = frozenset("a an the its his her their our this that these those".split())
 _RATE_LEADS = frozenset("a an per each every".split())
 _RATE_PERIODS = frozenset("hour day night week month quarter year".split())
+_SHORT_PERIODS = frozenset("second minute".split())
 _ROLES = {"from": "from", "to": "to", "at": "to", "by": "by"}
 _YEAR_LEADS = frozenset(
     "in since until before after during by from to of between and early late mid fiscal the year through".split()
@@ -202,6 +294,20 @@ class Quantity:
     clause: int
     shown: str
     rate: str | None = None
+    head: str | None = None
+    measure: Measure | None = None
+    last: int = -1
+
+    @property
+    def base(self) -> tuple[float, float]:
+        if self.measure is None:
+            return self.low, self.high
+        return self.low * self.measure.factor + self.measure.offset, self.high * self.measure.factor + self.measure.offset
+
+    @property
+    def figure(self) -> tuple[str, str]:
+        low, high = self.base
+        return self.unit, f"{low:.10g}:{high:.10g}"
 
 
 @dataclass(frozen=True)
@@ -218,6 +324,14 @@ class Hedge:
     clause: int
 
 
+@dataclass(frozen=True)
+class Denial:
+    cue: int
+    certain: frozenset[int]
+    possible: frozenset[int]
+    needs_finite_verb: bool = False
+
+
 @dataclass
 class Reading:
     text: str
@@ -229,7 +343,9 @@ class Reading:
     dates: list[DatePart] = field(default_factory=list)
     hedges: list[Hedge] = field(default_factory=list)
     negators: list[int] = field(default_factory=list)
-    denies_all: bool = False
+    asides: list[range] = field(default_factory=list)
+    denials: list[Denial] = field(default_factory=list)
+    consumed: set[int] = field(default_factory=set)
     unsettled: bool = False
 
     @cached_property
@@ -284,8 +400,9 @@ class Reading:
 
     def agent(self, index: int) -> str | None:
         clause = self.pieces[index].clause
+        end = min((item.cue for item in self.denials if item.cue > index), default=len(self.pieces))
         by = next(
-            (at for at in range(index + 1, len(self.pieces)) if self.pieces[at].lower == "by" and self.pieces[at].clause == clause),
+            (at for at in range(index + 1, end) if self.pieces[at].lower == "by" and self.pieces[at].clause == clause),
             None,
         )
         if by is None:
@@ -323,7 +440,7 @@ class Reading:
         return {
             piece.lower
             for at, piece in enumerate(self.pieces)
-            if piece.lower in _QUALIFIERS and at not in bounded and (clauses is None or piece.clause in clauses)
+            if piece.lower in _QUALIFIERS and at not in bounded and at not in self.consumed and (clauses is None or piece.clause in clauses)
         }
 
     def narrowing(self, clauses: set[int]) -> set[str]:
@@ -360,27 +477,290 @@ class Reading:
             passive = at > 0 and self.pieces[at - 1].lower in _COPULAS
             return set(range(len(self.pieces))) - {at} if passive else set(range(at + 1, len(self.pieces)))
         reach: set[int] = set()
+        skipped = {position for aside in self.asides if at not in aside for position in aside}
         for position in range(at + 1, len(self.pieces)):
+            if position in skipped:
+                continue
             if self.pieces[position].clause != origin.clause or len(reach) >= MAX_NEGATION_WORDS:
                 break
             reach.add(position)
         return reach
 
+    def denied(self, other: Reading) -> bool | None:
+        if not self.denials:
+            return False
+        axes = {item.axis for item in other.axes}
+        anchors = {item.index for item in self.axes if item.axis in axes}
+        anchors |= {term.index for term in self.terms if term.action and term.key in other.keys}
+        cues = {item.cue for item in self.denials}
+        anchors = anchors or {term.index for term in self.terms if term.key in other.keys and term.index not in cues}
+        states: set[bool | None] = set()
+        for at in anchors:
+            holding = [item for item in self.denials if at in item.certain or at in item.possible]
+            if len(holding) > 1:
+                return None
+            certain = bool(holding) and at in holding[0].certain
+            if certain and holding[0].needs_finite_verb and not self._is_finite(at):
+                certain = False
+            states.add(False if not holding else True if certain else None)
+        return states.pop() if len(states) == 1 else None
 
-def _pieces(text: str) -> list[Piece]:
+    def _is_finite(self, at: int) -> bool:
+        before = self.pieces[at - 1].lower if at else ""
+        after = self.pieces[at + 1].lower if at + 1 < len(self.pieces) else ""
+        return before in _COPULAS or bool(after) and after not in _PREPOSITIONS and after not in _COPULAS
+
+    def reports_speech(self) -> bool:
+        return any(piece.lower in ASSERTIONS for piece in self.pieces)
+
+
+@dataclass(frozen=True)
+class _Boundary:
+    mark: str
+    at: int
+    start: int
+
+
+def _pieces(text: str) -> tuple[list[Piece], list[_Boundary]]:
     found: list[Piece] = []
+    boundaries: list[_Boundary] = []
     clause = 0
     for match in _SCAN.finditer(text):
         kind = str(match.lastgroup if match.lastgroup in ("pair", "word", "boundary") else "number")
         if kind == "boundary":
             clause += 1
+            mark = match.group().strip()
+            boundaries.append(_Boundary("-" if mark in "-–—" else mark, len(found), match.start()))
             continue
         raw = match.group().strip()
         lower = strip_marks(raw).casefold().replace("’", "'").replace("ʼ", "'")
         if kind == "word" and lower in _CLAUSE_WORDS and not (lower == "and" and _joins_nouns(text, match)):
             clause += 1
         found.append(Piece(kind, raw, lower, match.start(), match.end(), clause, match))
-    return found
+    return found, boundaries
+
+
+def _is_negator(word: str) -> bool:
+    return word in {"not", "never", "cannot"} or word.endswith("n't")
+
+
+def _is_filler(word: str) -> bool:
+    return word in _FILLERS or word.endswith("ly")
+
+
+def _left_open(pieces: list[Piece], last: int) -> str | None:
+    if last < 0:
+        return None
+    if last and pieces[last - 1].lower == "no" and pieces[last].lower in _OCCASIONS:
+        return "inverted"
+    if pieces[last].lower in _NEGATORS_BEFORE_TO:
+        return "to"
+    at = last
+    while at > max(0, last - 2) and (_is_filler(pieces[at].lower) or pieces[at].lower in _RESUMING):
+        at -= 1
+    if not _is_negator(pieces[at].lower) or pieces[at].clause != pieces[last].clause:
+        return None
+    return "verb" if at else "inverted"
+
+
+def _can_resume(piece: Piece, opening: str) -> bool:
+    if opening == "to":
+        return piece.lower == "to"
+    if opening == "inverted":
+        return piece.lower in _AUXILIARIES
+    if piece.kind != "word" or not piece.raw[0].islower() or piece.lower in _SAID:
+        return False
+    if piece.lower in FUNCTION_WORDS:
+        return piece.lower in _RESUMING
+    return not piece.lower.endswith("s") or piece.lower.endswith("ss")
+
+
+def _resume_point(text: str, pieces: list[Piece], opener: _Boundary, later: list[_Boundary], opening: str) -> tuple[int | None, bool]:
+    closing = ")" if opener.mark == "(" else opener.mark
+    starts: list[int] = []
+    for boundary in later:
+        if boundary.mark in ";:" or boundary.at - opener.at > MAX_ASIDE_WORDS or boundary.at >= len(pieces):
+            break
+        if re.search(r"[.!?]\s", text[opener.start : boundary.start]):
+            break
+        if boundary.mark == closing and boundary.at > opener.at:
+            starts.append(boundary.at)
+    if closing == ")":
+        return (starts[0] if starts else None), False
+    usable = [at for at in starts if _can_resume(pieces[at], opening)]
+    if len(usable) < 2 or pieces[usable[0]].lower in _AXIS_OF or pieces[usable[0]].lower in _REFUSALS:
+        return (usable[0] if usable else None), False
+    following = next((at for at in starts if at > usable[0]), None)
+    listed = following is not None and pieces[following].lower in {"and", "or"}
+    return usable[0], listed
+
+
+def _rejoin_asides(reading: Reading, boundaries: list[_Boundary]) -> None:
+    pieces = reading.pieces
+    for number, opener in enumerate(boundaries):
+        if opener.mark not in {",", "(", "-"} or any(opener.at in aside for aside in reading.asides):
+            continue
+        opening = _left_open(pieces, opener.at - 1)
+        if opening is None:
+            continue
+        resumed, unclear = _resume_point(reading.text, pieces, opener, boundaries[number + 1 :], opening)
+        if resumed is None:
+            continue
+        reading.unsettled = reading.unsettled or unclear
+        origin, moved = pieces[opener.at - 1].clause, pieces[resumed].clause
+        for at in range(resumed, len(pieces)):
+            if pieces[at].clause != moved:
+                break
+            pieces[at] = replace(pieces[at], clause=origin)
+        reading.asides.append(range(opener.at, resumed))
+
+
+def _walk_back(pieces: list[Piece], at: int, skipped: frozenset[str] = frozenset()) -> int:
+    position = at - 1
+    while position >= 0 and (_is_filler(pieces[position].lower) or pieces[position].lower in skipped):
+        position -= 1
+    return position
+
+
+def _embedded_after(pieces: list[Piece], cue: int) -> int | None:
+    for at in range(cue + 1, min(len(pieces) - 1, cue + 1 + MAX_CUE_GAP)):
+        lower, following = pieces[at].lower, pieces[at + 1].lower
+        if lower == "that":
+            return None if following in _COPULAS or following in _AUXILIARIES else at + 1
+        if lower == "to" and following in ASSERTIONS:
+            start = at + 2
+            return start + 1 if start < len(pieces) and pieces[start].lower == "that" else start
+        linking = lower in _DETERMINERS or lower in _CLAIM_NOUNS or lower in ASSERTIONS or lower in {"to", "in", "behind"}
+        if not linking and not _is_filler(lower):
+            return None
+    return None
+
+
+def _denial_after(reading: Reading, cue: int, start: int, certain: bool) -> Denial:
+    pieces = reading.pieces
+    end = next(
+        (
+            at
+            for at in range(start + 1, len(pieces))
+            if pieces[at].lower in _CONTRASTS or ";" in reading.text[pieces[at - 1].end : pieces[at].start]
+        ),
+        len(pieces),
+    )
+    if any(piece.lower in {"who", "which"} and piece.clause == pieces[cue].clause for piece in pieces[:cue]):
+        end = next((at for at in range(start, end) if pieces[at].clause != pieces[start].clause), end)
+    turn = next((at for at in range(start + 1, end) if pieces[at].lower in _CLAUSE_WORDS), end)
+    inside = frozenset(range(start, turn)) if certain else frozenset()
+    return Denial(cue, inside, frozenset(range(start, end)) - inside)
+
+
+def _denial_before(reading: Reading, cue: int, end: int) -> Denial:
+    pieces = reading.pieces
+    last = end - 1
+    while last >= 0 and (pieces[last].lower in _AUXILIARIES or _is_filler(pieces[last].lower)):
+        last -= 1
+    if last >= 0 and pieces[last].lower in _RELATIVES:
+        return Denial(cue, frozenset(), frozenset(range(last)))
+    openers = [
+        at for at in range(last) if pieces[at].lower == "that" and (at == 0 or pieces[at - 1].lower in _CLAIM_NOUNS | ASSERTIONS)
+    ]
+    if openers:
+        return Denial(cue, frozenset(range(openers[0] + 1, end)), frozenset())
+    own = frozenset(at for at in range(end) if pieces[at].clause == pieces[cue].clause)
+    named = any(pieces[at].lower in _CLAIM_NOUNS for at in sorted(own)[:3])
+    return Denial(cue, own, frozenset(), needs_finite_verb=not named)
+
+
+def _deny(reading: Reading, cue: int, copula: int | None) -> Denial | None:
+    pieces = reading.pieces
+    lower = pieces[cue].lower
+    embedded = _embedded_after(pieces, cue)
+    if embedded is not None and embedded < len(pieces):
+        return _denial_after(reading, cue, embedded, True)
+    following = cue + 1 < len(pieces)
+    if following and cue == 0 and ":" in reading.text[pieces[0].end : pieces[1].start]:
+        return _denial_after(reading, cue, 1, True)
+    if lower in _LYING:
+        return None
+    if copula is not None:
+        return _denial_before(reading, cue, copula)
+    if cue + 2 < len(pieces) and lower in _FALSE_NOUNS and pieces[cue + 1].lower in ASSERTIONS:
+        return _denial_after(reading, cue, cue + 2, True)
+    if following and lower in _DEBUNKING and pieces[cue + 1].clause == pieces[cue].clause:
+        return _denial_after(reading, cue, cue + 1, True)
+    if following and pieces[cue + 1].lower in _CLAIM_NOUNS:
+        return _denial_after(reading, cue, cue + 1, False)
+    at = _walk_back(pieces, cue, frozenset({"a", "an"}))
+    if cue and at >= 0 and pieces[at].clause != pieces[cue].clause and lower in _FALSE_NOUNS | _DEBUNKING | _FALSE_ADJECTIVES:
+        return Denial(cue, frozenset(), frozenset(range(at + 1)))
+    return None
+
+
+def _copula_before(pieces: list[Piece], cue: int, negator: int | None) -> int | None:
+    if negator is not None and pieces[negator].lower.endswith("n't"):
+        return negator
+    at = _walk_back(pieces, cue, frozenset({"a", "an", "the", "any", "no", "not", "never"}))
+    if at < 0 or pieces[at].clause != pieces[cue].clause:
+        return None
+    return at if pieces[at].lower in _COPULAS or pieces[at].lower.endswith(("'s", "'re")) else None
+
+
+def _negator_before(pieces: list[Piece], cue: int) -> int | None:
+    at = _walk_back(pieces, cue, _COPULAS | {"a", "an", "the", "any", "have", "has"})
+    if at < 0 or pieces[at].clause != pieces[cue].clause:
+        return None
+    return at if _is_negator(pieces[at].lower) or pieces[at].lower == "no" else None
+
+
+def _false_assertion(reading: Reading, index: int) -> Denial | None:
+    pieces = reading.pieces
+    verbs = [at for at in (*range(index + 1, min(len(pieces), index + 4)), index - 1) if at >= 0 and pieces[at].lower in ASSERTIONS]
+    if not verbs:
+        return None
+    verb = max(index, verbs[0])
+    reading.consumed |= {index, verbs[0]}
+    embedded = _embedded_after(pieces, verb)
+    if embedded is None and (verb + 1 == len(pieces) or pieces[verb + 1].clause != pieces[verb].clause):
+        clause = pieces[index].clause
+        return Denial(index, frozenset(at for at in range(index) if pieces[at].clause != clause), frozenset())
+    return _denial_after(reading, index, embedded if embedded is not None else verb + 1, True)
+
+
+def _drop_repeated_refusal(reading: Reading, cue: int) -> None:
+    at = _walk_back(reading.pieces, cue, _DETERMINERS | {"as", "being"})
+    if at >= 0 and reading.pieces[at].lower in _REFUSALS:
+        reading.consumed.add(at)
+
+
+def _read_denials(reading: Reading) -> None:
+    pieces = reading.pieces
+    for index, piece in enumerate(pieces):
+        lower = piece.lower
+        denial = None
+        negator = _negator_before(pieces, index)
+        if lower in _FALSE_ADVERBS:
+            denial = _false_assertion(reading, index)
+        elif lower in _TRUTH or (lower == "truth" and negator is not None and pieces[negator].lower == "no"):
+            if negator is None:
+                continue
+            before = _walk_back(pieces, negator)
+            linked = before >= 0 and pieces[before].lower in _COPULAS
+            contracted = pieces[negator].lower.endswith("n't")
+            denial = _deny(reading, index, before if linked else negator if contracted else None)
+            if denial is not None:
+                reading.consumed.add(negator)
+                negator = None
+        elif lower in _FALSE_ADJECTIVES | _FALSE_NOUNS | _DEBUNKING | _DOUBTFUL | _LYING:
+            denial = _deny(reading, index, _copula_before(pieces, index, negator))
+        if denial is None:
+            continue
+        if negator is not None:
+            reading.unsettled = True
+        if lower in _DOUBTFUL:
+            denial = replace(denial, certain=frozenset(), possible=denial.certain | denial.possible)
+        if lower in _FALSITY | _DOUBTFUL | _TRUTH:
+            reading.consumed.add(index)
+        _drop_repeated_refusal(reading, index)
+        reading.denials.append(denial)
 
 
 def _joins_nouns(text: str, match: re.Match[str]) -> bool:
@@ -431,7 +811,7 @@ def _role(pieces: list[Piece], index: int) -> str | None:
     return None
 
 
-def _following_nouns(pieces: list[Piece], index: int) -> frozenset[str]:
+def _following_nouns(pieces: list[Piece], index: int) -> list[str]:
     nouns: list[str] = []
     for piece in pieces[index + 1 : index + 5]:
         if piece.kind != "word" or piece.clause != pieces[index].clause or piece.lower in FUNCTION_WORDS or piece.lower in _AXIS_OF:
@@ -439,13 +819,59 @@ def _following_nouns(pieces: list[Piece], index: int) -> frozenset[str]:
         nouns.append(stem(piece.raw))
         if len(nouns) == 3:
             break
-    return frozenset(nouns)
+    return nouns
+
+
+def _measure(pieces: list[Piece], index: int) -> tuple[Measure | None, int]:
+    shown = pieces[index].match["measure"] if pieces[index].kind == "number" else None
+    if shown:
+        lower = shown.casefold().replace("°", "").strip()
+        return _SPEEDS.get(lower) or _TEMPERATURES.get(lower) or _MEASURES[lower], index
+    following = [piece.lower for piece in pieces[index + 1 : index + 3] if piece.clause == pieces[index].clause]
+    if not following:
+        return None, index
+    if following[0] in {"degree", "degrees"} and following[-1] in _TEMPERATURES:
+        return _TEMPERATURES[following[-1]], index + 2
+    if following[0] in _POWERS and len(following) == 2:
+        dimension, power, scale = _POWERS[following[0]]
+        side = _MEASURES.get(following[1])
+        if side is not None and side.dimension == "length":
+            return Measure(f"{following[0]} {side.name}", dimension, side.factor**power * scale), index + 2
+        return None, index
+    found = _SPEEDS.get(following[0]) or _MEASURES.get(following[0])
+    if found is None and following[0] in {"celsius", "fahrenheit"}:
+        found = _TEMPERATURES[following[0]]
+    return found, index + 1 if found else index
+
+
+def _below_zero(text: str, piece: Piece, pieces: list[Piece], index: int) -> bool:
+    at = piece.match.start("value") if piece.kind == "number" else piece.start
+    signed = at > 0 and text[at - 1] in "-−" and (at == 1 or not text[at - 2].isalnum())
+    return signed or (index > 0 and pieces[index - 1].lower == "minus")
+
+
+def _measured(
+    reading: Reading, index: int, last: int, low: float, high: float, shown: str, measure: Measure, end: int
+) -> Quantity:
+    pieces = reading.pieces
+    if measure.dimension == "temperature" and _below_zero(reading.text, pieces[index], pieces, index):
+        low, high = -high, -low
+    reading.consumed.update(range(last + 1, end + 1))
+    nouns = _following_nouns(pieces, last)
+    rate = measure.rate or _rate(pieces, last)
+    clause = pieces[last].clause
+    role = _role(pieces, index)
+    return Quantity(
+        low, high, measure.dimension, frozenset(nouns), role, index, clause, shown, rate, nouns[0] if nouns else None, measure, end
+    )
 
 
 def _rate(pieces: list[Piece], index: int) -> str | None:
     for position in range(index + 1, min(len(pieces) - 1, index + 5)):
         period = pieces[position + 1].lower
         if pieces[position].lower in _RATE_LEADS and period in _RATE_PERIODS:
+            return period
+        if pieces[position].lower == "per" and period in _SHORT_PERIODS:
             return period
     return None
 
@@ -464,7 +890,12 @@ def _is_year(pieces: list[Piece], index: int, value: float) -> bool:
 
 def _read_number(reading: Reading, index: int) -> None:
     pieces, piece = reading.pieces, reading.pieces[index]
+    measure, end = _measure(pieces, index)
     if piece.kind == "pair":
+        if measure is not None:
+            low, high = sorted(float(part) for part in re.split("[-–]", piece.raw))
+            reading.quantities.append(_measured(reading, index, index, low, high, _shown(reading, index, end), measure, end))
+            return
         reading.quantities.append(
             Quantity(0, 0, f"pair:{re.sub('–', '-', piece.raw)}", frozenset(), None, index, piece.clause, piece.raw)
         )
@@ -473,13 +904,17 @@ def _read_number(reading: Reading, index: int) -> None:
     value = float(match["value"].replace(",", ""))
     scale = (match["scale"] or "").casefold()
     unit = match["currency"] or "count"
-    nouns: frozenset[str] = frozenset()
+    nouns: list[str] = []
     if scale and (scale not in {"k", "m"} or match["currency"]):
         value *= _SCALES[scale]
     elif scale:
-        nouns = frozenset({scale})
+        nouns = [scale]
     if ratio := match["ratio"]:
         unit = "points" if "point" in ratio.casefold() else "percent"
+    elif unit == "count" and measure is not None and not nouns:
+        low, high = _bounds(value, pieces, index)
+        reading.quantities.append(_measured(reading, index, index, low, high, _shown(reading, index, end), measure, end))
+        return
     elif unit == "count":
         previous = pieces[index - 1].lower if index else ""
         after = pieces[index + 1].lower if index + 1 < len(pieces) else ""
@@ -493,9 +928,22 @@ def _read_number(reading: Reading, index: int) -> None:
         nouns = nouns or _following_nouns(pieces, index)
         money = next((sign for word, sign in _MONEY_WORDS.items() if word in nouns), None)
         if money:
-            unit, nouns = money, frozenset()
+            unit, nouns = money, _money_nouns(nouns)
     low, high = _bounds(value, pieces, index)
-    reading.quantities.append(Quantity(low, high, unit, nouns, _role(pieces, index), index, piece.clause, piece.raw, _rate(pieces, index)))
+    reading.quantities.append(
+        Quantity(
+            low, high, unit, frozenset(nouns), _role(pieces, index), index, piece.clause, piece.raw, _rate(pieces, index),
+            nouns[0] if nouns else None,
+        )
+    )
+
+
+def _shown(reading: Reading, first: int, last: int) -> str:
+    return reading.text[reading.pieces[first].start : reading.pieces[last].end].strip()
+
+
+def _money_nouns(nouns: list[str]) -> list[str]:
+    return [noun for noun in nouns if noun in POUND_WORD]
 
 
 def _read_number_words(reading: Reading, index: int) -> int:
@@ -518,18 +966,47 @@ def _read_number_words(reading: Reading, index: int) -> int:
     last = pieces[position - 1]
     after = pieces[position].lower if position < len(pieces) else ""
     percent = after in {"percent", "per"}
-    nouns = frozenset() if percent else _following_nouns(pieces, position - 1)
+    measure, end = _measure(pieces, position - 1)
+    if measure is not None:
+        low, high = _bounds(value, pieces, index)
+        reading.quantities.append(
+            _measured(reading, index, position - 1, low, high, _shown(reading, index, end), measure, end)
+        )
+        return position
+    nouns = [] if percent else _following_nouns(pieces, position - 1)
     money = next((sign for word, sign in _MONEY_WORDS.items() if word in nouns), None)
     unit = "percent" if percent else money or "count"
     low, high = _bounds(value, pieces, index)
     shown = reading.text[pieces[index].start : last.end]
     reading.quantities.append(
         Quantity(
-            low, high, unit, frozenset() if money else nouns, _role(pieces, index), index, last.clause, shown,
-            _rate(pieces, position - 1),
+            low, high, unit, frozenset(_money_nouns(nouns) if money else nouns), _role(pieces, index), index, last.clause, shown,
+            _rate(pieces, position - 1), nouns[0] if nouns else None,
         )
     )
     return position
+
+
+def _join_compound_measures(reading: Reading) -> None:
+    joined: list[Quantity] = []
+    for item in reading.quantities:
+        previous = joined[-1] if joined else None
+        if (
+            previous is not None
+            and previous.measure is not None
+            and item.measure is not None
+            and previous.unit == item.unit
+            and previous.unit != "temperature"
+            and item.measure.factor < previous.measure.factor
+            and (previous.low, item.low) == (previous.high, item.high)
+            and reading.text[reading.pieces[previous.last].end : reading.pieces[item.index].start].strip().casefold() in {"", "and"}
+        ):
+            total = previous.low + item.low * item.measure.factor / previous.measure.factor
+            shown = _shown(reading, previous.index, item.last)
+            joined[-1] = replace(previous, low=total, high=total, shown=shown, last=item.last)
+        else:
+            joined.append(item)
+    reading.quantities[:] = joined
 
 
 def _is_named(text: str, piece: Piece) -> bool:
@@ -547,6 +1024,11 @@ def _read_word(reading: Reading, index: int) -> None:
     previous = pieces[index - 1].lower if index else ""
     following = pieces[index + 1] if index + 1 < len(pieces) else None
     after = following.lower if following else ""
+    if index in reading.consumed:
+        return
+    aside = next((item for item in reading.asides if item.start == index + 1), None)
+    if aside is not None and aside.stop < len(pieces):
+        after = pieces[aside.stop].lower
     if _is_label(text, pieces, index):
         reading.terms.append(Term(f"label:{lower}", index, piece.clause, True, False))
         return
@@ -560,7 +1042,8 @@ def _read_word(reading: Reading, index: int) -> None:
     if lower == "may":
         reading.hedges.append(Hedge("possible", piece.clause))
         return
-    if lower in _NEGATORS_BEFORE_TO and after == "to" and index + 2 < len(pieces) and pieces[index + 2].kind == "word":
+    goal = aside.stop + 1 if aside is not None else index + 2
+    if lower in _NEGATORS_BEFORE_TO and after == "to" and goal < len(pieces) and pieces[goal].kind == "word":
         reading.negators.append(index)
         return
     if lower in _NEGATORS or lower.endswith("n't"):
@@ -568,13 +1051,12 @@ def _read_word(reading: Reading, index: int) -> None:
             reading.unsettled = True
         elif lower == "not" and previous in _REQUESTS_BEFORE_NOT:
             reading.unsettled = True
+        elif after in _UNRESOLVED:
+            reading.unsettled = True
         elif after not in _NOT_A_NEGATION_AFTER and not (lower == "no" and following and following.kind == "number"):
             reading.negators.append(index)
         if lower == "won't":
             reading.hedges.append(Hedge("planned", piece.clause))
-        return
-    if lower in _FALSITY and (previous in _COPULAS or after == "that"):
-        reading.denies_all = True
         return
     if lower in _REFUSALS:
         reading.refusals.append(index)
@@ -607,7 +1089,10 @@ def _read_word(reading: Reading, index: int) -> None:
 
 
 def read(text: str) -> Reading:
-    reading = Reading(text=text, pieces=_pieces(text))
+    pieces, boundaries = _pieces(text)
+    reading = Reading(text=text, pieces=pieces)
+    _rejoin_asides(reading, boundaries)
+    _read_denials(reading)
     if text.rstrip().endswith("?"):
         reading.unsettled = True
     index = 0
@@ -622,4 +1107,5 @@ def read(text: str) -> Reading:
             continue
         _read_word(reading, index)
         index += 1
+    _join_compound_measures(reading)
     return reading
