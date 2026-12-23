@@ -6,7 +6,7 @@ Every stage is bound by `CONSTITUTION.md`: no verdicts, uncertainty as a first-c
 
 ## Where we are
 
-Lumen can fetch a real public article, store it, and extract claims with exact quotes using a model. It does not yet look for evidence, check source independence, or score claims from real articles. The v0.6 controlled demo still runs alongside. `CHANGELOG.md` records what shipped and when.
+Lumen can fetch a real public article, store it, and extract claims with exact quotes using a model. Through the API it can also count independent sources, compare claims with other stored articles, and return a scored briefing. The app does not show those results yet, and evidence search is limited to related coverage. The v0.6 controlled demo still runs alongside. `CHANGELOG.md` records what shipped and when.
 
 Older v0.x scope documents (v0.4 to v0.6 scopes, MVP phases, launch checklists, deferred-work lists) are in `docs/archive/` for history. They no longer set current scope.
 

@@ -18,7 +18,24 @@ Real-article routes:
 - `GET /documents/{document_id}/coverage` — the most recently stored independence report.
 - `POST /documents/{document_id}/evidence` — compares claims with exact passages from other stored documents, using a model and a fixed-rule checker, or the rules alone.
 - `GET /documents/{document_id}/evidence` — the most recently stored evidence run.
+- `POST /documents/{document_id}/analyze` — runs every stage and returns a briefing with a status and confidence band for each claim.
+- `GET /documents/{document_id}/briefing` — the briefing for the newest stored stages. No network or model calls.
 - `GET /ledger/verify` — verifies the persistent audit ledger.
+
+### Getting a briefing
+
+Ingest the article and at least one related article first. Then:
+
+```bash
+curl -X POST http://127.0.0.1:8000/documents/<document_id>/analyze \
+  -H 'content-type: application/json' \
+  -d '{"related_document_ids": ["<other_id>", "<another_id>"]}'
+```
+
+- This calls the selected model, which may cost money. Add `"deterministic_only": true` to use fixed rules alone; claims must already have been extracted.
+- Repeating the same request returns the same briefing without new model calls.
+- Without related articles, checkable claims stay `unchecked` with a wide band.
+- Bands and statuses come only from the rules in `app/scoring_v3.py`, listed in `docs/architecture/API_CONTRACT.md`.
 
 ### Checking source independence
 
@@ -47,7 +64,7 @@ curl -X POST http://127.0.0.1:8000/documents/<document_id>/evidence \
 
 - Leave out `deterministic_only` to have the selected model propose passages and the fixed rules check them. This sends the claims and the closest sentences to that provider.
 - Without `evidence_document_ids`, the documents from the latest coverage report are used.
-- Results are stances on quoted passages, not verdicts. Real articles still have no confidence band.
+- Results are stances on quoted passages, not verdicts. The analyze route turns them into a status and band for each claim.
 - To show earlier fact-checks as context, set `LUMEN_CLAIMREVIEW_INDEX` to a local JSON or JSON Lines file of schema.org `ClaimReview` records. Nothing is downloaded.
 - Offline scoring: `python scripts/eval_evidence.py --deterministic`. See `evals/evidence/README.md`.
 
@@ -158,5 +175,5 @@ Limitations:
 - On the controlled demo path, claim extraction is a transparent placeholder and returns limitation metadata.
 - Independence is counted by fixed rules that miss paraphrased copying, shared ownership and common unnamed sources. The rules have no measured error rate.
 - Contradiction detection is fixture/rule based only and does not run on real articles.
-- Confidence scores are deterministic method signals, not truth verdicts. Real articles are not scored yet.
+- Confidence scores are deterministic method signals, not truth verdicts. The point values for real articles are judgment calls that have not been calibrated against real news.
 - The demo audit chain is in-memory. The real-article ledger is persistent and append-only: tamper-evident, not tamper-proof.

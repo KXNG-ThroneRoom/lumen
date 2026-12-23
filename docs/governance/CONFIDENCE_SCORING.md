@@ -14,6 +14,15 @@ Public docs and contributor onboarding must link this methodology when they ment
 
 For v0.6 controlled manual input, confidence bands can only describe the documented rule path over supplied local material and attached fixture evidence. A submitted source label, `source_url`, URL-looking string, or article excerpt is metadata or user-supplied content unless explicitly supported by separately supplied evidence. It must not raise confidence merely by looking authoritative.
 
+## Rule Versions In Use
+
+| Path | Rules | Published in |
+| --- | --- | --- |
+| Controlled demo | `governance.confidence.v0.2`, in `apps/api/app/scoring.py` | This document |
+| Real articles | `lumen.rules.v0.3`, in `apps/api/app/scoring_v3.py` | `docs/architecture/API_CONTRACT.md`, under "Scoring rules" |
+
+Under `lumen.rules.v0.3`, bands are numeric (`low`, `point`, `high`) instead of the named bands below, and field names follow the API contract. The principles in this document apply to both. Any change to a point value, cap or width needs a new rule version and a changelog entry.
+
 ## Required Fields
 
 Every scored claim must include:

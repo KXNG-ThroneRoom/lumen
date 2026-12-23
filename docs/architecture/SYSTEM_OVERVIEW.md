@@ -30,9 +30,14 @@ Extracted claims + other stored documents
   -> Model proposes passages and stances; code rejects any quote not in the document
   -> Fixed-rule checker reads each passage again; opposite readings are flagged
   -> Evidence run with support, contradiction and context, counted by independent stream
+
+Stored claims + independence report + evidence run
+  -> Fixed rules set each claim's status and confidence band (apps/api/app/scoring_v3.py)
+  -> Grid of which streams support, contradict, mention or omit each claim (apps/api/app/coverage/matrix.py)
+  -> Briefing composed from stored records only (apps/api/app/briefing_v1.py)
 ```
 
-Each step is written to a persistent, append-only ledger. The independence report and evidence run are available through the API only: `/inspect` does not show them, and they do not change any claim's status. Evidence search and scoring are not connected to this path yet. `docs/PLAN.md` sets what comes next, and `API_CONTRACT.md` documents the routes.
+Each step is written to a persistent, append-only ledger. `apps/api/app/pipeline.py` runs every stage in order for `POST /documents/{id}/analyze` and reuses recorded work on a repeat. The independence report, evidence run and briefing are available through the API only; `/inspect` still shows claims as unchecked. Scores appear only in the briefing: stored claim lists are never changed. The controlled demo keeps its own scoring in `scoring.py`. `docs/PLAN.md` sets what comes next, and `API_CONTRACT.md` documents the routes.
 
 ### Coverage modules
 
@@ -44,6 +49,7 @@ Each step is written to a persistent, append-only ledger. The independence repor
 | `origin.py` | Finds credits and shared origins, then groups articles into streams. |
 | `discovery.py` | Searches GDELT and Google News, only when asked. |
 | `analyze.py` | Runs the steps, then stores the report and its ledger event. |
+| `matrix.py` | Compares each claim across streams and writes neutral omission and divergence signals. |
 
 Grouping uses exact comparison of every pair of articles. `similarity.py` also provides MinHash estimates for larger sets; no result depends on them today. Thresholds and grouping rules are listed in `API_CONTRACT.md`.
 

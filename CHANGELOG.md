@@ -2,6 +2,16 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-23 — Scored briefings for real articles
+
+- **Real articles now get a briefing.** `POST /documents/{id}/analyze` runs every stage and returns a status, a confidence band and reasons for each claim. `GET /documents/{id}/briefing` returns it later without a model or network call. Nothing rates the article as a whole.
+- **New scoring rules, `lumen.rules.v0.3`.** Fixed rules set every band; models never do. Support counts independent streams, so five copies of one wire story score the same as one. Unnamed sources, missing comparison bases and contradictions are capped. Each claim shows which rules fired and what would change the result.
+- **Checker disagreement always widens the band,** as Article XVII requires.
+- **Coverage grid.** Shows which independent streams support, contradict, mention or leave out each claim, and how prominently. The wording is fixed and never suggests motive.
+- **Repeating an analysis is free.** The same inputs return the same briefing with no new model calls.
+- **The controlled demo is unchanged.** It keeps its earlier rules.
+- **Known gaps:** point values are not calibrated against real news, the grid does not list what this article leaves out, and the inspect page does not show the briefing yet.
+
 ## 2026-12-23 — Fixes from the review of evidence comparison
 
 - **Reprints of the article never count as support.** They add 0 streams on either side. Documents missing from the coverage report are now grouped by the same rules before anything is counted.
