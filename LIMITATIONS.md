@@ -76,7 +76,11 @@ Related references:
 - **"Not present in other streams" can be wrong.** It is decided by shared words, so a paraphrase can be missed. A stream about a different event also counts as not mentioning the claim.
 - **An omission signal says nothing about motive,** and it works one way: the briefing does not list what others report and this article leaves out.
 - **Emphasis is approximate.** "Headline" is the stored title and "lede" is the first paragraph of the extracted text.
-- **Reading a briefing can write to the ledger.** The first read after a stage changes stores the new briefing.
+- **Reading a briefing leaves no trace.** Only `POST /documents/{id}/analyze` stores a briefing and records it in the ledger. A briefing read after a stage changes, but before the next analysis, is not on the record.
+- **A cautious second checker can hold back real support.** If the fixed-rule checker wrongly reads a supporting passage as contradicting, that stream earns no points. The band's upper end still allows for it, and both readings are shown.
+- **Claims about the future show no band,** even when the checkers disagree about a passage. The disagreement is stated in words.
+- **The coverage grid needs every stored text.** If one is missing or damaged, the briefing is returned without the grid and says so.
+- **Without a working model provider, an analysis can reuse a run made by a different model.** This happens only if you did not name a model. The briefing says which model was used.
 
 ### Controlled demo (v0.6)
 

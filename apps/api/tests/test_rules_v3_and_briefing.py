@@ -16,11 +16,11 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app import main
-from app.briefing_v1 import NEWER_COVERAGE, UNMATCHED_STREAMS, BriefingError, build_document_briefing, unresolved_questions
+from app.briefing_v1 import MATRIX_UNAVAILABLE, NEWER_COVERAGE, UNMATCHED_STREAMS, BriefingError, build_document_briefing, unresolved_questions
 from app.claims import extract_claims
 from app.claims.types import ClaimKind, ExtractedClaim, ExtractionRun, ExtractionStats, VerifiabilityKind
 from app.coverage import analyze_coverage
-from app.coverage.matrix import CoverageSignal, build_coverage_matrix, require_neutral
+from app.coverage.matrix import MIXED_STREAM, CoverageSignal, build_coverage_matrix, require_neutral
 from app.evidence import ClaimEvidenceSummary, EvidenceEdge, EvidenceRun, EvidenceStance, SourceProximity, check_evidence
 from app.evidence.claimreview import INDEX_ENV_VAR
 from app.fetch import clear_robots_cache
@@ -462,7 +462,14 @@ def test_omission_needs_two_other_streams_and_half_of_them(store):
         assert [item.text for item in matrix.rows[0].signals if item.kind == "omission"] == texts
 
 
-@pytest.mark.parametrize("word", ["deliberately", "hid", "censored", "covered up", "lied", "Covered-Up", "LIED"])
+@pytest.mark.parametrize(
+    "word",
+    [
+        "deliberately", "hid", "censored", "covered up", "lied", "Covered-Up", "LIED", "conceal", "concealed", "concealing",
+        "omit", "omitted", "omitting", "suppress", "suppressed", "suppressing", "ignore", "ignored", "ignoring", "downplay",
+        "downplayed", "downplaying",
+    ],
+)
 def test_signals_cannot_suggest_intent(word):
     with pytest.raises(ValidationError):
         CoverageSignal(claim_id="c", kind="omission", text=f"This outlet {word} the claim.")
@@ -584,7 +591,8 @@ def test_rules_only_analysis_needs_no_model(store, client):
     missing = client.post(address, json=rules)
     assert (missing.status_code, missing.json()["detail"]["code"]) == (404, "not_extracted")
     extract(store, subject, CLOSED)
-    assert client.post(address).status_code == 503
+    assert client.post(address).status_code == 200
+    assert client.post(address, json={"related_document_ids": [log]}).status_code == 503
     done = client.post(address, json=rules)
     assert done.status_code == 200
     assert done.json()["scored_claims"][0]["contradicting_independent_streams"] == 1
@@ -719,6 +727,391 @@ def test_a_damaged_ledger_is_reported(store):
         connection.execute(f"DROP TRIGGER {name}")
     connection.execute("UPDATE ledger_events SET reason = 'changed' WHERE seq = 1")
     assert build_document_briefing(subject, store).ledger_verified is False
+
+
+NOTHING_FOUND = "supports or contradicts it"
+NO_CONTRADICTION = "No independent stream contradicts this"
+
+
+def run_with(*found: EvidenceEdge, primary: bool = False, own: str | None = None) -> EvidenceRun:
+    counted = [edge for edge in found if edge.cluster_id != own]
+
+    def streams(stance: EvidenceStance) -> int:
+        return len({edge.cluster_id for edge in counted if edge.stance is stance})
+
+    run = evidence_of()
+    summary = run.claim_summaries[0].model_copy(
+        update={
+            "supporting_edges": [edge for edge in found if edge.stance is EvidenceStance.SUPPORTED],
+            "contradicting_edges": [edge for edge in found if edge.stance is EvidenceStance.CONTRADICTED],
+            "context_edges": [
+                edge for edge in found if edge.stance in (EvidenceStance.CONFLICTING, EvidenceStance.INSUFFICIENT)
+            ],
+            "supporting_independent_streams": streams(EvidenceStance.SUPPORTED),
+            "contradicting_independent_streams": streams(EvidenceStance.CONTRADICTED),
+            "has_primary_support": primary,
+            "any_checker_disagreement": any(edge.checkers_disagree for edge in found),
+        }
+    )
+    return run.model_copy(update={"claim_summaries": [summary], "subject_cluster_id": own})
+
+
+def disputed(count: int, second: EvidenceStance, stance: EvidenceStance = EvidenceStance.SUPPORTED) -> list[EvidenceEdge]:
+    return [
+        edge.model_copy(
+            update={
+                "edge_id": f"{edge.edge_id}-disputed", "evidence_document_id": f"{edge.evidence_document_id}-disputed",
+                "cluster_id": f"{edge.cluster_id}-disputed", "second_checker_stance": second,
+            }
+        )
+        for edge in edges(stance, count, disagree=True, dual=True)
+    ]
+
+
+def scored_with(*found: EvidenceEdge, claim: ExtractedClaim | None = None, **details) -> ScoredClaim:
+    return score_real_claims(extraction_of(claim or claim_of()), run_with(*found, **details), None)[0]
+
+
+def wording(scored: ScoredClaim) -> str:
+    return " ".join([*scored.confidence_reasons, *(item.label for item in scored.evidence_state_vector)])
+
+
+def footprint(store: Store) -> tuple[int, int]:
+    return len(store.events()), len(store.list_records("briefing_v1"))
+
+
+def test_reading_a_briefing_never_writes(store, client):
+    subject, log = add(store, SUBJECT), add(store, DOCK_LOG)
+    address = f"/documents/{subject}/briefing"
+
+    def read_twice() -> dict:
+        before = footprint(store)
+        first, second = client.get(address), client.get(address)
+        assert first.status_code == second.status_code == 200
+        assert first.json()["briefing_id"] == second.json()["briefing_id"]
+        assert footprint(store) == before
+        return second.json()
+
+    read_twice()
+    extract(store, subject, CLOSED)
+    assert read_twice()["scored_claims"][0]["status"] == "unchecked"
+    analyze_coverage(subject, [log], store)
+    read_twice()
+    check_evidence(subject, [log], store)
+    unsaved = read_twice()
+    assert unsaved["scored_claims"][0]["contradicting_independent_streams"] == 1
+    assert footprint(store)[1] == 0
+
+    posted = client.post(f"/documents/{subject}/analyze", json={"deterministic_only": True}).json()
+    assert posted["briefing_id"] == unsaved["briefing_id"]
+    assert footprint(store)[1] == 1
+    assert read_twice() == posted
+    extract(store, subject, BRACES)
+    assert read_twice()["briefing_id"] != posted["briefing_id"]
+    assert footprint(store)[1] == 1
+
+
+@pytest.mark.parametrize("damage", ["missing", "changed"])
+def test_reading_a_briefing_survives_lost_article_text(store, client, damage):
+    subject, log = add(store, SUBJECT), add(store, DOCK_LOG)
+    extract(store, subject, CLOSED)
+    analyze_document(subject, store, related_document_ids=[log])
+    path = store._blob_path(str(store.get_document(log).text_sha256))
+    path.chmod(0o600)
+    if damage == "missing":
+        path.rename(path.with_name("moved"))
+    else:
+        path.write_bytes(b"changed")
+    before = footprint(store)
+
+    response = client.get(f"/documents/{subject}/briefing")
+
+    assert response.status_code == 200
+    assert response.json()["coverage_matrix"] is None
+    assert MATRIX_UNAVAILABLE in response.json()["limitations"]
+    assert response.json()["scored_claims"][0]["contradicting_independent_streams"] == 1
+    assert footprint(store) == before
+
+
+@pytest.mark.parametrize("error", [KeyError("doc"), OSError("unreadable")])
+def test_reading_a_briefing_survives_other_matrix_failures(store, client, monkeypatch, error):
+    subject, log = add(store, SUBJECT), add(store, DOCK_LOG)
+    extract(store, subject, CLOSED)
+    analyze_document(subject, store, related_document_ids=[log])
+
+    def broken(*_):
+        raise error
+
+    monkeypatch.setattr("app.briefing_v1.build_coverage_matrix", broken)
+    response = client.get(f"/documents/{subject}/briefing")
+    assert response.status_code == 200 and MATRIX_UNAVAILABLE in response.json()["limitations"]
+
+
+@pytest.mark.parametrize("supporting", [0, 1, 3])
+@pytest.mark.parametrize("contradicting", [0, 1])
+def test_conflicting_evidence_makes_a_claim_contested(supporting, contradicting):
+    clear = [*edges(EvidenceStance.SUPPORTED, supporting), *edges(EvidenceStance.CONTRADICTED, contradicting)]
+    plain, scored = scored_with(*clear), scored_with(*clear, *edges(EvidenceStance.CONFLICTING, 1))
+
+    assert scored.status == "contested"
+    assert chip(scored, "R3_CONFLICTING_EVIDENCE").state == "flagged"
+    assert scored.confidence_band.width > plain.confidence_band.width
+    assert scored.confidence_band.point <= 0.50
+    assert [item["edge_id"] for item in scored.conflicting_quotes] == ["edge-conflicting-0"]
+    assert scored.conflicting_quotes[0]["quote"] == CLOSED
+    assert scored.conflicting_independent_streams == 1
+    assert NOTHING_FOUND not in wording(scored) and NO_CONTRADICTION not in wording(scored)
+    questions = " ".join(unresolved_questions([scored]))
+    assert "point both ways" in questions or "points both ways" in questions
+    assert "nothing compared" not in questions
+
+
+def test_a_conflicting_passage_in_the_articles_own_stream_is_listed_but_not_counted():
+    scored = scored_with(*edges(EvidenceStance.CONFLICTING, 1), own="conflicting-0")
+
+    assert (scored.status, scored.conflicting_independent_streams) == ("unknown", 0)
+    assert chip(scored, "R3_CONFLICTING_EVIDENCE") is None
+    assert scored.conflicting_quotes[0]["same_stream_as_article"] is True
+
+
+def test_a_reprints_conflicting_passage_is_not_counted_without_a_stored_report(store):
+    subject = add(store, f"{WIRE}\n\nFir Gazette serves readers inland.")
+    extract(store, subject, CLOSED.removesuffix("."))
+    copies = wire_copies(store, 1)
+    run = check_evidence(subject, copies, store, llm=answering(WIRE_SENTENCE, "conflicting"))
+    assert run.coverage_report_id is None
+
+    scored = build_document_briefing(subject, store).scored_claims[0]
+
+    assert scored.conflicting_quotes[0]["same_stream_as_article"] is True
+    assert scored.conflicting_independent_streams == 0 and scored.status != "contested"
+
+
+def answering(quote: str, stance: str) -> FakeLLM:
+    def respond(call):
+        claim_id = re.search(r"claim_id: (\S+)", call.user_content).group(1)
+        found = [{"claim_id": claim_id, "evidence_quote": quote, "stance": stance, "rationale": "Mixed wording."}]
+        return {"edges": found if quote in call.user_content else []}
+
+    return FakeLLM(respond)
+
+
+def test_conflicting_evidence_reaches_the_briefing_and_the_grid(store):
+    subject = add(store, SUBJECT)
+    extract(store, subject, CLOSED)
+    note = "Port staff gave two accounts of whether the harbor authority closed the Salt Point ferry terminal on Friday."
+    related = [add(store, f"{note} Gulls circled."), add(store, "Marlow bakers held their yearly fair before noon.")]
+
+    briefing = analyze_document(subject, store, answering(note, "conflicting"), related_document_ids=related)
+
+    scored = briefing.scored_claims[0]
+    assert scored.status == "contested"
+    assert [item["quote"] for item in scored.conflicting_quotes] == [note]
+    assert scored.conflicting_quotes[0]["same_stream_as_article"] is False
+    cells = {tuple(cell.mentioned_in_document_ids): cell for cell in briefing.coverage_matrix.rows[0].cells}
+    assert (cells[(related[0],)].state, cells[(related[0],)].conflicting_passages) == ("mentioned", 1)
+
+
+def grid(store: Store, texts: list[str], found: dict[int, list[EvidenceStance]]):
+    subject = add(store, SUBJECT)
+    run = extract(store, subject, CLOSED)
+    related = [add(store, text) for text in texts]
+    report = analyze_coverage(subject, related, store)
+    base = check_evidence(subject, related, store)
+    made = [
+        edge.model_copy(update={"evidence_document_id": related[number]})
+        for number, stances in found.items()
+        for stance in stances
+        for edge in edges(stance, 1)
+    ]
+    summary = run_with(*made).claim_summaries[0].model_copy(update={"claim_id": run.claims[0].claim_id})
+    row = build_coverage_matrix(run, report, base.model_copy(update={"claim_summaries": [summary]}), store).rows[0]
+    where = {member: item.cluster_id for item in report.clusters for member in item.member_document_ids}
+    cells = {cell.cluster_id: cell for cell in row.cells}
+    return [cells[where[item]] for item in related], [(item.kind, item.text) for item in row.signals]
+
+
+UNRELATED = [
+    "Marlow bakers held their yearly fair and sold every loaf before noon.",
+    "Rowers in Tidewell trained through heavy rain for a race.",
+]
+
+
+def test_conflicting_passages_count_as_mentions_and_insufficient_ones_do_not(store):
+    cells, signals = grid(store, UNRELATED, {0: [EvidenceStance.CONFLICTING], 1: [EvidenceStance.CONFLICTING]})
+    assert [cell.state for cell in cells] == ["mentioned", "mentioned"]
+    assert all(cell.emphasis != "absent" for cell in cells) and signals == []
+
+
+def test_insufficient_passages_alone_stay_not_mentioned(store):
+    cells, signals = grid(store, UNRELATED, {0: [EvidenceStance.INSUFFICIENT], 1: [EvidenceStance.INSUFFICIENT]})
+    assert [cell.state for cell in cells] == ["not_mentioned", "not_mentioned"]
+    assert signals == [("omission", "Mentioned in this account; not present in 2 of 2 other independent streams.")]
+
+
+BOTH = [EvidenceStance.SUPPORTED, EvidenceStance.CONTRADICTED]
+
+
+@pytest.mark.parametrize(
+    ("found", "expected"),
+    [
+        ({0: BOTH}, MIXED_STREAM),
+        ({0: BOTH[:1], 1: BOTH[1:]}, "Independent streams diverge on this claim (1 supporting, 1 contradicting)."),
+        ({0: BOTH, 1: BOTH[:1]}, "Independent streams diverge on this claim (2 supporting, 1 contradicting)."),
+    ],
+)
+def test_divergence_wording_needs_two_streams(store, found, expected):
+    _, signals = grid(store, UNRELATED, found)
+    assert [text for kind, text in signals if kind == "divergence"] == [expected]
+
+
+@pytest.mark.parametrize("second", [EvidenceStance.CONTRADICTED, EvidenceStance.CONFLICTING])
+def test_disputed_support_earns_no_points(second):
+    agreed = scored_with(*edges(EvidenceStance.SUPPORTED, 3, dual=True), primary=True)
+    scored = scored_with(*disputed(3, second), primary=True)
+
+    assert agreed.status == "strongly_corroborated"
+    assert (scored.confidence_band.point, scored.status) == (0.20, "unresolved")
+    assert (scored.undisputed_supporting_streams, scored.disputed_supporting_streams) == (0, 3)
+    assert scored.confidence_band.width > agreed.confidence_band.width
+    assert chip(scored, "R3_INDEPENDENT_STREAMS").state == "disagreed"
+    assert chip(scored, "R3_PRIMARY_SUPPORT").state == "disagreed"
+    assert chip(scored, "R3_CHECKER_DISAGREEMENT").state == "disagreed"
+    assert second.value in chip(scored, "R3_CONTRADICTION").label
+    assert any(second.value in item for item in scored.confidence_reasons)
+    assert NO_CONTRADICTION not in wording(scored) and NOTHING_FOUND not in wording(scored)
+    assert scored.supporting_quotes[0]["second_checker_stance"] == second.value
+
+
+def test_only_undisputed_streams_earn_points():
+    clear = edges(EvidenceStance.SUPPORTED, 1)
+    scored = scored_with(*clear, *disputed(2, EvidenceStance.CONTRADICTED))
+
+    assert scored.confidence_band.point == scored_with(*clear).confidence_band.point == 0.38
+    assert (scored.undisputed_supporting_streams, scored.disputed_supporting_streams) == (1, 2)
+    assert "+0.18" in chip(scored, "R3_INDEPENDENT_STREAMS").effect
+    assert NO_CONTRADICTION not in wording(scored)
+
+
+def test_disputed_primary_support_earns_no_primary_points():
+    record = [
+        edge.model_copy(update={"source_proximity": SourceProximity.PRIMARY_DOCUMENT})
+        for edge in disputed(1, EvidenceStance.CONTRADICTED)
+    ]
+    scored = scored_with(*edges(EvidenceStance.SUPPORTED, 3), *record, primary=True, claim=claim_of(**ANONYMOUS))
+    assert chip(scored, "R3_PRIMARY_SUPPORT").state == "disagreed"
+    assert scored.confidence_band.point == 0.45
+
+
+def test_disputed_support_widens_the_band_and_never_reaches_probable():
+    for claim, evidence in every_combination():
+        against = edges(EvidenceStance.CONTRADICTED, evidence["contradicting"])
+        for number in range(1, evidence["supporting"] + 1):
+            clear = edges(EvidenceStance.SUPPORTED, evidence["supporting"] - number)
+            agreed = score(claim, **evidence)
+            scored = scored_with(
+                *clear, *disputed(number, EvidenceStance.CONTRADICTED), *against, claim=claim, primary=evidence["primary"]
+            )
+            assert scored.confidence_band.width > agreed.confidence_band.width, evidence
+            assert scored.confidence_band.point <= min(agreed.confidence_band.point, 0.60)
+            assert scored.status not in ("probable", "strongly_corroborated")
+
+
+def test_disagreement_still_widens_the_band_when_evidence_conflicts():
+    for claim, evidence in every_combination():
+        found = [
+            *edges(EvidenceStance.SUPPORTED, evidence["supporting"]), *edges(EvidenceStance.CONTRADICTED, evidence["contradicting"]),
+        ]
+        for count in (1, 3, 9):
+            mixed = edges(EvidenceStance.CONFLICTING, count)
+            flagged = [mixed[0].model_copy(update={"checkers_disagree": True}), *mixed[1:]]
+            agreed = scored_with(*found, *mixed, claim=claim, primary=evidence["primary"])
+            differed = scored_with(*found, *flagged, claim=claim, primary=evidence["primary"])
+            assert agreed.status == differed.status == "contested"
+            assert differed.confidence_band.width > agreed.confidence_band.width, (evidence, count)
+
+
+def test_a_contradiction_only_the_second_checker_saw_is_disclosed():
+    scored = scored_with(*disputed(1, EvidenceStance.CONTRADICTED, EvidenceStance.INSUFFICIENT))
+
+    assert scored.status == "unresolved" and scored.confidence_band.point == 0.20
+    assert "contradicted" in chip(scored, "R3_CONTRADICTION").label
+    assert NOTHING_FOUND not in wording(scored) and NO_CONTRADICTION not in wording(scored)
+    assert not any("nothing compared" in item for item in unresolved_questions([scored]))
+
+
+def test_an_unsettled_second_reading_is_not_called_uncontradicted():
+    scored = scored_with(*disputed(2, EvidenceStance.INSUFFICIENT))
+
+    assert (scored.undisputed_supporting_streams, scored.disputed_supporting_streams) == (2, 0)
+    assert chip(scored, "R3_CONTRADICTION").state == "disagreed"
+    assert NO_CONTRADICTION not in wording(scored)
+
+
+def test_checker_disagreement_on_a_future_claim_is_disclosed_without_a_band():
+    claim = claim_of(verifiability=VerifiabilityKind.NOT_CHECKABLE_FUTURE)
+    plain = scored_with(*edges(EvidenceStance.SUPPORTED, 1), claim=claim)
+    scored = scored_with(*disputed(1, EvidenceStance.CONTRADICTED), claim=claim)
+
+    assert chip(plain, "R3_CHECKER_DISAGREEMENT") is None
+    assert (scored.status, scored.confidence_band.width) == ("not_checkable", 0)
+    assert "no band to widen" in chip(scored, "R3_CHECKER_DISAGREEMENT").effect
+    assert any("no band to widen" in item for item in scored.confidence_reasons)
+
+
+def no_model():
+    raise HTTPException(status_code=503, detail={"code": "no_credentials"})
+
+
+def test_replay_works_without_a_model_provider(store, client):
+    subject, log = add(store, SUBJECT), add(store, DOCK_LOG)
+    address, body = f"/documents/{subject}/analyze", {"related_document_ids": [log]}
+    main.app.dependency_overrides[main.get_llm] = no_model
+    assert client.post(address, json=body).status_code == 503
+    llm = scripted(CLOSED, store=store)
+    main.app.dependency_overrides[main.get_llm] = lambda: llm
+    first = client.post(address, json=body)
+    before = footprint(store)
+
+    main.app.dependency_overrides[main.get_llm] = no_model
+    again = client.post(address, json=body)
+
+    assert first.status_code == again.status_code == 200
+    assert again.json() == first.json() and first.json()["model_assisted"] is True
+    assert footprint(store) == before
+    assert client.post(address, json={**body, "model": "another-model"}).status_code == 503
+    assert client.post(address, json={**body, "deterministic_only": True}).status_code == 200
+
+
+def test_replay_works_when_the_model_call_has_no_credentials(store):
+    subject, log = add(store, SUBJECT), add(store, DOCK_LOG)
+    first = analyze_document(subject, store, scripted(CLOSED), related_document_ids=[log])
+    signed_out = FakeLLM(lambda call: LLMError("no_credentials", "Not signed in."), default_model="other-model")
+
+    assert analyze_document(subject, store, signed_out, related_document_ids=[log]) == first
+    with pytest.raises(AnalysisError) as refused:
+        analyze_document(subject, store, signed_out, related_document_ids=[log, add(store, COURT_ORDER)])
+    assert refused.value.code == "no_credentials"
+
+
+def test_the_model_client_is_opened_only_when_a_stage_needs_it(store, monkeypatch):
+    monkeypatch.setenv("LUMEN_MODEL", "fake-model")
+    subject, log = add(store, SUBJECT), add(store, DOCK_LOG)
+    llm, opened = scripted(CLOSED), []
+
+    def open_model():
+        opened.append(True)
+        return llm
+
+    analyze_document(subject, store, llm_factory=open_model)
+    assert len(opened) == 1
+    analyze_document(subject, store, llm_factory=open_model)
+    assert len(opened) == 1
+    first = analyze_document(subject, store, llm_factory=open_model, related_document_ids=[log])
+    assert len(opened) == 2
+    assert analyze_document(subject, store, llm_factory=open_model, related_document_ids=[log]) == first
+    analyze_document(subject, store, llm_factory=open_model, related_document_ids=[log], deterministic_only=True)
+    assert len(opened) == 2
 
 
 def test_new_code_carries_no_comments_or_docstrings():

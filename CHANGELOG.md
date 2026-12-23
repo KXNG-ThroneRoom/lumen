@@ -2,6 +2,16 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-23 — Fixes from the review of scored briefings
+
+- **Reading a briefing never writes anything.** Only `POST /documents/{id}/analyze` stores a briefing and its ledger event. A missing or damaged stored text now gives a briefing without the coverage grid instead of an error.
+- **Passages that point both ways are shown.** They make a claim "contested", widen its band and appear in `conflicting_quotes`. Before, they were ignored and the briefing could say nothing was found.
+- **Disputed support earns no points.** If the second checker reads a supporting passage as contradicting or conflicting, that stream and any primary-document bonus from it are left out. The band covers both readings.
+- **Fewer false signals in the coverage grid.** A stream with a conflicting passage counts as mentioning the claim. One stream holding both sides is no longer described as streams diverging. More words that suggest motive are blocked.
+- **Checker disagreement on claims about the future is disclosed.** They still show no band.
+- **Repeating an analysis needs no model provider.** The model client is opened only when a step has to run.
+- **`lumen.rules.v0.3` was corrected before release,** so its version number is unchanged.
+
 ## 2026-12-23 — Scored briefings for real articles
 
 - **Real articles now get a briefing.** `POST /documents/{id}/analyze` runs every stage and returns a status, a confidence band and reasons for each claim. `GET /documents/{id}/briefing` returns it later without a model or network call. Nothing rates the article as a whole.

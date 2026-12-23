@@ -23,6 +23,12 @@ For v0.6 controlled manual input, confidence bands can only describe the documen
 
 Under `lumen.rules.v0.3`, bands are numeric (`low`, `point`, `high`) instead of the named bands below, and field names follow the API contract. The principles in this document apply to both. Any change to a point value, cap or width needs a new rule version and a changelog entry.
 
+Under `lumen.rules.v0.3`:
+
+- **Disputed support earns no points.** If the second checker reads a supporting passage as contradicting or conflicting, that stream adds nothing to the point. The band widens to cover both readings, the claim cannot reach `probable`, and the second reading is shown.
+- **Passages that point both ways are shown, not dropped.** An independent one makes the claim `contested`, caps the point at 0.50 and widens the band.
+- **Claims that cannot be checked have no band to widen.** A checker disagreement on one is disclosed in words instead.
+
 ## Required Fields
 
 Every scored claim must include:

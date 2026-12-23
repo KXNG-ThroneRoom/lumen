@@ -505,11 +505,10 @@ def analyze_stored_document(
 ) -> DocumentBriefing:
     if store.get_document(document_id) is None:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "No such document."})
-    llm: LLMClient | None = None
-    if not request.deterministic_only:
-        llm = app.dependency_overrides.get(get_llm, get_llm)()
     try:
-        return analyze_document(document_id, store, llm, **request.model_dump())
+        return analyze_document(
+            document_id, store, llm_factory=app.dependency_overrides.get(get_llm, get_llm), **request.model_dump()
+        )
     except AnalysisError as exc:
         raise HTTPException(
             status_code={**_LLM_STATUS, **_ANALYSIS_STATUS}.get(exc.code, 502),

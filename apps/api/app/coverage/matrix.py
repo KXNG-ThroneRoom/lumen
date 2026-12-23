@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from ..claims.matching import paragraph_spans, sentence_spans
 from ..claims.types import ExtractionRun
 from ..evidence.language import Reading, read
-from ..evidence.types import ClaimEvidenceSummary, EvidenceEdge, EvidenceRun
+from ..evidence.types import ClaimEvidenceSummary, EvidenceEdge, EvidenceRun, EvidenceStance
 from ..storage import Store
 from .documents import CoverageError
 from .types import CoverageCluster, IndependenceReport
@@ -26,15 +26,18 @@ SignalKind = Literal["omission", "divergence"]
 
 _EMPHASIS_ORDER: tuple[Emphasis, ...] = ("headline", "lede", "body", "absent")
 _INTENT_LANGUAGE = re.compile(
-    r"\b(?:deliberate(?:ly)?|hid|hides?|hidden|hiding|censor\w*|cover(?:s|ed|ing)?[\s-]+up|lied|lies|liars?|lying)\b", re.I
+    r"\b(?:deliberate(?:ly)?|hid|hides?|hidden|hiding|censor\w*|cover(?:s|ed|ing)?[\s-]+up|lied|lies|liars?|lying|"
+    r"conceal\w*|omit(?:s|ted|ting)?|suppress\w*|ignor(?:e[sd]?|ing)|downplay\w*)\b",
+    re.I,
 )
 
+MIXED_STREAM = "One independent stream contains both supporting and contradicting passages on this claim."
 MATRIX_LIMITATIONS: list[str] = [
     "The coverage grid starts from this article's claims. It does not list what other accounts report and this one leaves out.",
     "\"Not mentioned\" means no headline or sentence in the stored text shared enough of the claim's words. A paraphrase or a "
     "translation can be missed, and a stream about a different event counts as not mentioning the claim.",
     "\"Mentioned\" means similar words appear. It is not support, and it is also used when one stream holds passages on "
-    "both sides.",
+    "both sides, or one passage that points both ways.",
     "A missing claim says nothing about why it is missing. Accounts differ in length, timing and focus.",
 ]
 
@@ -57,6 +60,7 @@ class CoverageCell(_Strict):
     emphasis: Emphasis
     supporting_passages: int = Field(ge=0)
     contradicting_passages: int = Field(ge=0)
+    conflicting_passages: int = Field(default=0, ge=0)
     checkers_disagree: bool
     mentioned_in_document_ids: list[str]
 
@@ -171,12 +175,13 @@ def _cell(
     supporting = within(summary.supporting_edges) if summary else []
     contradicting = within(summary.contradicting_edges) if summary else []
     context = within(summary.context_edges) if summary else []
+    conflicting = [edge for edge in context if edge.stance is EvidenceStance.CONFLICTING]
     found: dict[str, list[Emphasis]] = {}
     for document_id in cluster.member_document_ids:
         matched = [item.emphasis for item in accounts[document_id].windows if _mentions(claim, item.keys)]
         if matched:
             found[document_id] = matched
-    for edge in (*supporting, *contradicting):
+    for edge in (*supporting, *contradicting, *conflicting):
         lede = edge.evidence_quote_start < accounts[edge.evidence_document_id].lede_end
         found.setdefault(edge.evidence_document_id, []).append("lede" if lede else "body")
     if own:
@@ -187,6 +192,7 @@ def _cell(
         emphasis=_strongest(rank for ranks in found.values() for rank in ranks),
         supporting_passages=len(supporting),
         contradicting_passages=len(contradicting),
+        conflicting_passages=len(conflicting),
         checkers_disagree=any(edge.checkers_disagree for edge in (*supporting, *contradicting, *context)),
         mentioned_in_document_ids=sorted(found),
     )
@@ -199,10 +205,14 @@ def _signals(claim_id: str, others: list[CoverageCell]) -> list[CoverageSignal]:
     if total >= MIN_STREAMS_FOR_OMISSION and absent >= (total + 1) // 2:
         text = f"Mentioned in this account; not present in {absent} of {total} other independent streams."
         signals.append(CoverageSignal(claim_id=claim_id, kind="omission", text=text))
-    supporting = sum(cell.supporting_passages > 0 for cell in others)
-    contradicting = sum(cell.contradicting_passages > 0 for cell in others)
+    supporting = {cell.cluster_id for cell in others if cell.supporting_passages}
+    contradicting = {cell.cluster_id for cell in others if cell.contradicting_passages}
     if supporting and contradicting:
-        text = f"Independent streams diverge on this claim ({supporting} supporting, {contradicting} contradicting)."
+        text = MIXED_STREAM
+        if len(supporting | contradicting) > 1:
+            text = (
+                f"Independent streams diverge on this claim ({len(supporting)} supporting, {len(contradicting)} contradicting)."
+            )
         signals.append(CoverageSignal(claim_id=claim_id, kind="divergence", text=text))
     return signals
 

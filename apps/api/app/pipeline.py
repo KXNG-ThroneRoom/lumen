@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from functools import cache
 from typing import Any
 
 import httpx
@@ -23,9 +24,12 @@ from .evidence.check import DEFAULT_EFFORT, PROMPT_ID
 from .evidence.claimreview import configured_claimreview_records, find_prior_checks
 from .fetch import Resolver
 from .ingest import ingest_url
+from .llm import configured_model
 from .llm.prompts import load_prompt
 from .llm.types import Effort, LLMClient, LLMError
 from .storage import Store, StoredDocument
+
+OpenModel = Callable[[], LLMClient]
 
 
 class AnalysisError(Exception):
@@ -57,15 +61,16 @@ def _model_failure(
 
 
 def _claims_stage(
-    document: StoredDocument, store: Store, llm: LLMClient | None, model: str | None, effort: Effort | None
+    document: StoredDocument, store: Store, open_model: OpenModel | None, model: str | None, effort: Effort | None
 ) -> ExtractionRun:
     recorded = latest_claims(store, document.document_id)
     if recorded is not None:
         return recorded
-    if llm is None:
+    if open_model is None:
         raise AnalysisError(
             "not_extracted", "claims", "No claims have been extracted for this document yet, and that step needs a model."
         )
+    llm = open_model()
     text = store.get_blob(str(document.text_sha256)).decode("utf-8")
     try:
         return extract_claims(
@@ -119,6 +124,7 @@ def _recorded_model_run(
     evidence_ids: list[str],
     model: str | None,
     effort: Effort | None,
+    any_model: bool = False,
 ) -> EvidenceRun | None:
     try:
         records = configured_claimreview_records()
@@ -126,10 +132,10 @@ def _recorded_model_run(
         return None
     prior = find_prior_checks(claims.claims, records=records, store=store, subject_document_id=claims.document_id)
     prompt_sha256 = load_prompt(PROMPT_ID).sha256
-    settings = {(model, effort or DEFAULT_EFFORT, prompt_sha256)}
     for body in reversed(store.list_records(EVIDENCE_RECORD_KIND, subject_id=claims.document_id)):
         run = EvidenceRun.model_validate(body)
         used = {(call.requested_model, call.params.get("effort"), call.prompt_sha256) for call in run.llm_calls}
+        settings = {(name if any_model else model, effort or DEFAULT_EFFORT, prompt_sha256) for name, _, _ in used}
         if (
             (run.claims_run_id, run.coverage_report_id, run.rule_version, run.method)
             == (claims.run_id, report.report_id, EVIDENCE_RULE_VERSION, "model_assisted")
@@ -146,22 +152,39 @@ def _evidence_stage(
     store: Store,
     claims: ExtractionRun,
     report: IndependenceReport | None,
-    llm: LLMClient | None,
+    open_model: OpenModel | None,
+    default_model: str | None,
     model: str | None,
     effort: Effort | None,
 ) -> EvidenceRun:
     related = [item for item in report.analyzed_document_ids if item != document.document_id] if report else []
-    active = llm if related else None
-    if active is not None and report is not None:
+
+    def recorded(name: str | None, any_model: bool = False) -> EvidenceRun | None:
+        if report is None:
+            return None
         distinct = [
             item
             for item in related
             if (stored := store.get_document(item)) is not None and stored.text_sha256 != document.text_sha256
         ]
-        requested_model = model or getattr(active, "default_model", None)
-        recorded = _recorded_model_run(store, claims, report, distinct, requested_model, effort)
-        if recorded is not None:
-            return recorded
+        return _recorded_model_run(store, claims, report, distinct, name, effort, any_model)
+
+    active: LLMClient | None = None
+    if open_model is not None and related:
+        found = recorded(model or default_model)
+        if found is not None:
+            return found
+        try:
+            active = open_model()
+        except Exception:
+            found = recorded(None, any_model=True) if model is None else None
+            if found is None:
+                raise
+            return found
+        served_by_default = getattr(active, "default_model", None)
+        found = recorded(served_by_default) if model is None and served_by_default != default_model else None
+        if found is not None:
+            return found
     try:
         return check_evidence(
             document.document_id,
@@ -176,6 +199,9 @@ def _evidence_stage(
     except EvidenceError as exc:
         raise AnalysisError(exc.code, "evidence", exc.message) from exc
     except LLMError as exc:
+        found = recorded(None, any_model=True) if model is None and exc.code == "no_credentials" else None
+        if found is not None:
+            return found
         payload = {"evidence_document_ids": sorted(related)}
         raise _model_failure(store, document.document_id, "evidence_check_failed", "evidence", payload, exc) from exc
 
@@ -185,6 +211,7 @@ def analyze_document(
     store: Store,
     llm: LLMClient | None = None,
     *,
+    llm_factory: OpenModel | None = None,
     related_document_ids: Iterable[str] = (),
     related_urls: Iterable[str] = (),
     discover: bool = False,
@@ -199,8 +226,10 @@ def analyze_document(
     document = store.get_document(document_id)
     if document is None or document.text_sha256 is None:
         raise AnalysisError("not_found", "document", "No such document.")
-    active = None if deterministic_only else llm
-    claims = _claims_stage(document, store, active, model, effort)
+    default_model = configured_model() if llm is None else getattr(llm, "default_model", None)
+    source = llm_factory if llm is None else lambda: llm
+    open_model = None if deterministic_only or source is None else cache(source)
+    claims = _claims_stage(document, store, open_model, model, effort)
     report = _coverage_stage(
         document_id,
         store,
@@ -212,11 +241,12 @@ def analyze_document(
         fetch_transport,
         fetch_resolver,
     )
-    evidence = _evidence_stage(document, store, claims, report, active, model, effort)
+    evidence = _evidence_stage(document, store, claims, report, open_model, default_model, model, effort)
     return build_document_briefing(
         document_id,
         store,
         claims_run_id=claims.run_id,
         evidence_run_id=evidence.run_id,
         coverage_report_id=report.report_id if report else None,
+        persist=True,
     )

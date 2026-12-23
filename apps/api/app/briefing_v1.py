@@ -12,6 +12,7 @@ from .audit import canonical_json
 from .claims.types import ExtractionRun
 from .coverage import RECORD_KIND as COVERAGE_RECORD_KIND
 from .coverage import IndependenceReport
+from .coverage.documents import CoverageError
 from .coverage.matrix import CoverageMatrix, build_coverage_matrix
 from .evidence import RECORD_KIND as EVIDENCE_RECORD_KIND
 from .evidence import EvidenceRun
@@ -45,6 +46,9 @@ UNMATCHED_STREAMS = (
     "stream total and no coverage grid are shown."
 )
 NEWER_COVERAGE = "A newer independence report exists that these scores do not use. Run the analysis again to include it."
+MATRIX_UNAVAILABLE = (
+    "The coverage grid could not be built because the stored text of a compared document is missing or damaged."
+)
 _STALE_ONCE_COMPARED = "No claim has been checked against evidence at this stage"
 
 _persist_lock = Lock()
@@ -223,8 +227,10 @@ def unresolved_questions(claims: list[ScoredClaim]) -> list[str]:
             continue
         flagged = {chip.dimension for chip in claim.evidence_state_vector if chip.state in ("flagged", "disagreed")}
         label = f"Claim {number}"
-        if claim.status == "contested":
+        if claim.supporting_independent_streams and claim.contradicting_independent_streams:
             questions.append(f"{label}: independent sources point both ways. What explains the difference?")
+        elif claim.status == "contested":
+            questions.append(f"{label}: an independent source has a passage that points both ways. What does it say in full?")
         elif claim.contradicting_independent_streams:
             questions.append(f"{label}: independent sources contradict it and none supports it. Is there a primary record?")
         elif claim.status == "unknown":
@@ -297,6 +303,15 @@ def _audit_refs(store: Store, document_id: str, stages: _Stages) -> list[str]:
     return [*(f"{kind}/{record_id}" for kind, record_id in keys), *(f"ledger_event/{digest}" for digest in events.values())]
 
 
+def _coverage_grid(store: Store, stages: _Stages) -> tuple[CoverageMatrix | None, list[str]]:
+    if stages.claims is None or stages.coverage is None or stages.coverage.total_articles < 2:
+        return None, []
+    try:
+        return build_coverage_matrix(stages.claims, stages.coverage, stages.evidence, store), []
+    except (CoverageError, StorageError, KeyError, OSError, UnicodeDecodeError):
+        return None, [MATRIX_UNAVAILABLE]
+
+
 def build_document_briefing(
     document_id: str,
     store: Store,
@@ -304,17 +319,14 @@ def build_document_briefing(
     claims_run_id: str | None = None,
     evidence_run_id: str | None = None,
     coverage_report_id: str | None = None,
+    persist: bool = False,
 ) -> DocumentBriefing:
     document = store.get_document(document_id)
     if document is None:
         raise BriefingError("not_found", "No such document.")
     stages = _load_stages(store, document_id, claims_run_id, evidence_run_id, coverage_report_id)
     scored = score_real_claims(stages.claims, stages.evidence, stages.coverage) if stages.claims else []
-    matrix = (
-        build_coverage_matrix(stages.claims, stages.coverage, stages.evidence, store)
-        if stages.claims and stages.coverage and stages.coverage.total_articles > 1
-        else None
-    )
+    matrix, problems = _coverage_grid(store, stages)
     briefing = DocumentBriefing(
         briefing_id="pending",
         document=document.to_public(),
@@ -325,14 +337,20 @@ def build_document_briefing(
         unresolved_questions=unresolved_questions(scored),
         model_assisted="model_assisted" in {run.method for run in (stages.claims, stages.evidence) if run is not None},
         model_disclosures=_model_disclosures(stages),
-        limitations=_limitations(stages, matrix),
+        limitations=[*_limitations(stages, matrix), *problems],
         audit_refs=_audit_refs(store, document_id, stages),
         ledger_verified=store.verify_ledger().valid,
         created_at=datetime.now(timezone.utc),
     )
     content = briefing.model_dump(mode="json", exclude={"briefing_id", "created_at", "ledger_verified"})
     digest = sha256(canonical_json(content).encode("utf-8")).hexdigest()
-    return _persist(store, briefing.model_copy(update={"briefing_id": f"brief-{digest[:16]}"}), stages)
+    briefing = briefing.model_copy(update={"briefing_id": f"brief-{digest[:16]}"})
+    if persist:
+        return _persist(store, briefing, stages)
+    recorded = store.get_record(RECORD_KIND, briefing.briefing_id)
+    if recorded is None:
+        return briefing
+    return DocumentBriefing.model_validate(recorded).model_copy(update={"ledger_verified": briefing.ledger_verified})
 
 
 def _persist(store: Store, briefing: DocumentBriefing, stages: _Stages) -> DocumentBriefing:

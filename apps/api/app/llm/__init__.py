@@ -2,7 +2,7 @@
 
 from .anthropic_client import AnthropicLLM
 from .claude_cli_client import ClaudeCLILLM
-from .factory import create_llm_client
+from .factory import configured_model, create_llm_client
 from .fake import FakeCall, FakeLLM
 from .openai_compat_client import OpenAICompatibleLLM
 from .pricing import estimate_cost
@@ -22,6 +22,7 @@ __all__ = [
     "OpenAICompatibleLLM",
     "PromptError",
     "PromptSpec",
+    "configured_model",
     "create_llm_client",
     "estimate_cost",
     "load_prompt",
