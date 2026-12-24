@@ -46,6 +46,16 @@ Coverage search (`apps/api/app/coverage/`):
 
 `related_urls` works without `discover` and accepts up to 10 addresses. One request can therefore fetch up to 20 article pages: 10 supplied and 10 found by search. All of them go through the URL guard. The ledger marks each fetch as `user_supplied` or `coverage_discovery`.
 
+Background lookup (`apps/api/app/background.py`):
+
+- runs only when a request sets `discover` to true, a model is in use and `LUMEN_BACKGROUND` is not `off`;
+- sends up to 8,000 characters of the article to the same model provider as claim extraction, which proposes up to six topic names;
+- contacts one fixed HTTPS host, `en.wikipedia.org`. Neither a request nor an article can change it. These calls do not pass through the URL guard;
+- sends only topic names and the numbers of the pages found. A name is sent only if code finds it grounded in the article, but it can still reveal what the article is about. The page lists the exact names, and they are kept in the briefing and the ledger;
+- does not follow redirects to other addresses, reads at most 2 MB per answer, limits how long each answer may take, and makes at most three calls at once in the detail and search steps;
+- treats model output and page text as untrusted. Sentences that read like instructions to a model are left out, invisible characters are removed, and page links are built by code. Page text is never sent to a model. It is returned as plain text, so any page that shows it must escape it;
+- cannot detect vandalism. A bad edit to a Wikipedia page can appear until the page is fixed and looked up again. The exact version is linked.
+
 Screenshots (`apps/api/app/screenshots/`):
 
 - image files are untrusted. Lumen reads their headers with its own bounds-checked parsers, accepts only PNG, JPEG and WebP up to 10 MB, and refuses damaged files and files without pixel data;

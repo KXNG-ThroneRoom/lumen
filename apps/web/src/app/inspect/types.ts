@@ -352,6 +352,37 @@ export type UnmentionedDetails = {
   limitations: string[];
 };
 
+export type BackgroundTopic = {
+  kind: 'person' | 'organisation' | 'issue';
+  title: string;
+  description: string | null;
+  summary: string;
+  more: string[];
+  history_heading: string | null;
+  history: string[];
+  shortened: boolean;
+  url: string;
+  version_url: string;
+  last_edited: string;
+  matched_words: string[];
+  reference_note: string;
+  reference_warning: string | null;
+  instruction_like_skipped: number;
+};
+
+export type BackgroundContext = {
+  status: 'looked_up' | 'not_looked_up';
+  summary: string;
+  topics: BackgroundTopic[];
+  source: string;
+  license: string;
+  license_url: string;
+  caution: string;
+  sent_titles: string[];
+  model: string | null;
+  limitations: string[];
+};
+
 export type DocumentBriefing = {
   schema_version: string;
   briefing_id: string;
@@ -376,6 +407,7 @@ export type DocumentBriefing = {
   scored_claims: ScoredClaim[];
   coverage_matrix: { rows: CoverageMatrixRow[] } | null;
   unmentioned_details?: UnmentionedDetails | null;
+  background?: BackgroundContext | null;
   unresolved_questions: string[];
   model_assisted: boolean;
   model_disclosures: string[];
