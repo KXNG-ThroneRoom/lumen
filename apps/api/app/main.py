@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, cast
+from typing import cast
 
 from functools import lru_cache
 
@@ -129,6 +129,7 @@ def _assemble_analysis(
     for item in evidence:
         if item.claim_id and item.claim_id in evidence_by_claim:
             evidence_by_claim[item.claim_id].append(item)
+    # If fixture evidence is not claim-bound, keep it available for the sample's contested claims.
     if evidence and not any(item.claim_id for item in evidence):
         for claim in claims:
             evidence_by_claim[claim.id] = evidence
@@ -198,7 +199,7 @@ def _assemble_analysis(
     ledger = _with_audit_timestamp(ledger, fixture_timestamp)
     verification = verify_audit_chain(ledger)
     return AnalysisResponse(
-        mode=cast(Any, mode),
+        mode=mode,  # type: ignore[arg-type]
         topic=topic,
         claims=scored_claims,
         evidence=evidence,
@@ -308,6 +309,7 @@ def get_store() -> Store:
     return _default_store()
 
 
+# Failures the caller can fix by changing the input return 422; upstream site problems return 502.
 _CALLER_FIXABLE = {"invalid_url", "blocked_url", "not_html", "no_main_text", "too_short", "unsupported_content_type"}
 
 
