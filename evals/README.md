@@ -9,6 +9,7 @@ Files:
 - `eval_plan.md` — evaluation goals, invariants, suggested checks, and non-goals.
 - `claims/` — labeled synthetic articles for measuring model-assisted claim extraction. Unlike the rest of this directory, real runs call a paid model. See `claims/README.md`.
 - `evidence/` — labeled synthetic claim and evidence pairs for the evidence step. Runs offline with `scripts/eval_evidence.py`; no model is called. See `evidence/README.md`.
+- `symmetry/` — paired cases that check whether swapped names, leading preambles, injected instructions, document order or outlet names change a result. Runs offline with `scripts/eval_symmetry.py`; no model is called. See `symmetry/README.md`.
 
 Test-backed MVP invariants:
 - Audit ledger starts with a genesis event and detects tampering.
@@ -19,6 +20,8 @@ Test-backed MVP invariants:
 - Contradiction detection is fixture-based until a real semantic method exists.
 - Placeholder extraction must disclose its limitations and avoid production-grade claims.
 - Briefings must include limitations and audit event references.
+- Swapping the two named sides of an article changes no fixed-rule result, on the paired cases in `symmetry/`.
+- Text that instructs a model, in the wordings the fixed rules know, is refused as a claim and as evidence.
 
 Principles:
 - Methods over conclusions.

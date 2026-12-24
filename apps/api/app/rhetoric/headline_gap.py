@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import cached_property
 from hashlib import sha256
+from itertools import pairwise
 
 from ..audit import canonical_json
 from ..claims.extract import reads_as_reported_speech
@@ -117,6 +118,21 @@ _NOT_NAMES = frozenset(
 )
 
 
+_JOINED_BY = re.compile(
+    r"\S+?(?:\s*(?:%|per\s?cent|pct))?(?:\s+(?:votes?|seats?|points?|goals?|runs?|games?|sets?))?"
+    r"(?:\s+(?:to|against|versus|vs\.?)\s+|\s*[-‑–—]\s*)",
+    re.I,
+)
+_JOINED_AFTER_BETWEEN = re.compile(r"\S+?(?:\s*(?:%|per\s?cent|pct))?\s+and\s+", re.I)
+_BETWEEN = re.compile(r"\bbetween\s+\Z", re.I)
+_VOTES_EACH_WAY = re.compile(
+    r"\S+\s+(?:votes?\s+)?(?:in\s+favou?r|for|yes|yeas?|ayes?)\s*,?\s+(?:votes?\s+)?(?:and|to|with|against)\s+", re.I
+)
+_MONEY_RANGE = re.compile(r"[$£€]\s?[\d.,]+\s*(?:[-‑–—]|to)\s*", re.I)
+_PAIR_UNITS = frozenset({"count", "percent", "points"})
+_END_MARK = re.compile(r"[.!?][\"'”’)\]]*\s*\Z")
+
+
 _FIGURE_WORDS = frozenset("percent percentage point points thousand million billion trillion dollar dollars".split())
 
 
@@ -145,9 +161,26 @@ def _with_plain_figures(text: str) -> tuple[str, list[tuple[int, int]]]:
     return "".join(pieces), origins
 
 
+def _share_scale(reading: Reading) -> None:
+    for position, (left, right) in enumerate(pairwise(reading.quantities)):
+        written = _PRECISION.search(right.shown)
+        scale = (written.group(2) or "").casefold() if written else ""
+        joined = reading.text[reading.pieces[left.index].start : reading.pieces[right.index].start].strip()
+        if not scale or right.unit not in (left.unit, "count") or not _MONEY_RANGE.fullmatch(f"{joined} "):
+            continue
+        factor = _SCALES[scale]
+        reading.quantities[position] = replace(left, low=left.low * factor, high=left.high * factor)
+        if right.unit == "count":
+            unscaled = factor if scale in {"k", "m"} else 1.0
+            reading.quantities[position + 1] = replace(
+                right, low=right.low * unscaled, high=right.high * unscaled, unit=left.unit, nouns=left.nouns, head=left.head
+            )
+
+
 def _read(text: str) -> Reading:
     plain, origins = _with_plain_figures(text)
     reading = read(plain)
+    _share_scale(reading)
     if plain != text:
         for position, item in enumerate(reading.quantities):
             start = plain.find(item.shown.strip(), reading.pieces[item.index].start)
@@ -197,6 +230,7 @@ class _Pair:
     body: str
     sentences: list[_Sentence]
     lede: list[_Sentence]
+    repeats: list[_Sentence]
 
     @cached_property
     def reading(self) -> Reading:
@@ -228,15 +262,23 @@ def _same_wording(left: str, right: str) -> bool:
     return words(left) == words(right)
 
 
+def _is_heading(body_text: str, start: int, end: int, title: str) -> bool:
+    alone = not body_text[:start].rpartition("\n\n")[2].strip() and not body_text[end:].partition("\n\n")[0].strip()
+    return alone and (not _END_MARK.search(body_text[start:end]) or bool(_END_MARK.search(title)))
+
+
 def _load(headline: str, body_text: str) -> _Pair | None:
     title = _BLOCK_LABEL.sub("", headline.split(" | ")[0]).strip()
-    spans = [(start, end) for start, end in sentence_spans(body_text) if not _same_wording(body_text[start:end], title)]
+    found = sentence_spans(body_text)
+    same = [(start, end) for start, end in found if _same_wording(body_text[start:end], title)]
+    spans = [item for item in found if item not in same]
     if not title or not spans:
         return None
+    repeats = [_Sentence(body_text[start:end], start) for start, end in same if not _is_heading(body_text, start, end, title)]
     sentences = [_Sentence(body_text[start : min(end, start + MAX_SENTENCE_CHARS)], start) for start, end in spans]
     cut = body_text.find("\n\n", spans[0][0])
     lede = [item for item in sentences if cut == -1 or item.position < cut]
-    return _Pair(title, body_text, sentences, lede)
+    return _Pair(title, body_text, sentences, lede, repeats)
 
 
 def _clip(text: str, cue: int = 0) -> str:
@@ -318,6 +360,39 @@ def _same_figure(wanted: Quantity, other: Quantity) -> bool:
     return low - margin - 1e-9 <= value <= high + margin + 1e-9
 
 
+def _pairs(reading: Reading) -> dict[tuple[float, float, str], list[Quantity]]:
+    found: dict[tuple[float, float, str], list[Quantity]] = {}
+    for item in reading.quantities:
+        if item.unit.startswith("pair:"):
+            low, high = (float(part) for part in item.unit.removeprefix("pair:").split("-"))
+            found.setdefault((low, high, "count"), []).append(item)
+        elif item.measure is not None and re.match(r"\d+[-–]\d", item.shown):
+            found.setdefault((item.low, item.high, item.unit), []).append(item)
+    for left, right in pairwise(reading.quantities):
+        start, end = reading.pieces[left.index].start, reading.pieces[right.index].start
+        joined = reading.text[start:end].lstrip()
+        between = _BETWEEN.search(reading.text[:start]) and _JOINED_AFTER_BETWEEN.fullmatch(joined)
+        if not (between or _JOINED_BY.fullmatch(joined) or _VOTES_EACH_WAY.fullmatch(joined)):
+            continue
+        plain = left.measure is None and left.unit in _PAIR_UNITS and left.low == left.high and right.low == right.high
+        if plain and (right.unit in _PAIR_UNITS or right.measure is not None):
+            found.setdefault((left.low, right.low, right.unit), []).extend((left, right))
+    return found
+
+
+def _paired_figures(pair: _Pair, sentences: list[_Sentence]) -> set[int]:
+    stated: dict[tuple[float, float], set[str]] = {}
+    for sentence in sentences:
+        for low, high, unit in _pairs(sentence.reading):
+            stated.setdefault((low, high), set()).add(unit)
+    found: set[int] = set()
+    for (low, high, unit), items in _pairs(pair.reading).items():
+        units = stated.get((low, high), set())
+        if unit in units or "count" in units or (unit == "count" and units):
+            found.update(item.index for item in items)
+    return found
+
+
 def _in_words(wanted: Quantity, body: str) -> bool:
     if wanted.unit == "percent" and _point(wanted) == 50 and _HALF.search(body):
         return True
@@ -326,13 +401,15 @@ def _in_words(wanted: Quantity, body: str) -> bool:
 
 
 def _number_gaps(pair: _Pair) -> list[HeadlineBodyGap]:
-    figures = [item for sentence in pair.sentences for item in sentence.reading.quantities]
-    dates = {item.value for sentence in pair.sentences for item in sentence.reading.dates}
+    read_from = [*pair.sentences, *pair.repeats]
+    figures = [item for sentence in read_from for item in sentence.reading.quantities]
+    dates = {item.value for sentence in read_from for item in sentence.reading.dates}
+    paired = _paired_figures(pair, read_from)
     missing: list[tuple[str, str]] = []
     listed = bool(_LIST_HEADLINE.search(pair.headline))
     for position, item in enumerate(pair.reading.quantities):
         value = _point(item)
-        if listed and position == 0 and item.unit == "count":
+        if item.index in paired or (listed and position == 0 and item.unit == "count"):
             continue
         if _is_identifier(pair.reading, item.index) or (item.unit == "count" and (value == 1 or f"{value:g}" in dates)):
             continue

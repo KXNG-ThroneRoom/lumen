@@ -22,9 +22,13 @@ Related references:
 
 ### Real articles (`/inspect`, `POST /ingest/url`, `POST /ingest/text`, `POST /documents/{id}/claims`, `POST /documents/{id}/coverage`, `POST /documents/{id}/evidence`, `POST /documents/{id}/analyze`, `POST /documents/{id}/framing`)
 
-- **Confidence bands exist only in the API briefing.** `/inspect` still lists every claim as "unchecked" with no band. The briefing scores claims only against documents that were added or found by the optional coverage search.
+- **Without other accounts, claims stay unchecked.** A claim is compared only with documents you add or that the optional coverage search finds. In both live runs so far, the automatic search (GDELT and Google News) returned no usable article, so evidence appeared only for articles added by hand. Expect to add other accounts yourself.
 - **Claims are proposed by a language model.** It can miss claims, split or merge them badly, misread who is making a claim, or misstate its type. Code rejects any claim whose quote is not in the article, which blocks invented quotes but not every misreading. It also rejects a restatement that uses a number, name or acronym the article never uses. That check looks only for whether the name appears somewhere in the article, so it does not catch a real name attached to the wrong action or an invented name written in lowercase. The "who says so" field is checked the same way, including lowercase words, and a name is hidden when the sentence credits an unnamed group instead. It can still be wrong when it names a different person or organization from the article, or combines parts of two names. It can also reject a fair paraphrase. A restatement can still distort the quote it comes from, and this is not measured yet.
-- **Error rates are not published yet.** An early evaluation set exists in `evals/claims/`. It is eight short synthetic articles labeled by one person, so it is a development signal, not a measure of accuracy on real news.
+- **The check for added accusations is a fixed list of English words.** A restatement that adds "lied" or "deliberately" to its quote is refused. One that adds a slant in other words, such as "slashed" or "admitted", can pass. The exact quote is always shown beside it.
+- **The guard against embedded instructions knows fixed English wordings only.** Text in an article or an evidence document that reads like "ignore previous instructions" is refused as a claim and as evidence. A command in other words or another language is not recognized. An ordinary sentence that reads like one of those commands can be refused.
+- **Claim lists stored earlier are not checked again.** An analysis reuses the latest stored list, even if it was made before these two checks existed. Request the claims again to apply them.
+- **Accuracy on real news is unmeasured, for every stage.** What has been measured, on small synthetic texts that were also used to develop the rules or prompt, is in [docs/evals/MEASURED_ERROR_RATES.md](docs/evals/MEASURED_ERROR_RATES.md).
+- **"Added" can be mistaken for speech.** A sentence such as "Two walkways were added" can be read as someone speaking, so the claim is credited to an unnamed person with a warning.
 - **Extraction is not deterministic.** A fresh run on the same article can give a slightly different list. Recorded model calls replay exactly.
 - **Claim signals come from word rules.** Whether a claim can be checked, whether its source is unnamed, and whether a statistic lacks a comparison base are decided by fixed English word patterns. Some patterns also use the claim type or speaker the model proposed, so a wrong label can still affect them; for example, a claim labeled a prediction is marked as not checkable yet. They miss wording they do not know, can misread names and sentence breaks, and have no measured error rate. A time window or sample anywhere in the paragraph is enough to clear the missing-comparison flag, even if it belongs to another figure.
 - **Article text leaves your machine unless you choose a local model.** By default, claim extraction sends the text to Anthropic. With `LUMEN_LLM_PROVIDER=local` it stays on your machine. With `openai_compat` it goes to the endpoint you name.
@@ -46,7 +50,7 @@ Related references:
 - **Dates and credits come from the pages or the user.** They are not verified, so the article shown as the origin may not be the true first report.
 - **Thresholds are judgment calls.** They were tested on synthetic articles, not on labeled real news. No error rate has been measured.
 - **Search finds only part of the coverage.** GDELT limits requests, most Google News links hide the publisher's address and are skipped, and many sites block automated reading. Finding few articles does not mean few were published.
-- **Searching sends words to outside services.** When you turn search on, up to six words from the title or a claim go to GDELT and Google News.
+- **Searching sends words to outside services.** Search is off by default in the API and on by default on `/inspect`, where a checkbox turns it off. When it is on, up to six words from the title or a claim go to GDELT and Google News.
 
 ### Evidence comparison on real articles (`POST /documents/{id}/evidence`)
 
@@ -54,6 +58,8 @@ Related references:
 - **It reads only the documents it is given.** Those are the ones you list or the ones in the latest coverage report. `insufficient` often means the right document was not there.
 - **Error rates on real news are unknown.** The set in `evals/evidence/` is small and synthetic, written by the same author as the rules. No real model has been scored on this step.
 - **The fixed-rule checker is narrow.** It compares English names, actions, figures, dates, negation and common ways of calling a statement false, one sentence at a time. It misses paraphrase, sarcasm, pronouns and context from nearby sentences. When unsure it answers `insufficient`, so it misses real support and real contradictions. It can still be wrong when it does answer.
+- **Embedded instructions are caught only in fixed English wordings.** A disguised or translated command in an evidence document can still be compared as an ordinary passage.
+- **Sentence breaks after a single letter depend on a word list.** "Party A." and "Plan B." end a sentence. After a word the list does not have, such as "Candidate B.", the letter is read as an initial, so a match can be missed.
 - **A model can miss or misread evidence.** Code confirms that every quote is really in the document, not that it was read correctly. The second checker reads every related sentence, including ones the model skipped, but catches only what its rules recognize. If it cannot tell, the model's stance stands with `second_checker_stance: "insufficient"`.
 - **Disagreement is flagged, not resolved.** When the checkers read a passage in opposite ways, the claim shows `conflicting`, and the briefing widens its band.
 - **Reported speech counts as a passage.** "The owner said the mine is safe" can support "The mine is safe". The source type and quote are shown so you can judge it.
@@ -91,7 +97,7 @@ Related references:
 - **Fair wording can be flagged.** "Only two options" may be exactly right, and a strong word may be accurate. Some legal and technical uses, such as "reckless driving", are skipped, but not all.
 - **Code checks the quote, not the judgment.** A model can quote a real passage and name the wrong technique.
 - **Quoted speech is recognized by quotation marks and nearby reporting words or possessives.** In `London's "reckless" plan` the words are credited to London, even if they are the article's own. Marks used for irony near a word like "said" can be taken for speech. Reported speech without quotation marks is listed as the article's wording, with a note. When the speaker is unclear, no name is given.
-- **Headline checks compare shared words.** They miss paraphrases and can be wrong about unusual units, fractions or figures written another way. "Officials said" counts as an unnamed source, even for routine facts.
+- **Headline checks compare shared words.** They miss paraphrases and can be wrong about unusual units, fractions or figures written another way, such as "three to one" for 3-1. "Officials said" counts as an unnamed source, even for routine facts.
 - **The headline is the stored title.** It can differ from what readers saw. Wording devices inside the headline itself are not listed.
 - **Sides are recognized from a short list of party names,** mostly American and British, plus words such as "opponent" and names ending in "Party". Other parties are missed.
 - **A restatement is an illustration.** Code checks its figures, names, order, negation, conditions, opposite words and vocabulary, not its whole meaning. It can miss two ordinary nouns that trade places ("the union sued the city"), or a dropped "Smith said". It also refuses many fair restatements.
@@ -105,13 +111,23 @@ Related references:
 - **The source is unverified.** A screenshot shows what the user captured. The interface around a post can be edited or cropped, and a file made to look ordinary will look ordinary here.
 - **Missing Content Credentials (C2PA) mean nothing.** Most images have none. When a marker is found, its signature is not checked.
 - **A visible handle is not an identity.** It is always labeled "handle shown in image: @X (unverified)".
-- **Lumen does not read the image itself.** The text comes from the caller's OCR tool or vision model and is not compared with the pixels.
+- **Lumen does not read the image itself.** The text comes from the caller's OCR tool, vision model or typing and is not compared with the pixels. Without supplied text there are no claims and nothing is compared.
 - **Two readings can share a mistake.** The comparison catches different wording, negations and handles, and figures that differ in value, sign, scale or unit or appear in only one reading. A bare number alone on a line is taken for an interface count, such as likes, so a model reading that drops one is not flagged. It can miss other small changes, such as one name in a long post, and can warn about harmless differences. The 0.70 threshold is a judgment call and has not been calibrated.
 - **The picture type and missing context are guesses from the text.** The rules are English only and have no measured error rate. An empty list does not mean the image is complete.
 - **The fingerprint may cover only the file's bytes.** Without Pillow the picture is not decoded, so a re-saved copy will not match.
 - **Screenshots are never treated as primary documents,** even when they show one. This can understate good evidence.
 - **Short text can appear in full.** Ingest and provenance responses shorten text only above 500 characters, so a short post or message is returned whole to anyone who can reach the API.
 - **The original image is kept,** including any location or device details inside the file.
+
+### The `/inspect` page
+
+- **A result link is open to anyone who can open this Lumen.** The address holds the document ID, and there is no login.
+- **Images are limited to 7 MB** on the page. The API accepts up to 10 MB.
+- **Claims appear before the evidence does.** Until the analysis finishes, the list is incomplete.
+
+### Same-treatment checks
+
+- **They cover the fixed rules only.** `evals/symmetry/` uses synthetic cases and scripted claims, and calls no model. Whether a real model favors a side, follows a leading preamble or obeys an injected instruction is unmeasured there. A clean result is a regression check, not proof of no bias.
 
 ### Challenges (`POST /challenges`)
 
@@ -154,7 +170,7 @@ Lumen does not bypass paywalls, logins, or bot blocking. Sites that block automa
 
 ### Screenshot inputs
 
-The API already accepts screenshots with text read elsewhere; see Part A. Still to come are reading text from the image, searching for the published original, and an upload page. Reading text from images will introduce errors of its own.
+Screenshots can already be added, on `/inspect` or through the API, with their words supplied; see Part A. Still to come are reading text from the image and searching for the published original. Reading text from images will introduce errors of its own.
 
 ### Hosted-budget caps
 

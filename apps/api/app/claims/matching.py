@@ -179,6 +179,28 @@ _ABBREVIATIONS = {
     "a.m", "p.m", "e.g", "i.e", "u.s", "u.k", "u.n", "e.u",
 }  # fmt: skip
 _LAST_WORD = re.compile(r"(\S+)$")
+_CONTEXT_CHARS = 80
+_LETTERED = re.compile(
+    r"\b(?:(?:Part(?:y|ies)|Compan(?:y|ies)|Countr(?:y|ies)|Cit(?:y|ies)|(?:Firm|Bank|Union|Team|Group|State|Town|Bloc|Coalition|"
+    r"Faction|Side|Outlet|School|Hospital|Building|Terminal|Site|Region|Area|Product|Drug|Vaccine)s?)"
+    r"|(?i:(?:plan|option|proposal|proposition|section|part|phase|stage|grade|type|tier|level|exhibit|annex|schedule|zone|"
+    r"block|ward|unit|gate|platform|route|war|vitamin)s?|hepatitis|influenza|appendix|categor(?:y|ies)|class(?:es)?|series))"
+    r"\s+(?:[A-Z](?:,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+))*[A-Z]\Z"
+)
+_INITIAL_NEXT = re.compile(r"[A-Z]\.")
+
+
+def _ends_sentence(text: str, boundary: re.Match[str]) -> bool:
+    if text[boundary.start()] != ".":
+        return True
+    before = text[max(0, boundary.start() - _CONTEXT_CHARS) : boundary.start()]
+    last = _LAST_WORD.search(before)
+    word = last.group(1).lstrip("\"'“‘([") if last else ""
+    if word.casefold() in _ABBREVIATIONS or re.fullmatch(r"(?:[A-Za-z]\.)+[A-Za-z]", word):
+        return False
+    if re.fullmatch(r"[A-Za-z]", word):
+        return bool(_LETTERED.search(before)) and not _INITIAL_NEXT.match(text, boundary.end())
+    return True
 
 
 def spans_multiple_sentences(quote: str) -> bool:
@@ -192,13 +214,8 @@ def spans_multiple_sentences(quote: str) -> bool:
     for m in _BOUNDARY.finditer(q):
         if m.end() >= len(q):
             break
-        if q[m.start()] == ".":
-            last = _LAST_WORD.search(q[: m.start()])
-            word = last.group(1).lstrip("\"'“‘([") if last else ""
-            if word.casefold() in _ABBREVIATIONS:
-                continue
-            if re.fullmatch(r"[A-Za-z]", word) or re.fullmatch(r"(?:[A-Za-z]\.)+[A-Za-z]", word):
-                continue  # an initial ("J.") or dotted acronym ("U.S.")
+        if not _ends_sentence(q, m):
+            continue
         return True
     return False
 
@@ -232,8 +249,7 @@ def locate_quote(text: str, quote: str, *, hint_paragraph: int | None) -> tuple[
 def sentence_containing(paragraph: str, start: int, end: int) -> str:
     first, cut = 0, len(paragraph)
     for match in _BOUNDARY.finditer(paragraph):
-        before = re.search(r"\S*\Z", paragraph[max(first, match.start() - 60) : match.start()])
-        if not spans_multiple_sentences(before.group() + paragraph[match.start() : match.end() + 2]):
+        if not _ends_sentence(paragraph, match):
             continue
         if match.end() <= start:
             first = match.end()
@@ -249,8 +265,7 @@ def sentence_spans(text: str) -> list[tuple[int, int]]:
         paragraph = text[paragraph_start:paragraph_end]
         cuts = [0]
         for match in _BOUNDARY.finditer(paragraph):
-            before = re.search(r"\S*\Z", paragraph[max(cuts[-1], match.start() - 60) : match.start()])
-            if spans_multiple_sentences(before.group() + paragraph[match.start() : match.end() + 2]):
+            if _ends_sentence(paragraph, match):
                 cuts.append(match.end())
         for start, end in zip(cuts, [*cuts[1:], len(paragraph)], strict=True):
             sentence = paragraph[start:end]

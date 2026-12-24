@@ -1,6 +1,6 @@
 # Lumen Web
 
-Next.js interface for Lumen. The home page is the controlled local demo, with a small v0.6 local/manual-only boundary note. The `/inspect` page reads real articles and is described further down.
+Next.js interface for Lumen. The home page is the controlled local demo, with a small v0.6 local/manual-only boundary note. The `/inspect` page works on real articles, pasted text and screenshots, and is described further down.
 
 The home page is intentionally simple: a black-and-white tabbed claim story that helps a reader understand one controlled fixture dispute without pretending to decide reality. It uses local sample data only. v0.6 is local/manual only: any manual input is an assertion container, not a fact. It does not read live news, call paid APIs, call LLMs, produce final verdicts, or replace human judgment.
 
@@ -43,11 +43,28 @@ npm run dev
 
 Open the local Next.js URL printed by the dev server, usually `http://localhost:3000`.
 
-## Inspect a real article
+## See the evidence behind a story
 
-The `/inspect` page takes a public news article link, asks the local Lumen API to fetch and read it, and shows the article details and every step Lumen recorded. It does not show the full article text; it links to the source instead. The Claims section lists claims a language model proposed, each with an exact quote from the article. No claim is checked against evidence yet.
+The `/inspect` page has one main flow. Add an article link, pasted text or a screenshot, press "Show me the evidence", and the page saves it, runs the analysis and shows the briefing.
 
-Extracting claims sends the article text to the model provider set on the API server (Anthropic by default) and may cost money. Reading an article does not.
+| Part of the page | What it shows | API routes |
+| --- | --- | --- |
+| Input | Article link, pasted text, or a PNG, JPEG or WebP image up to 7 MB with the words in it | `POST /ingest/url`, `/ingest/text`, `/ingest/screenshot` |
+| Claims and evidence | Each claim with its exact quote, status, confidence band, passages for and against, reasons, what would change it, rule IDs and limits | `POST /documents/{id}/analyze`, `GET /documents/{id}/briefing` |
+| Independent sources | Articles grouped by origin, the words sent out in a search, and a form to compare more links or text | `GET /documents/{id}/coverage` |
+| What Lumen did | The recorded steps and the ledger check | `GET /documents/{id}`, `GET /ledger/verify` |
+| Look closer | Where the item came from or image details, headline and wording analysis, and challenges | `/provenance`, `/framing`, `/challenges` |
+
+- **Search is on by default.** Up to six words from the headline, or from a claim if there is no headline, go to GDELT and Google News, and up to five of the articles they return are opened. The checkbox above the button turns this off. If a search finds nothing, claims stay unchecked, and the page offers the form for adding other accounts.
+- **Screenshots need their words typed or pasted.** Lumen does not read words out of an image yet. Without them the page says that there are no claims and offers a box to add the words.
+- **Image size.** The API takes images up to 10 MB, but the Next.js forwarding step cuts a request off at 10 MB and an encoded image is a third larger, so the page stops at 7 MB.
+- **Long runs.** Claims appear as soon as they are listed. If the local web server stops waiting for the API, the page follows the recorded steps until the briefing is stored.
+- **Reopening.** The address keeps the document ID (`/inspect?document=doc-...`), so a reload shows the stored result without a new analysis. Anyone who can open this Lumen can open that link.
+- **Wording analysis** is analysis, not fact, and never affects a claim. It uses fixed rules unless the reader also asks for the model.
+- **Challenges** are permanent entries and do not change a result.
+- **Recorded steps stay current.** After an analysis (failed ones included), a wording analysis or a challenge, the page re-reads the recorded steps and the ledger check, so new steps appear under "What Lumen did".
+
+The page does not show the full article text, or save it in the browser. An analysis starts only when the reader presses a button. It sends the text to the model provider set on the API server (Anthropic by default) and may cost money. Set `LUMEN_LLM_PROVIDER=claude_cli` on the API to use a signed-in Claude Code instead.
 
 1. Start the API from the repository root (port 8000):
 

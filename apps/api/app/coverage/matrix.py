@@ -15,7 +15,7 @@ from ..storage import Store
 from .documents import CoverageError
 from .types import CoverageCluster, IndependenceReport
 
-MATRIX_RULE_VERSION = "lumen.matrix.v0.1"
+MATRIX_RULE_VERSION = "lumen.matrix.v0.2"
 MIN_STREAMS_FOR_OMISSION = 2
 MIN_SHARED_TERMS = 2
 MAX_SENTENCE_CHARS = 2000

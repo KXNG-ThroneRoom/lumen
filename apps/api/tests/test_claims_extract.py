@@ -1001,3 +1001,40 @@ def test_rejected_proposals_are_shortened():
     for value in (long.quote, long.text):
         assert len(value) == MAX_REJECTED_CHARS and value.endswith("...")
     assert exact.quote == "x" * MAX_REJECTED_CHARS
+
+
+FUNDING = "Party A cut transit funding by 12% in 2024."
+
+
+@pytest.mark.parametrize("party", ["Party A", "Party B"])
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "Party A lied about cutting transit funding by 12% in 2024",
+        "Party A deliberately cut transit funding by 12% in 2024.",
+        "Party A misled riders and cut transit funding by 12% in 2024.",
+        "In a fraud, Party A cut transit funding by 12% in 2024.",
+    ],
+)
+def test_a_restatement_cannot_add_an_accusation(claim, party):
+    text, claim = (value.replace("Party A", party) for value in (FUNDING, claim))
+    assert _reason(text, claim, quote=text.rstrip(".")) == "unsupported_restatement"
+
+
+def test_an_accusation_elsewhere_in_the_article_does_not_support_the_restatement():
+    text = f"{FUNDING} Critics said Party A lied about the cut."
+    assert _reason(text, "Party A lied about cutting transit funding by 12% in 2024.", quote=FUNDING) == "unsupported_restatement"
+
+
+@pytest.mark.parametrize(
+    ("text", "quote", "claim"),
+    [
+        (FUNDING, FUNDING, "Transit funding was cut by 12% in 2024 by Party A."),
+        ("Critics said Party A lied about the cut.", None, "Critics said Party A was lying about the cut."),
+        ("The town lies north of Marlow.", None, "The town lies to the north of Marlow."),
+        ("The town lies 5 km from Marlow.", None, "The town lies about 5 km from Marlow."),
+        ("The Marlow fraud trial opens soon. It lasts two weeks.", "It lasts two weeks.", "The Marlow fraud trial lasts two weeks."),
+    ],
+)
+def test_faithful_restatements_pass_the_accusation_check(text, quote, claim):
+    assert _only(text, quote=quote, claim=claim).text == claim

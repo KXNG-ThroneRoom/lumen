@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..llm.types import Effort, LLMCallRecord
 
-RULE_VERSION = "lumen.evidence.v0.2"
+RULE_VERSION = "lumen.evidence.v0.3"
 MAX_RATIONALE_CHARS = 280
 MAX_PROPOSED_QUOTE_CHARS = 300
 MAX_PRIOR_CHECK_CHARS = 300
@@ -25,6 +25,7 @@ RejectionReason = Literal[
     "self_reference",
     "empty_quote",
     "unknown_claim",
+    "embedded_instruction",
 ]
 
 EVIDENCE_LIMITATIONS: list[str] = [

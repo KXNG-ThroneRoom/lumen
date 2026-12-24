@@ -11,7 +11,7 @@ from .neutral import contains_forbidden_intent_word, require_no_intent_words
 
 ANALYSIS_LABEL = "analysis, not fact"
 RESTATEMENT_LABEL = "illustrative neutral restatement"
-RULE_VERSION = "lumen.framing.v0.2"
+RULE_VERSION = "lumen.framing.v0.3"
 MAX_SPAN_WORDS = 50
 MAX_SPAN_CHARS = 360
 MAX_GAP_SPAN_CHARS = 240

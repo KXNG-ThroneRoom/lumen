@@ -11,6 +11,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..audit import canonical_json
+from ..claims.instructions import instruction_spans, touches_instruction
 from ..claims.matching import locate_quote, paragraph_of, paragraph_spans, sentence_containing, spans_multiple_sentences
 from ..claims.types import ExtractedClaim, ExtractionRun, VerifiabilityKind
 from ..coverage import RECORD_KIND as COVERAGE_RECORD_KIND
@@ -92,9 +93,14 @@ class _Source:
     text_sha256: str
     passages: list[Passage]
     oversized: list[Passage]
+    instructions: list[tuple[int, int]]
     proximity: SourceProximity
     hops: int
     cluster_id: str
+
+    @property
+    def comparable(self) -> list[Passage]:
+        return [item for item in self.passages if not touches_instruction(self.instructions, item.start, item.end)]
 
 
 @dataclass(frozen=True)
@@ -178,6 +184,7 @@ def _load_source(store: Store, document: StoredDocument, grouping: _Grouping) ->
         text_sha256=str(document.text_sha256),
         passages=[item for item in passages if quote_size_problem(item.text) is None],
         oversized=[item for item in passages if quote_size_problem(item.text) == "quote_too_long"],
+        instructions=instruction_spans(text),
         proximity=proximity,
         hops=hops,
         cluster_id=grouping.clusters[document_id],
@@ -238,7 +245,7 @@ def _rule_edge(item: _ClaimText, source: _Source, passage: Passage, result: Rule
 
 def _decided_edges(item: _ClaimText, source: _Source) -> list[EvidenceEdge]:
     kept: dict[EvidenceStance, list[EvidenceEdge]] = {EvidenceStance.SUPPORTED: [], EvidenceStance.CONTRADICTED: []}
-    for passage in relevant_passages(item.reading, source.passages):
+    for passage in relevant_passages(item.reading, source.comparable):
         result = compare_readings(item.reading, passage.reading)
         if result.stance in kept and len(kept[result.stance]) < PASSAGES_PER_CLAIM:
             kept[result.stance].append(_rule_edge(item, source, passage, result))
@@ -249,7 +256,7 @@ def _rule_edges(item: _ClaimText, source: _Source) -> list[EvidenceEdge]:
     decided = _decided_edges(item, source)
     if decided:
         return decided
-    nearest = closest_passages(item.reading, source.passages, 1)
+    nearest = closest_passages(item.reading, source.comparable, 1)
     return [_rule_edge(item, source, passage, compare_readings(item.reading, passage.reading)) for passage in nearest]
 
 
@@ -316,6 +323,8 @@ def _accept_proposals(
         checked: tuple[int, int] | RejectionReason = "unknown_claim"
         if proposal.claim_id in claims:
             checked = validate_evidence_quote(source.text, proposal.evidence_quote)
+            if not isinstance(checked, str) and touches_instruction(source.instructions, *checked):
+                checked = "embedded_instruction"
         if isinstance(checked, str):
             rejected.append(
                 _rejected(proposal.claim_id, source.document_id, proposal.evidence_quote, proposal.stance, checked)

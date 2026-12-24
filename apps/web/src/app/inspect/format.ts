@@ -27,6 +27,16 @@ const STEP_SENTENCES: Record<string, string> = {
   claims_extracted: 'Listed the claims the article makes, keeping only those that quote it exactly',
   claims_extraction_failed: "Tried to list the article's claims, but that step did not finish",
   schema_migration: "Upgraded Lumen's own record store",
+  text_ingested: 'Saved an exact copy of the text you supplied',
+  screenshot_ingested: 'Saved the image and listed what the file shows about itself',
+  coverage_clustered: 'Grouped related articles, so copies of one report count once',
+  evidence_checked: 'Looked for passages for and against each claim',
+  evidence_check_failed: 'Tried to compare the claims with other articles, but that step did not finish',
+  briefing_generated: 'Applied the scoring rules and put the briefing together',
+  framing_analyzed: 'Looked at how the article is worded',
+  framing_analysis_failed: 'Tried to look at the wording, but that step did not finish',
+  challenge_submitted: 'Recorded a challenge from a reader',
+  challenge_resolved: 'Added a decision to a challenge',
   model_call_recorded: 'Recorded a call to the language model',
   model_call_failed: 'A call to the language model did not produce a usable answer',
 };
@@ -96,4 +106,76 @@ export function formatCost(costs: Array<number | null>): string {
   if (total >= 0.01) return `$${total.toFixed(2)}`;
   if (total >= 0.0001) return `$${total.toFixed(4)}`;
   return 'less than $0.0001';
+}
+
+export type Tone = 'good' | 'middle' | 'bad' | 'plain';
+
+const STATUS_TEXT: Record<string, { label: string; tone: Tone }> = {
+  unchecked: { label: 'Not checked yet', tone: 'plain' },
+  unknown: { label: 'Not enough evidence', tone: 'plain' },
+  unresolved: { label: 'Unresolved', tone: 'middle' },
+  contested: { label: 'Contested', tone: 'middle' },
+  plausible: { label: 'Some support', tone: 'plain' },
+  probable: { label: 'Good support', tone: 'good' },
+  strongly_corroborated: { label: 'Strong independent support', tone: 'good' },
+  not_checkable: { label: 'Not checkable', tone: 'plain' },
+};
+
+export function claimStatus(status: string): { label: string; tone: Tone } {
+  return STATUS_TEXT[status] ?? { label: humanize(status), tone: 'plain' };
+}
+
+export function humanize(value: string): string {
+  const words = value.replace(/_/g, ' ').trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+const PROXIMITY_LABELS: Record<string, string> = {
+  primary_document: 'Primary document',
+  official_statement: 'Official statement',
+  direct_reporting: 'Direct reporting',
+  secondhand: 'Secondhand report',
+  wire_copy: 'Copy of a wire report',
+  social_post: 'Social post',
+  unknown: 'Source type unclear',
+};
+
+export function proximityLabel(value: string): string {
+  return PROXIMITY_LABELS[value] ?? humanize(value);
+}
+
+export function countOf(count: number, one: string, many: string): string {
+  return plural(count, one, many);
+}
+
+export function formatBandValue(value: number): string {
+  return value.toFixed(2);
+}
+
+export function formatBytes(value: number): string {
+  if (value < 1024) return `${value} bytes`;
+  if (value < 1024 * 1024) return `${Math.round(value / 1024)} KB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function metaText(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+export function metaNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+export function metaList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+export function webAddress(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? value : null;
+  } catch {
+    return null;
+  }
 }

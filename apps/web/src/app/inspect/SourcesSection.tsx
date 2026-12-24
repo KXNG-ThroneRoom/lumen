@@ -1,0 +1,251 @@
+'use client';
+
+import { useState, type FormEvent } from 'react';
+import { looksLikeHttpUrl, storeText } from './api';
+import { SourceLink, sourceName, type RelatedDocuments } from './ClaimCard';
+import { countOf } from './format';
+import type { AnalyzeOptions, CoverageCluster, CoverageReport, DocumentBriefing } from './types';
+import styles from './inspect.module.css';
+
+const MAX_LINKS = 10;
+
+function CompareForm({
+  documentId,
+  known,
+  busy,
+  startOpen,
+  onAnalyze,
+}: {
+  documentId: string;
+  known: string[];
+  busy: boolean;
+  startOpen: boolean;
+  onAnalyze: (options: AnalyzeOptions) => void;
+}) {
+  const [links, setLinks] = useState('');
+  const [text, setText] = useState('');
+  const [label, setLabel] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || saving) return;
+    const urls = Array.from(new Set(links.split(/\s+/).filter(Boolean)));
+    if (urls.length === 0 && !text.trim()) {
+      setProblem('Add at least one link, or paste the text of another article.');
+      return;
+    }
+    if (urls.some((item) => !looksLikeHttpUrl(item))) {
+      setProblem('One of those is not a web address. Put one full link on each line.');
+      return;
+    }
+    if (urls.length > MAX_LINKS) {
+      setProblem(`Add up to ${MAX_LINKS} links at a time.`);
+      return;
+    }
+    setProblem(null);
+    const relatedDocumentIds = known.filter((item) => item !== documentId);
+    if (text.trim()) {
+      setSaving(true);
+      const stored = await storeText({ text, content_kind: 'article_text', source_label: label.trim() || undefined });
+      setSaving(false);
+      if (!stored.ok) {
+        setProblem(stored.error.message);
+        return;
+      }
+      const added = stored.data.document.document_id;
+      if (added === documentId) {
+        setProblem('That is the same text as this article. Add a different account.');
+        return;
+      }
+      relatedDocumentIds.push(added);
+    }
+    onAnalyze({ discover: false, relatedUrls: urls, relatedDocumentIds: Array.from(new Set(relatedDocumentIds)) });
+  }
+
+  return (
+    <details className={styles.textDetails} open={startOpen}>
+      <summary className={styles.summaryButton}>Compare with articles you choose</summary>
+      <form className={styles.panelBody} onSubmit={(event) => void handleSubmit(event)} noValidate>
+        <div className={styles.field}>
+          <label htmlFor="compare-links" className={styles.label}>
+            Links, one on each line
+          </label>
+          <textarea
+            id="compare-links"
+            className={`${styles.input} ${styles.textarea}`}
+            rows={3}
+            value={links}
+            onChange={(event) => setLinks(event.target.value)}
+            disabled={busy || saving}
+          />
+        </div>
+        <div className={styles.field}>
+          <label htmlFor="compare-text" className={styles.label}>
+            Or the text of another article
+          </label>
+          <textarea
+            id="compare-text"
+            className={`${styles.input} ${styles.textarea}`}
+            rows={4}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            disabled={busy || saving}
+          />
+        </div>
+        <div className={styles.field}>
+          <label htmlFor="compare-label" className={styles.label}>
+            Where that text came from (optional)
+          </label>
+          <input
+            id="compare-label"
+            className={styles.input}
+            maxLength={200}
+            value={label}
+            onChange={(event) => setLabel(event.target.value)}
+            disabled={busy || saving}
+          />
+        </div>
+        {problem ? (
+          <p className={`${styles.inlineProblem} ${styles.toneMiddle}`} role="alert">
+            <span className={styles.badgeLabel}>Check this</span> {problem}
+          </p>
+        ) : null}
+        <button type="submit" className={styles.button} disabled={busy || saving}>
+          Compare again
+        </button>
+        <p className={styles.hint}>Articles already compared are kept. No new search is made.</p>
+      </form>
+    </details>
+  );
+}
+
+export function SourcesSection({
+  briefing,
+  coverage,
+  related,
+  busy,
+  discover,
+  onAnalyze,
+}: {
+  briefing: DocumentBriefing;
+  coverage: CoverageReport | null;
+  related: RelatedDocuments;
+  busy: boolean;
+  discover: boolean;
+  onAnalyze: (options: AnalyzeOptions) => void;
+}) {
+  const documentId = briefing.document.document_id;
+  const summary = briefing.independence_summary;
+  const search = coverage?.metadata.discovery ?? null;
+  const known = coverage?.analyzed_document_ids ?? [];
+  const alone = summary.total_articles === 1;
+
+  function named(text: string): string {
+    return text.replace(/\bdoc-[0-9a-f]{16}\b/g, (id) =>
+      id === documentId ? 'this article' : related[id] ? `“${sourceName(related[id], id)}”` : id,
+    );
+  }
+
+  function originName(cluster: CoverageCluster): string {
+    const id = cluster.root_document_id;
+    if (cluster.root_origin_label !== id) return cluster.root_origin_label;
+    return id === documentId ? 'this article' : sourceName(related[id], id);
+  }
+
+  return (
+    <section className={styles.section} aria-labelledby="sources-heading">
+      <h2 id="sources-heading" className={styles.sectionTitle}>
+        How many sources are independent
+      </h2>
+      <p className={styles.claimsSummary}>
+        {summary.independent_evidence_streams === null
+          ? `${countOf(summary.total_articles, 'article', 'articles')}. The number of independent sources is not known.`
+          : `${countOf(summary.total_articles, 'article', 'articles')}, ${countOf(
+              summary.independent_evidence_streams,
+              'independent source',
+              'independent sources',
+            )}, counting this one.`}
+      </p>
+
+      {alone ? (
+        <p>
+          Nothing else was compared, so there is no evidence for or against these claims yet. You can add other accounts
+          yourself below.
+        </p>
+      ) : null}
+
+      {coverage && !alone ? (
+        <ol className={styles.claimList}>
+          {coverage.clusters.map((cluster, index) => (
+            <li key={cluster.cluster_id} className={styles.claim}>
+              <h3 className={styles.panelTitle}>
+                Source {index + 1}: {originName(cluster)}
+              </h3>
+              <ul className={styles.plainList}>
+                {cluster.member_document_ids.map((id) => (
+                  <li key={id}>
+                    <SourceLink document={id === documentId ? briefing.document : related[id]} documentId={id} />
+                    {id === documentId ? ' (this article)' : ''}
+                  </li>
+                ))}
+              </ul>
+              {cluster.dependency_reasons.map((reason) => (
+                <p key={reason} className={styles.claimMeta}>
+                  {named(reason)}
+                </p>
+              ))}
+            </li>
+          ))}
+        </ol>
+      ) : null}
+
+      {summary.warnings.length > 0 ? (
+        <div className={`${styles.callout} ${styles.toneMiddle}`} role="note">
+          <p className={styles.calloutTitle}>
+            <span className={styles.badgeLabel}>Heads up</span> What the search and comparison could not do
+          </p>
+          <ul className={styles.plainList}>
+            {summary.warnings.map((warning) => (
+              <li key={warning}>{named(warning)}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {search ? (
+        <p className={styles.note}>
+          {search.query
+            ? `Words sent out: “${search.query}”. Sent to ${search.services
+                .map((service) => `${service.name} (${service.outcome === 'answered' ? 'answered' : 'failed'})`)
+                .join(' and ')}. ${countOf(search.selected_urls.length, 'result was', 'results were')} chosen to open.`
+            : 'A search was asked for, but there were no words to search with.'}
+        </p>
+      ) : (
+        <p className={styles.note}>No search words were sent out for this result.</p>
+      )}
+
+      {coverage ? (
+        <details className={styles.tech}>
+          <summary className={styles.techSummary}>Limits of this count</summary>
+          <ul className={styles.plainList}>
+            {coverage.limitations.map((limit) => (
+              <li key={limit}>{limit}</li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+
+      <CompareForm documentId={documentId} known={known} busy={busy} startOpen={alone} onAnalyze={onAnalyze} />
+      <button
+        type="button"
+        className={`${styles.button} ${styles.secondaryButton}`}
+        disabled={busy}
+        onClick={() => onAnalyze({ discover })}
+      >
+        {discover ? 'Search again and rerun' : 'Rerun without searching'}
+      </button>
+    </section>
+  );
+}

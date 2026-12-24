@@ -26,7 +26,7 @@ Lumen fetches public articles and uses language models to help with extraction a
 
 A hosted service may pay for model calls from a capped, publicly disclosed budget, and users may bring their own key. Funding never buys different results. Lumen does not bypass paywalls; it analyzes what a reader can already see.
 
-Lumen will publish its own measured error rates for each pipeline stage, and widens confidence when its checkers disagree.
+Lumen publishes what it has measured for each pipeline stage in [docs/evals/MEASURED_ERROR_RATES.md](docs/evals/MEASURED_ERROR_RATES.md), and widens confidence when its checkers disagree. Accuracy on real news is unmeasured.
 
 The full plan is in `docs/PLAN.md`.
 
@@ -36,12 +36,17 @@ Two paths exist side by side. The real pipeline is partly built, per `docs/PLAN.
 
 **Real articles (the `/inspect` page).** Works today, on your own machine:
 
-- Give it a public article URL. Lumen fetches the page behind a safety guard, honors robots.txt, extracts the text, and stores the original page unmodified.
-- A language model then proposes claims. Code accepts a claim only if its quote is found in the article, and rejected proposals are kept and counted.
+- Give it a public article link, pasted text, or a screenshot together with the words in it. For a link, Lumen fetches the page behind a safety guard, honors robots.txt, extracts the text, and stores the original page unmodified.
+- A language model proposes claims. Code accepts a claim only if its quote is found in the text, and rejected proposals are kept and counted.
+- The page then shows each claim with its status, confidence band, passages for and against, and reasons; how many sources are independent (reprints of one wire story count as one); and the recorded steps with a ledger check.
+- Image or source details, headline and wording analysis, and challenges are on the same page.
 - Every step and every model call is recorded in a persistent, tamper-evident ledger.
-- Through the API, Lumen can compare related articles and count how many separate origins they have. Reprints of one wire story count as one. The `/inspect` page does not show this yet.
-- Through the API, Lumen can also compare claims with other stored articles and return a briefing with a status, a confidence band and reasons for each claim. The `/inspect` page does not show this yet, so every claim there is "unchecked".
-- By default, claim extraction needs Anthropic credentials and sends the article text to Anthropic. It can use a model on your own machine instead; see `apps/api/README.md`. Local model quality has not been measured. Fetching and reading an article needs no model.
+
+Know before you try it:
+
+- Claims are compared only with other accounts. The page searches GDELT and Google News unless you clear the checkbox, but in both live runs so far the search returned no usable article, so evidence appeared only for articles added by hand. Expect to add links or text yourself.
+- A screenshot without its words yields no claims. Lumen does not read text from images yet.
+- An analysis sends the text to Anthropic by default and may cost money. You can use a signed-in Claude Code or a model on your own machine instead; see `apps/api/README.md`. Local model quality has not been measured. Fetching and reading an article needs no model.
 
 **Controlled demo (the home page).** Local, deterministic, no network or model calls:
 
@@ -49,13 +54,13 @@ Two paths exist side by side. The real pipeline is partly built, per `docs/PLAN.
 - Controlled manual text input through the API. Submitted text, source labels, and URLs are treated as user assertions, not facts. A URL supplied with manual text is stored as metadata only and is not fetched.
 - Deterministic confidence rules with visible reasons, a local hash-chained audit trace, and visible limitations.
 
-What does not exist yet: evidence search beyond related coverage, confidence bands on the `/inspect` page, a screenshot upload page (the API accepts screenshots with text read elsewhere), share input, published error rates, the phone app, or a hosted service.
+What does not exist yet: evidence search beyond related coverage, reading text from images, share input, the phone app, a hosted service, or any accuracy measurement on real news.
 
 ## What Lumen is not
 
 - Not an oracle, truth machine, or fact-check verdict service. It never labels a claim or article true or false.
 - Not complete coverage. It will miss sources, especially paywalled or bot-blocked sites.
-- Not error-free. Model extraction and evidence checking make mistakes; Lumen will publish how often.
+- Not error-free. Model extraction and evidence checking make mistakes; how often on real news is unmeasured.
 - Not propaganda detection, deception proof, or proof of intent.
 - Not a way around paywalls or logins.
 - Not a tracking product: no telemetry, no hidden scoring, no paid tier with better answers.
@@ -135,6 +140,8 @@ apps/api/                  FastAPI backend and deterministic primitives
 apps/web/                  Next.js demo UI
 packages/                  Governance, scoring, audit ledger, extraction, ingestion, source graph, briefing
 docs/architecture/         Blueprint, system design, API contract, roadmap
+docs/evals/                Measured error rates
+docs/research/             Research behind the design, mapped to the code
 docs/governance/           Public rules and scoring method
 docs/archive/              Older v0.x scope documents, kept for history
 examples/, evals/          Sample data and evaluation cases
@@ -148,6 +155,9 @@ examples/, evals/          Sample data and evaluation cases
 - `CHANGELOG.md` — what changed and when.
 - `docs/architecture/ROADMAP_TO_V1.md` — MVP, fast follow, later, and v1 criteria.
 - `docs/governance/CONFIDENCE_SCORING.md` — how confidence is computed.
+- `docs/evals/MEASURED_ERROR_RATES.md` — what has been measured, and on what.
+- `docs/research/EPISTEMIC_INFRASTRUCTURE_RESEARCH.md` — the research behind the design and what is not built.
+- `evals/symmetry/README.md` — checks that the fixed rules treat both sides of a story alike.
 - `ADVERSARIAL_REVIEW.md` — how to challenge outputs, rules, or wording.
 - `CONTRIBUTING.md` — how to contribute.
 

@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..audit import canonical_json
 from ..llm.types import Effort, LLMCallRecord, LLMClient, PromptSpec
 from .grounding import SPEAKER_PLACEHOLDERS, SourceVocabulary, content_words, unsupported_names, unsupported_speaker_words
+from .instructions import instruction_spans, mentions_instructions, touches_instruction
 from .matching import locate_quote, paragraph_of, paragraph_spans, sentence_containing, spans_multiple_sentences
 from .signals import classify_verifiability, contradicts_unnamed_group, credits_unnamed_group, has_anonymous_attribution, lacks_denominator
 from .types import (
@@ -30,6 +31,7 @@ from .types import (
     VerifiabilityKind,
     default_verifiability,
 )
+from .wording import adds_accusation
 
 CHUNK_WORDS = 1200
 MAX_QUOTE_WORDS = 50
@@ -228,6 +230,10 @@ def _names_no_one(asserted_by: str, sentence: str) -> bool:
     return not SourceVocabulary.from_text(sentence).mentions_any(asserted_by)
 
 
+def _reports_an_instruction(prop: ProposedClaim) -> bool:
+    return is_attributed(prop.asserted_by) and mentions_instructions(prop.claim) and keeps_reporting(prop.claim)
+
+
 @dataclass
 class _Accepted:
     start: int
@@ -251,6 +257,7 @@ def _decide(
     article_digits: set[str],
     vocabulary: SourceVocabulary,
     spans: list[tuple[int, int]],
+    instructions: list[tuple[int, int]],
 ) -> _Accepted | str:
     """Accept a proposal (with code-corrected fields) or return the rejection reason."""
     claim_text = prop.claim.strip()
@@ -265,6 +272,8 @@ def _decide(
     quote = text[start:end]
     if spans_multiple_sentences(quote):
         return "quote_multi_sentence"
+    if touches_instruction(instructions, start, end) and not _reports_an_instruction(prop):
+        return "embedded_instruction"
     if any(d not in article_digits for d in _DIGITS.findall(claim_text)):
         return "unsupported_number"  # the restatement contains a number the article never uses
     if unsupported_names(claim_text, vocabulary):
@@ -273,6 +282,8 @@ def _decide(
     paragraph_start, paragraph_end = spans[paragraph_of(spans, start) - 1]
     paragraph = text[paragraph_start:paragraph_end]
     sentence = sentence_containing(paragraph, start - paragraph_start, end - paragraph_start)
+    if adds_accusation(claim_text, sentence, text):
+        return "unsupported_restatement"
 
     asserted_by = prop.asserted_by.strip() or "the article"
     warning: str | None = None
@@ -374,6 +385,7 @@ def extract_claims(
     spans = paragraph_spans(text)
     article_digits = set(_DIGITS.findall(text))
     vocabulary = SourceVocabulary.from_text(text)
+    instructions = instruction_spans(text)
 
     # 1. Model proposals, one call per chunk. Any LLMError propagates before anything is stored.
     first = paragraphs[0]
@@ -396,7 +408,7 @@ def extract_claims(
     rejected: list[RejectedClaim] = []
     seen: set[tuple[int, int, str]] = set()
     for order, prop in enumerate(proposals):
-        decision = _decide(prop, text, article_digits, vocabulary, spans)
+        decision = _decide(prop, text, article_digits, vocabulary, spans, instructions)
         if isinstance(decision, str):
             rejected.append(_rejection(prop, decision))
             continue
