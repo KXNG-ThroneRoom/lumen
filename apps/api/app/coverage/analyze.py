@@ -83,9 +83,9 @@ def _searchable_claims(run: dict[str, Any]) -> list[tuple[str, str]]:
     return [(str(claim.get("claim_id") or ""), claim["text"]) for claim in usable]
 
 
-def _is_copy(left: CoverageDocument, right: CoverageDocument) -> bool:
+def _is_copy(left: CoverageDocument, right: CoverageDocument, kinds: frozenset[str] = COPY_KINDS) -> bool:
     overlap = compare(left.fingerprint, right.fingerprint)
-    return overlap is not None and overlap.match_kind in COPY_KINDS
+    return overlap is not None and overlap.match_kind in kinds
 
 
 def _is_same_article(left: CoverageDocument, right: CoverageDocument) -> bool:
@@ -163,7 +163,7 @@ def _discover(
             elif subject.published.within(candidate.published, timedelta(days=MAX_DAYS_APART)) is False:
                 distant.append(document_id)
             else:
-                originals += not any(_is_copy(item, candidate) for item in compared)
+                originals += not any(_is_copy(item, candidate, JOINING_KINDS) for item in compared)
                 kept.append(candidate)
     warnings = [*found.warnings, *failure_warnings(failed)]
     for reason, left_out in (
@@ -263,6 +263,7 @@ def analyze_coverage(
     fetch_resolver: Resolver | None = None,
     max_candidates: int = DEFAULT_MAX_CANDIDATES,
     extra_warnings: Iterable[str] = (),
+    earlier_discovery: DiscoveryRecord | None = None,
 ) -> IndependenceReport:
     if not 1 <= max_candidates <= MAX_CANDIDATES:
         raise ValueError(f"max_candidates must be between 1 and {MAX_CANDIDATES}")
@@ -270,7 +271,7 @@ def analyze_coverage(
     related_ids = sorted(set(related_document_ids) - {subject_document_id})
     related = [load_document(item, store) for item in related_ids]
     warnings = sorted(extra_warnings)
-    discovery: DiscoveryRecord | None = None
+    discovery = earlier_discovery
     if discover:
         found, notes, discovery = _discover(
             subject, related, store, discovery_client, fetch_transport, fetch_resolver, max_candidates
@@ -308,3 +309,22 @@ def analyze_coverage(
     content = report.model_dump(mode="json", exclude={"report_id", "created_at"})
     digest = sha256(canonical_json(content).encode("utf-8")).hexdigest()
     return _persist(store, report.model_copy(update={"report_id": f"cov-{digest[:16]}"}), documents)
+
+
+def current_coverage_report(store: Store, document_id: str) -> IndependenceReport | None:
+    reports = store.list_records(RECORD_KIND, subject_id=document_id)
+    if not reports:
+        return None
+    latest = IndependenceReport.model_validate(reports[-1])
+    if latest.rule_version == RULE_VERSION:
+        return latest
+    return analyze_coverage(
+        document_id,
+        latest.analyzed_document_ids,
+        store,
+        extra_warnings=[
+            f"These articles were grouped again because the rules changed from {latest.rule_version} to {RULE_VERSION}. No new "
+            f"search was made. Notes about the original search are in the earlier report, {latest.report_id}."
+        ],
+        earlier_discovery=latest.metadata.discovery,
+    )

@@ -16,7 +16,7 @@ from ..claims.instructions import instruction_spans, touches_instruction
 from ..claims.matching import locate_quote, paragraph_of, paragraph_spans, sentence_containing, spans_multiple_sentences
 from ..claims.types import ExtractedClaim, ExtractionRun, VerifiabilityKind
 from ..coverage import RECORD_KIND as COVERAGE_RECORD_KIND
-from ..coverage import DependencySignal, IndependenceReport, group_documents, load_document
+from ..coverage import DependencySignal, IndependenceReport, current_coverage_report, group_documents, load_document
 from ..llm.prompts import load_prompt
 from ..llm.types import Effort, LLMCallRecord, LLMClient, PromptSpec
 from ..storage import StorageError, Store, StoredDocument
@@ -152,11 +152,6 @@ def _load_claims(store: Store, subject_document_id: str, claims_run_id: str | No
     if not runs:
         raise EvidenceError("not_extracted", "No claims have been extracted for this document yet.")
     return ExtractionRun.model_validate(runs[-1])
-
-
-def latest_coverage_report(store: Store, document_id: str) -> IndependenceReport | None:
-    reports = store.list_records(COVERAGE_RECORD_KIND, subject_id=document_id)
-    return IndependenceReport.model_validate(reports[-1]) if reports else None
 
 
 def _stored_document(store: Store, document_id: str) -> StoredDocument:
@@ -546,7 +541,7 @@ def check_evidence(
     if subject is None or subject.text_sha256 is None:
         raise EvidenceError("document_not_found", f"No stored document with text has the ID {subject_document_id}.")
     claims = _load_claims(store, subject_document_id, claims_run_id)
-    report = coverage_report or latest_coverage_report(store, subject_document_id)
+    report = coverage_report or current_coverage_report(store, subject_document_id)
     requested = set(evidence_document_ids)
     documents = [_stored_document(store, item) for item in sorted(requested - {subject_document_id})]
     own_copies = [item.document_id for item in documents if item.text_sha256 == subject.text_sha256]

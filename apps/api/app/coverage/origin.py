@@ -520,10 +520,6 @@ def _headlines(page: CoverageDocument) -> set[str]:
 
 
 def _shown_headline(capture: CoverageDocument, page: CoverageDocument) -> str | None:
-    label = capture.site_name or capture.source_label
-    names = {_origin_key(item) for item in (page.site_name, page.source_label, page.host) if item}
-    if (label and _origin_key(label) not in names) or capture.published.within(page.published, HANDLE_WINDOW) is False:
-        return None
     wanted = _headlines(page)
     lines = [capture.title or "", *capture.text.split("\n\n"), *capture.text.split("\n")]
     shown = next((item for item in lines if " ".join(word.value for word in split_words(item)) in wanted), None)
@@ -535,21 +531,13 @@ def _shown_headline(capture: CoverageDocument, page: CoverageDocument) -> str | 
 
 
 def _captured_pages(ordered: list[CoverageDocument]) -> list[tuple[CoverageDocument, CoverageDocument, str]]:
-    found = []
-    for capture in ordered:
-        if publisher_host(capture) is not None:
-            continue
-        shown = [
-            (page, headline)
-            for page in ordered
-            if page.host is not None and (headline := _shown_headline(capture, page)) is not None
-        ]
-        if shown:
-            page, headline = max(
-                shown, key=lambda item: containment(capture.fingerprint.shingles, item[0].fingerprint.shingles)
-            )
-            found.append((capture, page, headline))
-    return found
+    return [
+        (capture, page, headline)
+        for capture in ordered
+        if capture.host is None
+        for page in ordered
+        if page.host is not None and (headline := _shown_headline(capture, page)) is not None
+    ]
 
 
 def _outside_origins(document: CoverageDocument, evidence: list[OriginEvidence]) -> set[str]:
@@ -651,6 +639,7 @@ def _stream_warnings(
     citations: Iterable[tuple[str, str]],
     unrelated: Iterable[tuple[str, str]],
     conflicts: Iterable[tuple[str, list[str]]],
+    captures: Iterable[tuple[CoverageDocument, CoverageDocument, str]],
 ) -> list[str]:
     warnings: list[str] = []
     undated = [item.document_id for item in ordered if item.published.moment is None]
@@ -712,6 +701,15 @@ def _stream_warnings(
                 f"{', '.join(sorted(members))} mention {origin} but link to different posts, so it is unclear which "
                 "post each one relies on. They were not grouped by it."
             )
+    shown_on: dict[str, list[str]] = defaultdict(list)
+    for capture, page, _ in captures:
+        shown_on[capture.document_id].append(page.document_id)
+    for capture_id, pages in shown_on.items():
+        if len(pages) > 1:
+            warnings.append(
+                f"{capture_id} shows a headline found on more than one page: {', '.join(pages)}. It is unclear which page "
+                "it came from, so all of them were counted as one stream. The stream count may be too low."
+            )
     divided: dict[str, set[str]] = defaultdict(set)
     for left, right in combinations(ordered, 2):
         if stream_of[left.document_id] != stream_of[right.document_id] and (domain := shared_publisher(left, right)):
@@ -743,7 +741,7 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
     ]
     captures = _captured_pages(ordered)
     for capture, page, _ in captures:
-        detail = f"a headline from {page.host}, shown in text that has no address of its own"
+        detail = f"a headline from {page.host}, shown in text that Lumen did not read from a web address"
         links.append(_Link(capture.document_id, page.document_id, "captured_page", detail))
     links.extend(_shared_origin_links(ordered, evidence))
     conflicts: list[tuple[str, list[str]]] = []
@@ -833,6 +831,6 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
         ],
         cross_stream_overlaps=cross,
         warnings=_stream_warnings(
-            ordered, evidence, stream_of, cross, citations, unrelated, conflicts
+            ordered, evidence, stream_of, cross, citations, unrelated, conflicts, captures
         ),
     )

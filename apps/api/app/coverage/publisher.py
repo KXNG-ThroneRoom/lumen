@@ -8,6 +8,9 @@ PUBLISHER_ADDRESSES = {
     "abcnews.go.com": "abcnews.com",
     "bbc.co.uk": "bbc.com",
 }
+LINK_SHORTENERS = (
+    "bit.ly", "buff.ly", "dlvr.it", "goo.gl", "is.gd", "lnkd.in", "ow.ly", "t.co", "tinyurl.com", "trib.al",
+)
 TENANT_HOSTS = (
     "beehiiv.com", "blogspot.com", "ghost.io", "github.io", "gitlab.io", "medium.com", "netlify.app", "pages.dev",
     "substack.com", "tumblr.com", "vercel.app", "weebly.com", "wixsite.com", "wordpress.com",
@@ -28,7 +31,7 @@ def _within(host: str, domains: tuple[str, ...]) -> bool:
 
 
 def publisher_domain(host: str | None) -> str | None:
-    if host is None or host in TENANT_HOSTS or _within(host, SHARED_HOSTS):
+    if host is None or host in TENANT_HOSTS or _within(host, (*SHARED_HOSTS, *LINK_SHORTENERS)):
         return None
     if _within(host, TENANT_HOSTS):
         return host

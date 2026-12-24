@@ -20,7 +20,15 @@ from .background import (
 from .briefing_v1 import DocumentBriefing, build_document_briefing, latest_claims
 from .claims import extract_claims
 from .claims.types import ExtractionRun
-from .coverage import CoverageRequest, IndependenceReport, analyze_coverage, failure_warnings, ingest_candidates
+from .coverage import (
+    CoverageError,
+    CoverageRequest,
+    IndependenceReport,
+    analyze_coverage,
+    current_coverage_report,
+    failure_warnings,
+    ingest_candidates,
+)
 from .coverage.discovery import DEFAULT_MAX_CANDIDATES, read_together
 from .evidence import RECORD_KIND as EVIDENCE_RECORD_KIND
 from .evidence import (
@@ -30,7 +38,6 @@ from .evidence import (
     EvidenceRun,
     check_evidence,
     keep_evidence_current,
-    latest_coverage_report,
 )
 from .evidence.check import DEFAULT_EFFORT, PROMPT_ID
 from .evidence.claimreview import configured_claimreview_records, find_prior_checks
@@ -125,7 +132,10 @@ def _coverage_stage(
 ) -> IndependenceReport | None:
     related, urls = list(related_document_ids), sorted(related_urls)
     if not related and not urls and not discover:
-        return latest_coverage_report(store, document_id)
+        try:
+            return current_coverage_report(store, document_id)
+        except CoverageError as exc:
+            raise AnalysisError(exc.code, "coverage", exc.message) from exc
     for related_id in related:
         stored = store.get_document(related_id)
         if stored is None or stored.text_sha256 is None:

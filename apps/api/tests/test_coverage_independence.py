@@ -1193,25 +1193,101 @@ def test_a_screenshot_and_the_page_it_shows_are_one_stream_and_do_not_support_ea
     assert summary.supporting_independent_streams == 0
 
 
-def test_a_screenshot_of_only_a_headline_joins_one_page_and_never_two(store):
-    capture = add(store, HEADLINE)
-    first = fetch(store, "https://ledger.example.com/a", page(f"{HEADLINE} - The Ledger", INDEPENDENT[0]))
-    second = fetch(store, "https://gazette.example.org/b", page(HEADLINE, INDEPENDENT[1]))
+@pytest.mark.parametrize(
+    "details",
+    [
+        {"unverified_source_url": "https://bit.ly/xyz"},
+        {"unverified_source_url": "https://gazette.example.org/a"},
+        {"unverified_source_url": "https://ledger.example.com/a"},
+        {"source_label": "The Gazette"},
+        {"published_at": "2025-01-01T08:00:00Z"},
+    ],
+    ids=["shortened", "other-outlet", "same-page", "label", "date"],
+)
+def test_details_supplied_with_a_capture_cannot_keep_it_apart_from_its_page(store, details):
+    capture = add(store, capture_text(HEADLINE, "The pier was shut."), **details)
+    shown = fetch(store, "https://ledger.example.com/a", page(HEADLINE, PAGE_TEXT, site="The Ledger", published="2026-03-14T08:00:00Z"))
 
-    assert analyze_coverage(capture, [first], store).independent_evidence_streams == 1
-    assert shape(analyze_coverage(capture, [first, second], store)) == [1, 2]
+    report = analyze_coverage(capture, [shown], store)
+
+    assert report.independent_evidence_streams == 1
+    assert "captured_page" in kinds(report)
+
+
+def test_a_capture_that_fits_several_pages_joins_them_all_and_says_so(store):
+    text = capture_text(HEADLINE, FIGURES)
+    capture = add(store, text, source_label="The Ledger")
+    genuine = fetch(store, "https://ledger.example.com/a", page(HEADLINE, PAGE_TEXT, site="Ledger Daily", published="2026-03-14T09:00:00Z"))
+    hostile = fetch(store, "https://evil.example.net/x", page(HEADLINE, f"{text}\n\n{story_words(80, seed=3)}", site="The Ledger", published="2026-03-13T09:00:00Z"))
+    other = fetch(store, "https://gazette.example.org/b", page("Council meets", INDEPENDENT[2], site="The Gazette"))
+
+    report = analyze_coverage(capture, [genuine, hostile, other], store)
+
+    assert shape(report) == [1, 3]
+    assert next(item for item in report.clusters if other in item.member_document_ids).member_document_ids == [other]
+    assert any(item.startswith(f"{capture} shows a headline found on more than one page") for item in report.warnings)
 
 
 def test_a_pasted_article_from_another_outlet_is_not_joined_by_its_headline(store):
     shown = fetch(store, "https://ledger.example.com/a", page(HEADLINE, INDEPENDENT[0], site="The Ledger"))
     other_report = add(store, f"{HEADLINE}\n\n{INDEPENDENT[1]}")
-    labelled = add(store, HEADLINE, source_label="The Gazette")
     short = fetch(store, "https://ledger.example.org/s", page("Seawall fails", INDEPENDENT[2]))
     short_capture = add(store, f"Seawall fails\n\n{FIGURES}")
 
     assert analyze_coverage(other_report, [shown], store).independent_evidence_streams == 2
-    assert analyze_coverage(labelled, [shown], store).independent_evidence_streams == 2
     assert analyze_coverage(short_capture, [short], store).independent_evidence_streams == 2
+
+
+def test_a_supplied_address_can_join_a_publisher_but_a_shortened_link_cannot(store):
+    fetched = fetch(store, "https://www.ledger.com/1", page("One", INDEPENDENT[0]))
+    pasted = add(store, INDEPENDENT[1], unverified_source_url="https://ledger.com/2")
+    first = add(store, f"{INDEPENDENT[1]} Again.", unverified_source_url="https://bit.ly/a")
+    second = add(store, INDEPENDENT[2], unverified_source_url="https://bit.ly/b")
+
+    assert analyze_coverage(pasted, [fetched], store).independent_evidence_streams == 1
+    assert analyze_coverage(first, [second], store).independent_evidence_streams == 2
+
+
+def store_older_report(store: Store, report: IndependenceReport) -> IndependenceReport:
+    clusters = [
+        report.clusters[0].model_copy(
+            update={"cluster_id": f"stream-old{index}", "root_document_id": item, "member_document_ids": [item], "dependency_reasons": []}
+        )
+        for index, item in enumerate(report.analyzed_document_ids)
+    ]
+    older = report.model_copy(
+        update={"report_id": "cov-older", "rule_version": "lumen.independence.v0.1", "clusters": clusters,
+                "independent_evidence_streams": len(clusters)}
+    )
+    store.put_record("coverage_report", older.report_id, older.model_dump(mode="json"), subject_id=older.subject_document_id)
+    return older
+
+
+def test_a_report_made_under_older_rules_is_counted_again_before_it_is_used(store, client):
+    first = fetch(store, "https://www.ledger.com/1", page("One", INDEPENDENT[0]))
+    second = fetch(store, "https://www.ledger.com/2", page("Two", INDEPENDENT[1]))
+    text = store.get_blob(str(store.get_document(first).text_sha256)).decode("utf-8")
+    extract_claims(text, document_id=first, llm=FakeLLM([{"claims": []}]), store=store)
+    with Store(store.data_dir.parent / "scratch") as scratch:
+        for number, body in ((1, INDEPENDENT[0]), (2, INDEPENDENT[1])):
+            fetch(scratch, f"https://www.ledger.com/{number}", page("One" if number == 1 else "Two", body))
+        store_older_report(store, analyze_coverage(first, [second], scratch))
+
+    before = client.get(f"/documents/{first}/coverage").json()
+    shown = client.get(f"/documents/{first}/briefing").json()["independence_summary"]
+    assert (before["latest"]["rule_version"], before["rules_outdated"]) == ("lumen.independence.v0.1", True)
+    assert shown["independent_evidence_streams"] == 2 and "older rules" in shown["warnings"][0]
+
+    done = client.post(f"/documents/{first}/analyze", json={"deterministic_only": True}).json()["independence_summary"]
+    after = client.get(f"/documents/{first}/coverage").json()
+
+    assert done["independent_evidence_streams"] == 1
+    assert any("grouped again because the rules changed" in item and "cov-older" in item for item in done["warnings"])
+    assert not any("older rules" in item for item in done["warnings"])
+    assert (after["latest"]["rule_version"], after["rules_outdated"], after["report_count"]) == ("lumen.independence.v0.2", False, 2)
+    assert after["latest"]["analyzed_document_ids"] == before["latest"]["analyzed_document_ids"]
+    client.post(f"/documents/{first}/analyze", json={"deterministic_only": True})
+    assert client.get(f"/documents/{first}/coverage").json()["report_count"] == 2
 
 
 def test_two_articles_from_one_publisher_are_one_stream_with_the_reason_shown(store):

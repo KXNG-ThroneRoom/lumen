@@ -135,5 +135,6 @@ class CoverageResponse(IndependenceReport):
 
 class CoverageLookup(_Strict):
     latest: IndependenceReport | None
+    rules_outdated: bool = False
     report_count: int = Field(ge=0)
     limitations: list[str] = Field(min_length=1)

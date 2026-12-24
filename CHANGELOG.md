@@ -4,12 +4,14 @@ All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are
 
 ## 2026-12-24 — Fewer false independent sources
 
-The rule version is now `lumen.independence.v0.2`. Counts can be lower than before for the same articles. Stored reports keep the version they were made with.
+The rule version is now `lumen.independence.v0.2`. Counts can be lower than before for the same articles.
 
+- **Reports made under older rules are counted again before an analysis uses them.** The same articles are regrouped without a new search, and a warning names the earlier report. Until then, the briefing says that the sources were counted under older rules, and `GET /documents/{id}/coverage` returns `rules_outdated: true`. Evidence is then compared again, which can call the model once more.
 - **One publisher counts as one source.** Two articles from The Hill were counted as two independent sources. A publisher is recognized by its web address, never by its name, so the American and Australian ABC News stay separate. Articles on shared platforms, such as Medium, MSN or Yahoo, are not joined by address, and each Substack or WordPress site is its own publisher.
 - **A wire story on a publisher's site still belongs to the wire service.** It is not joined to that publisher's own reporting. If one publisher's articles end up in more than one stream, a warning says so.
-- **A screenshot and the page it shows count as one source.** Before, a screenshot of a page from The Hindu was supported by "1 independent source", which was that same page. Lumen now matches a headline of six or more words in text that has no address of its own.
+- **A screenshot and the page it shows count as one source.** Before, a screenshot of a page from The Hindu was supported by "1 independent source", which was that same page. Lumen now matches a headline of six or more words in text it did not read from a web address. A link, outlet or date typed in with the text cannot prevent the match. If several pages carry the headline, all of them join the screenshot, and a warning says that the count may be too low.
 - **Copied narration joins two articles even when one is much longer.** At least 40% of the shorter article's text outside quotation marks must reappear word for word, with an unbroken run of 18 words. This joins a Global News article to the Associated Press story it repeats. Shared quotations do not count, and neither does wording such as "emailed to The Associated Press".
+- **The search no longer stops early on copies.** Pages that repeat another article's narration do not count toward the six articles that end it.
 - **Every join shows its reason.** New signal kinds: `same_publisher` and `captured_page`. New match kind: `shared_narration`.
 - **Measured on seven saved trial runs:** three counts fell (6 to 5, 3 to 2, and 2 to 1) and four did not change. The 40% threshold was set with these runs in view, so they do not show how it does on new articles.
 - `courlan`, already installed with `trafilatura`, is now listed as a direct dependency. It finds the registrable part of a web address.
