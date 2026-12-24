@@ -2,6 +2,18 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-24 — Fewer false independent sources
+
+The rule version is now `lumen.independence.v0.2`. Counts can be lower than before for the same articles. Stored reports keep the version they were made with.
+
+- **One publisher counts as one source.** Two articles from The Hill were counted as two independent sources. A publisher is recognized by its web address, never by its name, so the American and Australian ABC News stay separate. Articles on shared platforms, such as Medium, MSN or Yahoo, are not joined by address, and each Substack or WordPress site is its own publisher.
+- **A wire story on a publisher's site still belongs to the wire service.** It is not joined to that publisher's own reporting. If one publisher's articles end up in more than one stream, a warning says so.
+- **A screenshot and the page it shows count as one source.** Before, a screenshot of a page from The Hindu was supported by "1 independent source", which was that same page. Lumen now matches a headline of six or more words in text that has no address of its own.
+- **Copied narration joins two articles even when one is much longer.** At least 40% of the shorter article's text outside quotation marks must reappear word for word, with an unbroken run of 18 words. This joins a Global News article to the Associated Press story it repeats. Shared quotations do not count, and neither does wording such as "emailed to The Associated Press".
+- **Every join shows its reason.** New signal kinds: `same_publisher` and `captured_page`. New match kind: `shared_narration`.
+- **Measured on seven saved trial runs:** three counts fell (6 to 5, 3 to 2, and 2 to 1) and four did not change. The 40% threshold was set with these runs in view, so they do not show how it does on new articles.
+- `courlan`, already installed with `trafilatura`, is now listed as a direct dependency. It finds the registrable part of a web address.
+
 ## 2026-12-24 — Details other reports have and this article does not
 
 - **The briefing lists details found in other reports but not in the inspected article.** Each one shows the exact sentence, the outlet, a link if it was read from the web, and how many independent sources have it. A detail from one source is labeled "From one source only."

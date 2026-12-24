@@ -25,7 +25,7 @@ from .discovery import (
     read_together,
 )
 from .documents import CoverageDocument, load_document, share_event
-from .origin import COPY_KINDS, OriginGraph, build_origin_graph
+from .origin import COPY_KINDS, JOINING_KINDS, OriginGraph, build_origin_graph
 from .similarity import compare, split_words
 from .types import (
     COVERAGE_LIMITATIONS,
@@ -187,7 +187,7 @@ def _scope_warnings(subject: CoverageDocument, related: list[CoverageDocument], 
     if not related:
         return ["Only one article was analyzed, so nothing was compared."]
     overlapping = {
-        item for receipt in receipts if receipt.match_kind in COPY_KINDS for item in (receipt.source_doc_id, receipt.target_doc_id)
+        item for receipt in receipts if receipt.match_kind in JOINING_KINDS for item in (receipt.source_doc_id, receipt.target_doc_id)
     }
     unclear = sorted(
         item.document_id for item in related if item.document_id not in overlapping and not share_event(subject, item)

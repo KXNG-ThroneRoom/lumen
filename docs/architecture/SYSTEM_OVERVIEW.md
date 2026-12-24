@@ -59,6 +59,7 @@ Each step is written to a persistent, append-only ledger. `apps/api/app/pipeline
 | `documents.py` | Loads stored text, links, dates and names for comparison. |
 | `similarity.py` | Measures copied text and finds the longest shared passage. |
 | `social.py` | Recognizes social posts, handles and words quoted from posts. |
+| `publisher.py` | Decides whether two articles come from one publisher, by web address. |
 | `origin.py` | Finds credits and shared origins, then groups articles into streams. |
 | `discovery.py` | Searches built-in news feeds (`feeds.py`), GDELT, Google News and an optional self-hosted Firecrawl server, only when asked. The API default is off; `/inspect` asks unless the box is cleared. |
 | `analyze.py` | Runs the steps, then stores the report and its ledger event. |

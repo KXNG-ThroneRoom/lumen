@@ -1018,7 +1018,7 @@ def test_separate_connections_never_duplicate_an_entry(tmp_path, key):
 
 def test_rule_versions_must_exist(store, client):
     current = [
-        "lumen.rules.v0.2", "lumen.rules.v0.3", "lumen.evidence.v0.3", "lumen.independence.v0.1", "lumen.matrix.v0.2",
+        "lumen.rules.v0.2", "lumen.rules.v0.3", "lumen.evidence.v0.3", "lumen.independence.v0.2", "lumen.matrix.v0.2",
         "lumen.framing.v0.3",
     ]
     for version in current:

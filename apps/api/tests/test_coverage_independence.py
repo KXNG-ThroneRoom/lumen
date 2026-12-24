@@ -17,10 +17,12 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app import main
+from app.claims import extract_claims
 from app.coverage import COVERAGE_LIMITATIONS, CoverageError, IndependenceReport, analyze_coverage
 from app.coverage.discovery import MAX_CANDIDATES, build_query, discover_urls, publisher_url
 from app.coverage.documents import article_links, load_document, parse_publication_time, url_key
 from app.coverage.origin import detect_origins
+from app.coverage.publisher import publisher_domain
 from app.coverage.similarity import (
     CONTAINMENT_THRESHOLD,
     EXACT_JACCARD,
@@ -33,8 +35,10 @@ from app.coverage.similarity import (
     longest_shared_run,
     minhash_signature,
 )
+from app.evidence import check_evidence
 from app.fetch import clear_robots_cache
 from app.ingest import ingest_text, ingest_url
+from app.llm import FakeLLM
 from app.storage import Store
 
 PUBLIC_IP = "93.184.216.34"
@@ -178,7 +182,7 @@ def test_five_outlets_republishing_one_wire_story_are_one_stream(store):
     credits = [item for item in report.dependency_signals if item.signal_kind == "wire_credit"]
     assert {item.document_id for item in credits} == set(ids)
     assert all("(AP)" in item.matched_text for item in credits)
-    assert report.rule_version == "lumen.independence.v0.1"
+    assert report.rule_version == "lumen.independence.v0.2"
 
 
 def test_trimmed_reprint_of_long_wire_story_is_one_stream_even_without_a_credit(store):
@@ -557,7 +561,7 @@ def test_report_is_recorded_in_a_verifiable_ledger_event(store):
     assert event.subject_id == ids[0]
     assert event.metadata["total_articles"] == 2
     assert event.metadata["independent_evidence_streams"] == 1
-    assert event.metadata["rule_version"] == "lumen.independence.v0.1"
+    assert event.metadata["rule_version"] == "lumen.independence.v0.2"
     assert event.metadata["record_refs"] == [store.record_ref("coverage_report", report.report_id)]
     assert store.verify_ledger().valid is True
 
@@ -1150,6 +1154,180 @@ def test_reports_stored_without_search_details_can_still_be_read(store):
 
 def test_limits_on_text_without_word_spaces_are_disclosed():
     assert any("without spaces between words" in item for item in COVERAGE_LIMITATIONS)
+
+
+HEADLINE = "Seawall at Salt Point fails after eleven months of warnings"
+FIGURES = "The number of leaks recorded at the wall rose from four in 2020 to nine in 2024 and to thirty one in the last full year."
+PAGE_TEXT = f"{FIGURES}\n\n{INDEPENDENT[0]}"
+NARRATED = (
+    "The council voted on Tuesday to rebuild the Salt Point seawall and to close the lower road until the work is done. "
+    "Tidewell Lines said it disagreed with the decision and would ask a judge to stop it. If the company loses, it must pay "
+    "forty thousand crowns for each day the road stays blocked, starting on the first of May, up to a limit of two million."
+)
+
+
+def capture_text(*lines: str) -> str:
+    return "\n\n".join(("6 eBooks =Q", "HOME / NEWS / COAST", *lines, "Also Read: Tide tables for the week"))
+
+
+def reasons(report: IndependenceReport) -> list[str]:
+    return [reason for cluster in report.clusters for reason in cluster.dependency_reasons]
+
+
+def test_a_screenshot_and_the_page_it_shows_are_one_stream_and_do_not_support_each_other(store):
+    capture = add(store, capture_text(HEADLINE, FIGURES, "The pier was shut. (Image used for representational purpose only)"))
+    shown = fetch(store, "https://ledger.example.com/a", page(HEADLINE, PAGE_TEXT, site="The Ledger", published="2026-03-14T08:00:00Z"))
+    proposal = {"paragraph": 4, "quote": FIGURES, "claim": FIGURES, "kind": "factual", "asserted_by": "the article",
+                "checkable": True, "ambiguity_note": ""}
+    text = store.get_blob(str(store.get_document(capture).text_sha256)).decode("utf-8")
+    extract_claims(text, document_id=capture, llm=FakeLLM([{"claims": [proposal]}]), store=store)
+
+    report = analyze_coverage(capture, [shown], store)
+    summary = check_evidence(capture, [shown], store).claim_summaries[0]
+
+    assert report.independent_evidence_streams == 1
+    signal = next(item for item in report.dependency_signals if item.signal_kind == "captured_page")
+    assert (signal.document_id, signal.target_document_id, signal.matched_text) == (capture, shown, HEADLINE)
+    assert any(item.startswith("captured_page:") and "ledger.example.com" in item for item in reasons(report))
+    assert len(summary.supporting_edges) == 1
+    assert summary.supporting_independent_streams == 0
+
+
+def test_a_screenshot_of_only_a_headline_joins_one_page_and_never_two(store):
+    capture = add(store, HEADLINE)
+    first = fetch(store, "https://ledger.example.com/a", page(f"{HEADLINE} - The Ledger", INDEPENDENT[0]))
+    second = fetch(store, "https://gazette.example.org/b", page(HEADLINE, INDEPENDENT[1]))
+
+    assert analyze_coverage(capture, [first], store).independent_evidence_streams == 1
+    assert shape(analyze_coverage(capture, [first, second], store)) == [1, 2]
+
+
+def test_a_pasted_article_from_another_outlet_is_not_joined_by_its_headline(store):
+    shown = fetch(store, "https://ledger.example.com/a", page(HEADLINE, INDEPENDENT[0], site="The Ledger"))
+    other_report = add(store, f"{HEADLINE}\n\n{INDEPENDENT[1]}")
+    labelled = add(store, HEADLINE, source_label="The Gazette")
+    short = fetch(store, "https://ledger.example.org/s", page("Seawall fails", INDEPENDENT[2]))
+    short_capture = add(store, f"Seawall fails\n\n{FIGURES}")
+
+    assert analyze_coverage(other_report, [shown], store).independent_evidence_streams == 2
+    assert analyze_coverage(labelled, [shown], store).independent_evidence_streams == 2
+    assert analyze_coverage(short_capture, [short], store).independent_evidence_streams == 2
+
+
+def test_two_articles_from_one_publisher_are_one_stream_with_the_reason_shown(store):
+    first = fetch(store, "https://www.ledger.com/coast/1", page("One", INDEPENDENT[0], site="The Ledger", published="2026-03-14T08:00:00Z"))
+    second = fetch(store, "https://ledger.com/politics/2", page("Two", INDEPENDENT[1], site="Ledger", published="2026-03-14T09:00:00Z"))
+    other = fetch(store, "https://www.gazette.com/3", page("Three", INDEPENDENT[2], site="The Gazette"))
+
+    report = analyze_coverage(other, [first, second], store)
+
+    assert shape(report) == [1, 2]
+    assert reasons(report) == [f"same_publisher: {first}, {second} are linked by the publisher ledger.com."]
+    signal = next(item for item in report.dependency_signals if item.signal_kind == "same_publisher")
+    assert (signal.document_id, signal.target_document_id, signal.origin_label) == (second, first, "ledger.com")
+    assert signal.matched_text == "https://ledger.com/politics/2"
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "streams"),
+    [
+        (("https://abcnews.com/a", "ABC News"), ("https://www.abc.net.au/news/b", "ABC News"), 2),
+        (("https://abcnews.go.com/a", "ABC News"), ("https://abcnews.com/b", "ABC News"), 1),
+        (("https://www.bbc.co.uk/news/a", "BBC News"), ("https://www.bbc.com/news/b", "BBC News"), 1),
+        (("https://edition.cnn.com/a", "CNN"), ("https://www.cnn.com/b", "CNN"), 1),
+        (("https://north.press.com/a", "North Post"), ("https://south.press.com/b", "South Post"), 2),
+        (("https://north.press.com/a", None), ("https://south.press.com/b", None), 2),
+        (("https://alder.substack.com/p/a", "Alder"), ("https://birch.substack.com/p/b", "Birch"), 2),
+        (("https://alder.substack.com/p/a", "Alder"), ("https://alder.substack.com/p/b", "Alder"), 1),
+        (("https://medium.com/alder/a", "Medium"), ("https://medium.com/birch/b", "Medium"), 2),
+        (("https://www.msn.com/en-us/a", "MSN"), ("https://www.msn.com/en-us/b", "MSN"), 2),
+        (("https://www.asahi.co.jp/a", "News"), ("https://www.mainichi.co.jp/b", "News"), 2),
+    ],
+)
+def test_a_publisher_is_known_by_its_address_and_not_by_its_name(store, left, right, streams):
+    ids = [
+        fetch(store, address, page(f"Story {index}", INDEPENDENT[index], site=site))
+        for index, (address, site) in enumerate((left, right))
+    ]
+
+    assert analyze_coverage(ids[0], ids[1:], store).independent_evidence_streams == streams
+
+
+@pytest.mark.parametrize(
+    ("host", "domain"),
+    [("news.bbc.co.uk", "bbc.com"), ("abc.net.au", "abc.net.au"), ("alder.github.io", "alder.github.io"),
+     ("github.io", None), ("news.yahoo.com", None), ("web.archive.org", None), (None, None)],
+)
+def test_shared_hosting_and_platforms_are_not_publishers(host, domain):
+    assert publisher_domain(host) == domain
+
+
+def test_a_wire_story_on_a_publishers_site_belongs_to_the_wire_and_not_the_publisher(store):
+    own = fetch(store, "https://www.ledger.com/1", page("One", INDEPENDENT[0], published="2026-03-14T08:00:00Z"))
+    reprint = fetch(store, "https://www.ledger.com/2", page("Two", f"BRINDLE HARBOR (AP) — {INDEPENDENT[1]}", published="2026-03-14T09:00:00Z"))
+    wire = fetch(store, "https://www.gazette.com/3", page("Three", f"BRINDLE HARBOR (AP) — {INDEPENDENT[1]} More soon.", published="2026-03-14T07:00:00Z"))
+
+    report = analyze_coverage(own, [reprint, wire], store)
+
+    assert shape(report) == [1, 2]
+    assert next(item for item in report.clusters if own in item.member_document_ids).member_document_ids == [own]
+    assert any("come from one publisher (ledger.com)" in item for item in report.warnings)
+
+
+def test_a_copied_article_still_leaves_its_publisher_as_one_stream(store):
+    original = fetch(store, "https://www.ledger.com/1", page("One", INDEPENDENT[0], site="The Ledger", published="2026-03-14T08:00:00Z"))
+    copy = fetch(store, "https://www.gazette.com/2", page("Two", f"{INDEPENDENT[0]}\n\nOriginally published by The Ledger", published="2026-03-14T09:00:00Z"))
+    second = fetch(store, "https://www.ledger.com/3", page("Three", INDEPENDENT[1], site="The Ledger", published="2026-03-14T10:00:00Z"))
+
+    report = analyze_coverage(second, [original, copy], store)
+
+    assert report.independent_evidence_streams == 1
+    assert report.clusters[0].root_document_id == original
+
+
+def test_a_reprinting_outlet_does_not_pull_its_own_reporting_into_the_copied_stream(store):
+    original = fetch(store, "https://www.gazette.com/1", page("One", INDEPENDENT[0], published="2026-03-14T08:00:00Z"))
+    copy = fetch(store, "https://www.ledger.com/2", page("Two", INDEPENDENT[0], published="2026-03-14T09:00:00Z"))
+    own = fetch(store, "https://www.ledger.com/3", page("Three", INDEPENDENT[1], published="2026-03-14T10:00:00Z"))
+
+    assert shape(analyze_coverage(own, [original, copy], store)) == [1, 2]
+
+
+def test_copied_narration_joins_a_longer_article_to_the_wire_story(store):
+    wire = fetch(store, "https://www.ledger.com/1", page("One", f"BRINDLE HARBOR (AP) — {NARRATED} {story_words(60, seed=5)}", published="2026-03-14T08:00:00Z"))
+    longer = fetch(store, "https://www.gazette.com/2", page("Two", f"{NARRATED}\n\nIn a reaction emailed to The Associated Press, Tidewell Lines vowed to appeal.\n\n{story_words(300, seed=9)}", published="2026-03-14T09:00:00Z"))
+
+    report = analyze_coverage(longer, [wire], store)
+
+    receipt = report.clusters[0].overlap_receipts[0]
+    assert report.independent_evidence_streams == 1
+    assert receipt.match_kind == "shared_narration"
+    assert receipt.containment_ratio < CONTAINMENT_THRESHOLD
+    assert receipt.shared_excerpt in NARRATED
+    assert any(item.startswith("shared_narration:") for item in reasons(report))
+
+
+def test_a_statement_emailed_to_a_wire_service_does_not_join_separate_reports(store):
+    wire = fetch(store, "https://www.ledger.com/1", page("One", f"BRINDLE HARBOR (AP) — {INDEPENDENT[0]}"))
+    other = fetch(store, "https://www.gazette.com/2", page("Two", f"{INDEPENDENT[1]} In a reaction emailed to The Associated Press, Tidewell Lines vowed to appeal."))
+
+    assert analyze_coverage(other, [wire], store).independent_evidence_streams == 2
+
+
+@pytest.mark.parametrize(("opening", "closing"), [("“", "”"), ('"', '"'), ("‘", "’"), ("“", "")])
+def test_a_long_shared_quotation_is_not_copied_narration(opening, closing):
+    first = Fingerprint(f"Valmont spoke at noon.\n\n{opening}{NARRATED}{closing}\n\n{story_words(60, seed=5)}")
+    second = Fingerprint(f"The mayor addressed reporters.\n\n{opening}{NARRATED}{closing}\n\n{story_words(120, seed=9)}")
+
+    assert compare(first, second).containment_ratio > 0.4
+    assert compare(first, second).match_kind == "shared_passage"
+
+
+def test_quotation_marks_do_not_slow_the_comparison():
+    noisy = [Fingerprint(f"{NARRATED} " + "'a " * 60_000 + mark * 20_000) for mark in ("“", "'")]
+    started = time.perf_counter()
+    assert all(item.narration for item in noisy)
+    assert time.perf_counter() - started < 5
 
 
 def test_coverage_code_carries_no_comments_or_docstrings():

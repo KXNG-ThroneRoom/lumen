@@ -383,7 +383,7 @@ Response: an `IndependenceReport` plus `failed_urls`. It never includes full art
 | `cross_stream_overlaps[]` | Shared passages between articles that were kept in separate streams. |
 | `dependency_signals[]` | `document_id`, `signal_kind`, `matched_text`, `origin_label`, `target_document_id`. |
 | `warnings` | What the reader needs to know about this count. When there are more articles than streams, the first states both numbers. |
-| `rule_version` | `lumen.independence.v0.1`. |
+| `rule_version` | `lumen.independence.v0.2`. Reports stored earlier keep `lumen.independence.v0.1`. |
 | `limitations`, `created_at` | As elsewhere. |
 | `metadata.discovery` | Null when no search was asked for. Otherwise `query` (the first search), `queries` (the title search and the claim searches), `claim_searches[]` (`claim_id` and the `query` made from it), `selected_urls` (the results Lumen tried to fetch) and `services[]`: `name`, `host`, `outcome` (`answered` if at least one search was answered, else `failed`), `sent_queries` (exactly what was sent to that service), `returned_urls`, and `hidden_links`, the number of links that did not reveal the publisher. |
 | `failed_urls[]` | `url`, `code`, `stage`, `message` for each entry in `related_urls` that could not be read. The rest of the analysis still runs. |
@@ -395,9 +395,10 @@ Response: an `IndependenceReport` plus `failed_urls`. It never includes full art
 | `exact_copy` | Same words, or Jaccard of at least 0.92 | yes |
 | `near_duplicate` | Jaccard of at least 0.45 | yes |
 | `trimmed_reprint` | Containment of at least 0.65 | yes |
+| `shared_narration` | Outside quotation marks: containment of at least 0.40, at least 30 shared runs of five words, and an unbroken run of at least 18 shared words | yes |
 | `shared_passage` | An unbroken run of at least 18 shared words | no, but disclosed |
 
-Unless the two texts are word for word the same, the first three also need at least 18 shared words. `shared_excerpt` is copied from the source document, at most 240 characters, and never more than half the words of the shorter article. `source_doc_id` is the earlier article.
+Unless the two texts are word for word the same, the first three also need at least 18 shared words. For `shared_narration`, `containment_ratio` and `shingle_jaccard` still describe the whole texts, quotations included. `shared_excerpt` is copied from the source document, at most 240 characters, and never more than half the words of the shorter article. `source_doc_id` is the earlier article.
 
 **Dependency signals.** `matched_text` is the credit, link or sentence that was found, cut to 120 characters and to half the length of the document's text, whichever is shorter.
 
@@ -410,7 +411,11 @@ Unless the two texts are word for word the same, the first three also need at le
 | `shared_byline_dateline` | The same named author on two articles that share names, published within 48 hours. Both dates must be known. | always |
 | `citation_link` | A link to another analyzed article on a related subject, or wording that credits its outlet or wire service | the citing article joins the stream it depends on, but never joins two streams to each other |
 | `circular_reference` | Citations that lead back to where they started | always |
+| `captured_page` | A page's headline of at least six words, standing on its own line in a screenshot or pasted text that has no address. Text with more than 40 other words must also share at least 20% of its five-word runs with the page. Not used if the outlet label stored with the text is a different one, or if the dates are known to be more than 72 hours apart. | always, with one page at most: the one that shares the most text |
+| `same_publisher` | Two streams whose root articles have the same publisher | both roots have the same outside origin, or none |
 
+- **Publisher.** Two articles have the same publisher if they have the same host, or if they have the same registrable domain (such as `cnn.com`) and the same site name. Names alone never join: `abcnews.com` and `abc.net.au` stay separate. `bbc.co.uk` and `bbc.com` are treated as one, as are `abcnews.go.com` and `abcnews.com`. Sites on hosts such as `substack.com` are separate publishers. Platforms and aggregators such as `medium.com`, `msn.com` and `yahoo.com` are not publishers. For pasted text, an address supplied by the user is used.
+- **Outside origin.** A wire credit, a press release service credit, or a republication notice that names someone else. A wire story on a publisher's site therefore stays out of that publisher's own stream. Articles by one publisher that remain in different streams are named in `warnings`.
 - "Shares names" means at least three capitalized names in common, making up at least 40% of the names in the article with fewer.
 - A link counts as a citation only if the two articles share at least three names making up 20% of the names in the article with fewer, or at least five longer words making up 30% of such words in the article with fewer. A link to a social post always counts. Links that fail this test are listed in `warnings`.
 - An article that cites several separate sources, such as a roundup, is placed with the earliest of them. The others stay separate, and `warnings` names them. If a group of articles joined by other signals contains a citation, the whole group depends on the cited source only when the group's own root cites it.
