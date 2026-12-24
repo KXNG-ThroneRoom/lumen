@@ -33,11 +33,14 @@ from .claims.types import ExtractionRun
 from .coverage import (
     COVERAGE_LIMITATIONS,
     RECORD_KIND as COVERAGE_RECORD_KIND,
+    RULE_VERSION as INDEPENDENCE_RULE_VERSION,
+    CoverageError,
     CoverageLookup,
     CoverageRequest,
     CoverageResponse,
     IndependenceReport,
     analyze_coverage,
+    current_coverage_report,
     failure_warnings,
     ingest_candidates,
 )
@@ -49,7 +52,6 @@ from .evidence import (
     EvidenceRequest,
     EvidenceRun,
     check_evidence,
-    latest_coverage_report,
 )
 from .llm import create_llm_client
 from .llm.types import LLMClient, LLMError
@@ -414,6 +416,7 @@ _ANALYSIS_STATUS = {
     "not_extracted": 404,
     "related_document_not_found": 422,
     "evidence_document_not_found": 422,
+    "stored_text_unavailable": 422,
 }
 
 
@@ -491,8 +494,10 @@ def get_document_coverage(document_id: str, store: Store = Depends(get_store)) -
     if store.get_document(document_id) is None:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "No such document."})
     reports = store.list_records(COVERAGE_RECORD_KIND, subject_id=document_id)
+    latest = IndependenceReport.model_validate(reports[-1]) if reports else None
     return CoverageLookup(
-        latest=IndependenceReport.model_validate(reports[-1]) if reports else None,
+        latest=latest,
+        rules_outdated=latest is not None and latest.rule_version != INDEPENDENCE_RULE_VERSION,
         report_count=len(reports),
         limitations=COVERAGE_LIMITATIONS,
     )
@@ -506,7 +511,12 @@ def check_document_evidence(
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "No such document."})
     evidence_ids = list(request.evidence_document_ids)
     if not evidence_ids and request.use_latest_coverage:
-        report = latest_coverage_report(store, document_id)
+        try:
+            report = current_coverage_report(store, document_id)
+        except CoverageError as exc:
+            raise HTTPException(
+                status_code=422, detail={"code": exc.code, "stage": "coverage", "message": exc.message}
+            ) from exc
         evidence_ids = [item for item in report.analyzed_document_ids if item != document_id] if report else []
     llm: LLMClient | None = None
     if not request.deterministic_only:

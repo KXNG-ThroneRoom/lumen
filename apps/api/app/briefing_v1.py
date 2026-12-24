@@ -13,6 +13,7 @@ from .background import RECORD_KIND as BACKGROUND_RECORD_KIND
 from .background import BackgroundContext, BackgroundRun, latest_background
 from .claims.types import ExtractionRun
 from .coverage import RECORD_KIND as COVERAGE_RECORD_KIND
+from .coverage import RULE_VERSION as INDEPENDENCE_RULE_VERSION
 from .coverage import IndependenceReport
 from .coverage.documents import CoverageError
 from .coverage.matrix import CoverageMatrix, build_coverage_matrix
@@ -51,6 +52,10 @@ UNMATCHED_STREAMS = (
     "stream total and no coverage grid are shown."
 )
 NEWER_COVERAGE = "A newer independence report exists that these scores do not use. Run the analysis again to include it."
+OLDER_COVERAGE_RULES = (
+    "These sources were counted under older rules, which can count too many. Run the analysis again to count them under "
+    "the current rules."
+)
 MATRIX_UNAVAILABLE = (
     "The coverage grid could not be built because the stored text of a compared document is missing or damaged."
 )
@@ -247,7 +252,7 @@ def _independence(stages: _Stages) -> IndependenceSummary:
             report_id=report.report_id,
             total_articles=report.total_articles,
             independent_evidence_streams=report.independent_evidence_streams,
-            warnings=report.warnings,
+            warnings=[*([] if report.rule_version == INDEPENDENCE_RULE_VERSION else [OLDER_COVERAGE_RULES]), *report.warnings],
         )
     if stages.evidence is not None and stages.compared:
         return IndependenceSummary(
