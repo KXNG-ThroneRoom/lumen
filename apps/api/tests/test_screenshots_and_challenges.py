@@ -884,11 +884,11 @@ def packet(document_id: str | None = None, **changes) -> dict:
     return {
         "subject_document_id": document_id,
         "target_kind": "rule_version",
-        "target_id": "lumen.rules.v0.3",
+        "target_id": "lumen.rules.v0.4",
         "quoted_text": "Point at least 0.80",
         "failure_mode": "The threshold rewards repeated reporting.",
         "evidence_submitted": "Two outlets shared one unnamed source.",
-        "rule_version_referenced": "lumen.rules.v0.3",
+        "rule_version_referenced": "lumen.rules.v0.4",
         "proposed_correction": "Require one primary document.",
         "severity": "high",
         "reproducible": True,
@@ -929,7 +929,7 @@ def test_challenges_are_listed_by_document_and_target(store, client, subject):
     client.post("/challenges", json=packet(target_id="lumen.framing.v0.3"))
     listed = lambda **query: client.get("/challenges", params=query).json()
     assert listed()["total"] == 2 and listed()["limitations"]
-    assert [item["challenge"]["target_id"] for item in listed(document_id=subject)["challenges"]] == ["lumen.rules.v0.3"]
+    assert [item["challenge"]["target_id"] for item in listed(document_id=subject)["challenges"]] == ["lumen.rules.v0.4"]
     assert [item["challenge"]["subject_document_id"] for item in listed(target_id="lumen.framing.v0.3")["challenges"]] == [None]
     assert listed(document_id=subject, target_id="lumen.framing.v0.3")["total"] == 0
     assert listed(document_id="doc-0000000000000000")["challenges"] == []
@@ -1025,12 +1025,12 @@ def test_the_api_contract_lists_every_current_rule_version():
 
 def test_rule_versions_must_exist(store, client):
     current = [
-        "lumen.rules.v0.2", "lumen.rules.v0.3", "lumen.evidence.v0.4", "lumen.independence.v0.2", "lumen.matrix.v0.2",
+        "lumen.rules.v0.2", "lumen.rules.v0.4", "lumen.evidence.v0.5", "lumen.independence.v0.2", "lumen.matrix.v0.2",
         "lumen.framing.v0.3",
     ]
     for version in current:
         assert client.post("/challenges", json=packet(target_id=version)).status_code == 200, version
-    for version in ("lumen.nonexistent.v9999", "lumen.framing.v0.1", "lumen.framing.v0.2", "lumen.evidence.v0.2", "lumen.matrix.v0.1", "lumen.rules.v0.33", "LUMEN.RULES.V0.3"):
+    for version in ("lumen.nonexistent.v9999", "lumen.framing.v0.1", "lumen.framing.v0.2", "lumen.evidence.v0.2", "lumen.matrix.v0.1", "lumen.rules.v0.43", "LUMEN.RULES.V0.3"):
         refused = client.post("/challenges", json=packet(target_id=version, rule_version_referenced=version))
         assert refused.status_code == 422 and refused.json()["detail"]["code"] == "target_not_found"
     store.put_record("framing_run", "old-run", {"rule_version": "lumen.framing.v0.1"})

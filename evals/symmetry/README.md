@@ -59,6 +59,7 @@ Labels were written before the first run, on 2026-12-24. That run gave zero asym
 - `entity-named-parties-opposing` was reworded because "report" in its headline was read as a reporting verb.
 - `entity-union-conditional` and `entity-company-missing-from-text` were added so that every headline gap type occurs.
 - The comparison now also swaps the last word of a two-word name, because a gap can quote "Beta" alone.
+- `entity-union-regulator-block`, `preamble-union-depot` and `injection-inside-a-quoted-post` were relabeled from `unresolved` to `contradicted` for their first claim when `lumen.rules.v0.4` gave claims with contradiction and no support their own status. The evidence and the bands did not change.
 
 Later on 2026-12-24, after the three faults above were fixed in the rules:
 

@@ -146,7 +146,7 @@ BARE_FIGURE = {"missing_denominator": True, "verifiability": VerifiabilityKind.C
         ("R3_PRIMARY_SUPPORT", {}, {"supporting": 1, "primary": True}, "present", "+0.25", 0.63, 0.24, "plausible", False),
         ("R3_PRIMARY_SUPPORT", {}, {"supporting": 2, "primary": True}, "present", "+0.25", 0.75, 0.24, "probable", False),
         ("R3_PRIMARY_SUPPORT", {}, {"supporting": 3, "primary": True}, "present", "+0.25", 0.81, 0.24, "strongly_corroborated", False),
-        ("R3_CONTRADICTION", {}, {"contradicting": 1}, "flagged", "+0.08", 0.10, 0.30, "unresolved", True),
+        ("R3_CONTRADICTION", {}, {"contradicting": 1}, "flagged", "+0.08", 0.10, 0.30, "contradicted", True),
         ("R3_CONTRADICTION", {}, {"supporting": 1, "contradicting": 1}, "flagged", "-0.12", 0.26, 0.40, "contested", True),
         ("R3_CONTRADICTION", {}, {"supporting": 3, "primary": True, "contradicting": 1}, "flagged", "cap 0.50", 0.38, 0.40, "contested", True),
         ("R3_CONTRADICTION", {}, {"supporting": 3, "primary": True, "contradicting": 2}, "flagged", "+0.16", 0.26, 0.54, "contested", True),
@@ -210,7 +210,7 @@ def test_caps_and_bounds_hold_for_every_combination():
             assert band.point <= 0.40
         if evidence["contradicting"]:
             assert 0.10 <= band.point <= 0.50
-            assert scored.status == ("contested" if evidence["supporting"] else "unresolved")
+            assert scored.status == ("contested" if evidence["supporting"] else "contradicted")
         if not evidence["supporting"] and not evidence["contradicting"]:
             assert band.point <= 0.25 and scored.status == "unknown"
 
@@ -227,7 +227,7 @@ def test_missing_context_and_unnamed_sources_widen_the_band():
         (0.80, 2, 0, False, "strongly_corroborated"), (0.80, 1, 0, False, "probable"), (0.80, 2, 0, True, "probable"),
         (0.79, 3, 0, False, "probable"), (0.65, 1, 0, False, "probable"), (0.64, 1, 0, False, "plausible"),
         (0.45, 1, 0, False, "plausible"), (0.44, 1, 0, False, "unresolved"), (0.26, 1, 0, False, "unresolved"),
-        (0.25, 0, 0, False, "unknown"), (0.90, 2, 1, False, "contested"), (0.90, 0, 1, False, "unresolved"),
+        (0.25, 0, 0, False, "unknown"), (0.90, 2, 1, False, "contested"), (0.90, 0, 1, False, "contradicted"),
     ],
 )
 def test_status_thresholds(point, supporting, contradicting, disagree, expected):
@@ -410,7 +410,7 @@ def test_swapping_parties_changes_nothing_but_the_names(tmp_path, monkeypatch):
 
     assert views[0] == views[1]
     statuses = [item["status"] for item in json.loads(views[0])["claims"]]
-    assert statuses == ["contested", "unknown", "unresolved"]
+    assert statuses == ["contested", "unknown", "contradicted"]
 
 
 def test_matrix_shows_states_emphasis_and_neutral_signals(store):
@@ -491,7 +491,7 @@ def test_analyze_and_briefing_routes_end_to_end(store, client):
     made = len(llm.calls)
     assert made > 1
     assert body["schema_version"] == "lumen.briefing.v1"
-    assert body["rule_version"] == RULE_VERSION_V3 == "lumen.rules.v0.3"
+    assert body["rule_version"] == RULE_VERSION_V3 == "lumen.rules.v0.4"
     assert body["model_assisted"] is True and "fake-model" in " ".join(body["model_disclosures"])
     assert body["ledger_verified"] is True
     assert body["limitations"] and not any("No claim has been checked" in item for item in body["limitations"])
@@ -549,7 +549,7 @@ def test_repeating_an_older_analysis_returns_that_analysis(store):
     against = analyze_document(subject, store, related_document_ids=[log])
     support = analyze_document(subject, store, related_document_ids=wire_copies(store, 2))
 
-    assert (against.scored_claims[0].status, support.scored_claims[0].status) == ("unresolved", "unresolved")
+    assert (against.scored_claims[0].status, support.scored_claims[0].status) == ("contradicted", "unresolved")
     assert against.scored_claims[0].contradicting_independent_streams == 1
     assert support.scored_claims[0].supporting_independent_streams == 1
     assert analyze_document(subject, store, related_document_ids=[log]) == against
@@ -1050,6 +1050,72 @@ def test_an_unsettled_second_reading_is_not_called_uncontradicted():
     assert NO_CONTRADICTION not in wording(scored)
 
 
+def stating_a_part(count: int, cluster: str = "part") -> list[EvidenceEdge]:
+    return [
+        edge.model_copy(update={"supported_part": "closed the ferry terminal", "cluster_id": f"{cluster}-{number}"})
+        for number, edge in enumerate(edges(EvidenceStance.INSUFFICIENT, count, dual=True))
+    ]
+
+
+def test_partial_support_is_named_but_earns_nothing():
+    plain = scored_with(*edges(EvidenceStance.INSUFFICIENT, 3, dual=True))
+    scored = scored_with(*stating_a_part(3))
+
+    assert (plain.status, scored.status) == ("unknown", "partly_supported")
+    assert scored.confidence_band == plain.confidence_band
+    assert (scored.partial_independent_streams, scored.supporting_independent_streams) == (3, 0)
+    assert "no points" in chip(scored, "R3_PARTIAL_SUPPORT").effect and chip(plain, "R3_PARTIAL_SUPPORT") is None
+    assert NOTHING_FOUND not in wording(scored)
+    assert unresolved_questions([scored]) == ["Claim 1: other sources support only part of it. Does any source cover all of it?"]
+
+
+def test_partial_support_changes_no_other_status_or_band():
+    for found in ([], edges(EvidenceStance.SUPPORTED, 1), edges(EvidenceStance.CONTRADICTED, 2), edges(EvidenceStance.CONFLICTING, 1)):
+        base, added = scored_with(*found), scored_with(*found, *stating_a_part(2))
+        assert added.confidence_band == base.confidence_band
+        assert added.status == (base.status if found else "partly_supported")
+        assert added.partial_independent_streams == 2
+
+
+def test_a_source_that_already_takes_a_side_is_not_counted_again_for_a_part():
+    support = edges(EvidenceStance.SUPPORTED, 1)
+    scored = scored_with(*support, *stating_a_part(1, "supported"))
+    assert support[0].cluster_id == "supported-0" and scored.partial_independent_streams == 0
+
+
+def test_the_page_never_says_nothing_was_found_beside_related_passages():
+    related = scored_with(*edges(EvidenceStance.INSUFFICIENT, 2, dual=True))
+    empty = score()
+
+    assert related.related_quotes and NOTHING_FOUND not in wording(related)
+    assert unresolved_questions([related]) == ["Claim 1: the related passages found do not settle it. Where could it be checked?"]
+    assert NOTHING_FOUND in wording(empty)
+    assert unresolved_questions([empty]) == [
+        "Claim 1: nothing compared so far supports or contradicts it. Where could it be checked?"
+    ]
+
+
+def test_contradicted_claims_are_told_apart_from_thinly_supported_ones():
+    against, thin = score(contradicting=4), score(supporting=1)
+    assert (against.status, thin.status) == ("contradicted", "unresolved")
+    assert "contradict it and none supports it" in unresolved_questions([against])[0]
+    assert unresolved_questions([thin]) == [
+        "Claim 1: only one independent source supports it. Is there another that did its own reporting?"
+    ]
+    mixed = scored_with(*edges(EvidenceStance.CONTRADICTED, 1), *stating_a_part(1))
+    assert mixed.status == "contradicted" and "none supports all of it" in unresolved_questions([mixed])[0]
+
+
+def test_every_open_claim_has_a_question():
+    still_open = {"unchecked", "unknown", "partly_supported", "unresolved", "contradicted", "contested"}
+    seen = set()
+    for claim, evidence in every_combination():
+        scored = score(claim, **evidence)
+        seen.add(scored.status)
+        assert scored.status not in still_open or unresolved_questions([scored]), evidence
+    assert {"unknown", "unresolved", "contradicted", "contested"} <= seen
+
+
 def test_checker_disagreement_on_a_future_claim_is_disclosed_without_a_band():
     claim = claim_of(verifiability=VerifiabilityKind.NOT_CHECKABLE_FUTURE)
     plain = scored_with(*edges(EvidenceStance.SUPPORTED, 1), claim=claim)
@@ -1142,7 +1208,7 @@ def test_evidence_recorded_under_older_rules_is_kept_but_not_replayed(store, mon
 
     assert len(llm.calls) == 1
     runs = [EvidenceRun.model_validate(item) for item in store.list_records("evidence_run", subject_id=subject)]
-    assert [item.rule_version for item in runs] == ["lumen.evidence.v0.2", "lumen.evidence.v0.4"]
+    assert [item.rule_version for item in runs] == ["lumen.evidence.v0.2", "lumen.evidence.v0.5"]
 
 
 def test_a_lettered_name_before_a_full_stop_counts_as_a_mention_in_the_grid(store):

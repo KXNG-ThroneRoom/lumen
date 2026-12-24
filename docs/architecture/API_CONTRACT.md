@@ -462,7 +462,7 @@ Compares a document's extracted claims with passages quoted from other stored do
 | `deterministic_only` | boolean | `false` | Uses fixed rules only. Needs no model and no key. |
 | `model`, `effort` | string or null | `null` | Passed to the model provider. |
 
-Unless `deterministic_only` is true, the claims and the closest sentences from each document are sent to the selected model provider, one call per document for every 20 claims, with up to four documents compared at once. If one call fails, the run fails, and up to three calls already under way still finish, are recorded and may be billed. This may cost money. Identical calls already recorded are replayed.
+Unless `deterministic_only` is true, the claims and the closest sentences from each document (three per claim, or up to 16 that share at least one key word with a claim that has fewer than three close ones) are sent to the selected model provider, one call per document for every 20 claims, with up to four documents compared at once. If one call fails, the run fails, and up to three calls already under way still finish, are recorded and may be billed. This may cost money. Identical calls already recorded are replayed.
 
 Response: an `EvidenceRun`. Each evidence quote is one passage of at most 60 words and 360 characters, and full article text is never included.
 
@@ -473,7 +473,7 @@ Response: an `EvidenceRun`. Each evidence quote is one passage of at most 60 wor
 | `subject_cluster_id` | The article's own stream in this run. Passages from it are never counted. Null on runs stored before this field existed. |
 | `method`, `deterministic` | `model_assisted` and `false`, or `deterministic_rule` and `true`. |
 | `model`, `prompt_id`, `prompt_version` | Null when no model was used. |
-| `rule_version` | `lumen.evidence.v0.4`. A run stored under older rules is never reused by an analysis. It can still be read back, with its own version, and stays in the briefing until the document is analyzed again. |
+| `rule_version` | `lumen.evidence.v0.5`. A run stored under older rules is never reused by an analysis. It can still be read back, with its own version, and stays in the briefing until the document is analyzed again. |
 | `claim_summaries[]` | One per claim, described below. |
 | `rejected_edges[]` | Proposals code refused: `claim_id`, `evidence_document_id`, `proposed_quote` (cut to 300 characters), `proposed_stance`, `reason`. |
 | `llm_calls`, `limitations`, `created_at` | As for claim extraction. `limitations` ends with notes specific to the run. |
@@ -493,6 +493,15 @@ Response: an `EvidenceRun`. Each evidence quote is one passage of at most 60 wor
 | `skipped_passages[]` | Related sentences that were not used because they read like instructions to a model: `evidence_document_id`, `passage_start`, `passage_end` and `reason`, always `embedded_instruction`. The run's `limitations` also name each document with such sentences and how many it has. Empty on runs stored before this field existed. |
 
 **Evidence edge.** `evidence_quote` is an exact slice of the evidence document at `evidence_quote_start` to `evidence_quote_end`, computed by code. `rationale` is at most 280 characters. A model rationale that is empty or uses verdict words is replaced.
+
+**Part of a claim.** `supported_part` is null, or the words of the claim that an `insufficient` passage does state. Fixed rules set it, never the model:
+
+- The claim is split at "and", "but", "because" or "while" where both sides have a verb. A claim that joins no two statements has no parts.
+- The passage must carry the part's names, figures and dates and at least 60% of its key words. If a name in the claim, other than a speaker's, could be who the part is about, the passage must not tie the shared words to someone else.
+- The claim, the part and the passage must have the same number of negations and denials and the same hedges, so "did not pose a threat" or "may have posed a threat" is not partial support. This also refuses some real matches.
+- It is null if the checkers disagree on the passage, or if the passage states every part.
+
+A stated part never counts as support for the claim, and parts from different passages are not added together.
 
 **Two checkers.** With a model, `checker_method` is `dual_checked`: the model's stance is in `stance`, and the fixed-rule checker's reading of the full sentence around the quote is in `second_checker_stance`. The model's stance is kept, not overridden. `checkers_disagree` is true, and `disagreement_note` says why, when:
 
@@ -670,7 +679,7 @@ Returns `analysis_label` (`"analysis, not fact"`), `latest`, `run_count` and `li
 
 ### POST /documents/{document_id}/analyze
 
-Runs the stages and returns a `DocumentBriefing`: claims, coverage with background from Wikipedia looked up beside it, then evidence and a comparison with details in other reports side by side, then scoring under `lumen.rules.v0.3`, then the briefing. The body is optional.
+Runs the stages and returns a `DocumentBriefing`: claims, coverage with background from Wikipedia looked up beside it, then evidence and a comparison with details in other reports side by side, then scoring under `lumen.rules.v0.4`, then the briefing. The body is optional.
 
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -714,22 +723,22 @@ It uses the newest claim list, the newest evidence run made for that list, and t
 | `coverage_matrix` | Described below. Null when there is nothing to compare, no covering report, or a stored text that cannot be read. |
 | `unmentioned_details` | Details in other reports that were not found in this article. Described below. Null only in briefings stored before this field existed. |
 | `background` | What Wikipedia says about the article's topics. Described below. Null if no lookup is stored for this document. |
-| `unresolved_questions[]` | Built by code from contested, contradicted, unknown and unchecked claims, unnamed sources, missing comparison bases and checker disagreements. Claims are named by their position in `scored_claims`, starting at 1. |
+| `unresolved_questions[]` | Built by code. Every claim whose status is `unchecked`, `unknown`, `partly_supported`, `unresolved`, `contradicted` or `contested` is in at least one question. Others come from unnamed sources, missing comparison bases and checker disagreements. Claims are named by their position in `scored_claims`, starting at 1. |
 | `model_assisted`, `model_disclosures` | Which steps used a model, and which model and prompt. |
-| `rule_version` | `lumen.rules.v0.3`. |
+| `rule_version` | `lumen.rules.v0.4`. |
 | `audit_refs` | Stored records as `<kind>/<id>`, and event hashes as `ledger_event/<hash>`. |
 | `ledger_verified` | Whether the whole ledger verified when this response was made. |
 
 `POST /documents/{document_id}/analyze` stores the briefing as a `briefing_v1` record with a `briefing_generated` ledger event that references every record it used. Reading a briefing stores nothing.
 
-**Unmentioned details (`lumen.unmentioned.v0.2`).** Sentences from other reports that state something this article does not. They never affect a claim's status or band.
+**Unmentioned details (`lumen.unmentioned.v0.3`).** Sentences from other reports that state something this article does not. They never affect a claim's status or band.
 
 | Field | Meaning |
 | --- | --- |
 | `status` | `compared` or `not_compared`. |
 | `reason` | Null when compared. Otherwise `no_model` (the evidence step used no model either), `not_stored` (a model was used, but no comparison is stored, for example because only the evidence route was called), `model_failed` (the step did not finish, for any reason), `no_other_reports`, `unclear_event` (no other report clearly covers the same event) or `nothing_stood_out` (no sentence passed the fixed rules, so no model was asked). |
 | `summary` | Fixed sentences to show with the result. It says when the model did not see the whole article. |
-| `details[]` | At most 6. Each has `detail_id`, `independent_sources`, `source_note` ("From one source only." or "Reported by N independent sources.", followed by how many are quoted if not all are) and `quotes[]`. |
+| `details[]` | At most 6. Each has `detail_id`, `independent_sources`, `new_words` (the words in one of the quotes that the article lacks, or null if code split the detail from a larger group), `source_note` ("From one source only." or "Reported by N independent sources.", followed by how many are quoted if not all are) and `quotes[]`. |
 | `quotes[]` | At most 3, one per independent stream: `document_id`, `outlet`, `url` (null for pasted text), `published_at`, exact `quote` with `quote_start` and `quote_end`, `cluster_id` and `wire_services`. |
 | `details_not_listed` | Details found beyond the first 6. |
 | `reports_compared`, `sentences_compared` | Sentences the model was offered, and the reports they came from. A report that added no offered sentence is not counted. |
@@ -742,7 +751,7 @@ How it works:
 1. Streams that contain the article, and reports that do not clearly share its event, are left out.
 2. Fixed rules keep sentences that share a word with the article and add a name or figure it lacks, or have little wording in common with any one of its sentences. They drop sentences that the article already states, that repeat eight or more of its words in a row, that read like instructions to a model or open by directing a reader to select or skip sentences (fixed English wordings only), that are quoted speech with no speaker, a report's opening sentence, or a headline above it, if at least 40% of its key words are in the article, and page furniture such as bylines. A calendar date or a dateline alone does not count as new. Neither does "US" for "U.S." (or UK, UN and EU in the same way), or the full form of a short name the article uses. A denial is dropped if the article reports the same denial by one of the same names. This happens before the model call, so the model cannot bring a dropped sentence back.
 3. Up to 36 sentences, at most 12 per stream, go to the model with up to 20,000 characters of the article. The model is told whether that text is complete. Wire reports take the first turn.
-4. The model returns groups of sentence numbers and nothing else. Unknown and repeated numbers are dropped and counted in the stored run and the ledger.
+4. For each group the model returns what the article says on the point, the sentence numbers, the new words and a kind: `missing_fact`, `same_fact_reworded` or `small_addition`. Unknown and repeated numbers are dropped. So is a group that is not a `missing_fact`, one whose new words are not in its sentences or hold nothing new to the article (a calendar date alone does not count), and one whose new words have no name, figure or action when the article sentence the model copied is really there. All are counted in `rejected_ids` in the stored run and the ledger. The new words are the only model choice of text that is shown, and they are always an exact slice of a quote.
 5. Code splits a group unless its sentences share a new word and do not differ in figures or contradict each other. Nearly identical sentences count as one source.
 6. Details from more independent streams come first, then those from streams that credit a wire service.
 
@@ -793,7 +802,7 @@ Each lookup is stored as a `background_context` record, with the dropped topics 
 
 | Field | Meaning |
 | --- | --- |
-| `status` | `unchecked`, `unknown`, `unresolved`, `contested`, `plausible`, `probable`, `strongly_corroborated` or `not_checkable`. |
+| `status` | `unchecked`, `unknown`, `partly_supported`, `unresolved`, `contradicted`, `contested`, `plausible`, `probable`, `strongly_corroborated` or `not_checkable`. |
 | `confidence_band` | `low`, `high`, `point`, `width`, all from 0 to 1. |
 | `evidence_state_vector[]` | Chips with `rule_id`, `dimension`, `state`, `label` and `effect`. At least one for each of the eight dimensions. `not_checkable` claims show only verifiability and attribution, plus checker agreement if the checkers disagreed. |
 | `confidence_reasons`, `applied_caps`, `what_would_change_this` | Plain-language reasons, caps in force, and what evidence would move the band. A cap is listed even when the point was already below it. |
@@ -801,16 +810,19 @@ Each lookup is stored as a `background_context` record, with the dropped topics 
 | `undisputed_supporting_streams`, `disputed_supporting_streams` | The supporting streams split in two. A stream is disputed if the second checker read any of its supporting passages as `contradicted` or `conflicting`. Only undisputed streams earn points. |
 | `supporting_quotes`, `contradicting_quotes`, `conflicting_quotes` | Exact passages with document, offsets, source type and checker details, including `second_checker_stance`. `conflicting_quotes` holds passages that point both ways. `same_stream_as_article` marks passages that are listed but never counted. |
 | `prior_checks` | Earlier examinations as context. They never affect the band. |
+| `partial_independent_streams` | Independent streams with a passage that states one part of the claim, without those that already support, contradict or point both ways. They earn no points. |
+| `partial_quotes`, `partial_quotes_total` | Passages that state one part of the claim, in the same shape, with the part in `supported_part`: at most five, and the full number of differently worded ones. They are not repeated in `related_quotes`. |
 | `disputed_quotes` | Passages the checkers disagree on that count for neither side, in the same shape. All of them are listed. |
 | `related_quotes`, `related_quotes_total` | Passages on the same subject that did not settle the claim, in the same shape: at most five, taking one from each stream first, and the full number of differently worded ones. Passages with the same words are listed once. An uncounted supporting passage is listed here unless it is flagged. They never affect a count or the band. |
 | `skipped_passages[]` | Related sentences left out of the comparison, copied from the evidence run. They never affect the band. |
 
-**Scoring rules (`lumen.rules.v0.3`).** Code in `apps/api/app/scoring_v3.py`. A checkable claim starts at point 0.20 with 0.12 on each side. "Widens" adds to each side.
+**Scoring rules (`lumen.rules.v0.4`).** Code in `apps/api/app/scoring_v3.py`. A checkable claim starts at point 0.20 with 0.12 on each side. "Widens" adds to each side.
 
 | Rule | When | Effect |
 | --- | --- | --- |
 | `R3_PRIMARY_SUPPORT` | A primary document outside the article's own stream supports it, and its stream is not disputed | +0.25 |
 | `R3_INDEPENDENT_STREAMS` | Undisputed independent streams support it | +0.18 for the first, +0.12 for each further one, at most +0.36 |
+| `R3_PARTIAL_SUPPORT` | Independent streams state only part of it | No points and no change to the band. Parts are not added together |
 | `R3_CONTRADICTION` | Independent streams contradict it | Cap 0.50, then -0.12 per stream, never below 0.10. Widens 0.08 per stream, for at most 8 streams |
 | `R3_CONFLICTING_EVIDENCE` | An independent stream has a passage that points both ways | Cap 0.50. Widens 0.08 per stream, for at most 3 streams. The claim is `contested` |
 | `R3_ANONYMOUS_CAP` | The source is not named | Cap 0.45 unless an undisputed primary document supports it. Widens 0.06 either way |
@@ -833,11 +845,12 @@ Status, first match wins:
 | Status | Condition |
 | --- | --- |
 | `contested` | Independent streams on both sides, or an independent passage that points both ways |
-| `unresolved` | Contradicted with no support |
+| `contradicted` | Independent streams contradict it and none supports it. This says what the sources compared show, not that the claim is false |
 | `strongly_corroborated` | Point at least 0.80, two or more supporting streams, no checker disagreement |
 | `probable` | Point at least 0.65 |
 | `plausible` | Point at least 0.45 |
 | `unresolved` | Point at least 0.26, or only the second checker read an independent passage as `contradicted` or `conflicting` |
+| `partly_supported` | No independent stream supports or contradicts all of it, and at least one states part of it |
 | `unknown` | Anything lower |
 
 **Coverage matrix.** Rows are this article's claims and columns are the independence report's streams. `contains_subject` marks the article's own stream, whose cells are always `mentioned`.
@@ -864,7 +877,7 @@ Files a challenge to an output or a rule, or a publisher's reply. This is the AP
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `target_kind` | string | yes | `claim`, `evidence_edge`, `coverage_report`, `framing_detection`, `rule_version` or `briefing`. |
-| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version must be one Lumen uses now (`lumen.rules.v0.2`, `lumen.rules.v0.3`, `lumen.evidence.v0.4`, `lumen.independence.v0.2`, `lumen.matrix.v0.2`, `lumen.framing.v0.3`, `lumen.unmentioned.v0.2`, `lumen.background.v0.3`) or one recorded in the store. |
+| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version must be one Lumen uses now (`lumen.rules.v0.2`, `lumen.rules.v0.4`, `lumen.evidence.v0.5`, `lumen.independence.v0.2`, `lumen.matrix.v0.2`, `lumen.framing.v0.3`, `lumen.unmentioned.v0.3`, `lumen.background.v0.3`) or one recorded in the store. |
 | `subject_document_id` | string/null | unless `rule_version` | The document the output belongs to. |
 | `quoted_text` | string | yes | Up to 300 characters. |
 | `failure_mode`, `proposed_correction` | string | yes | Up to 1,000 characters each. |

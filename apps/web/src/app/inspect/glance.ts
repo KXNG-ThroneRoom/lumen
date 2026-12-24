@@ -14,13 +14,17 @@ export type Glance = {
   openByStatus: Array<{ status: string; count: number }>;
   notCheckable: number;
   openQuestions: number;
+  detailsListed: number;
+  detailsNotListed: number;
   nothingOpen: boolean;
   searchNotes: number;
 };
 
 const STATUS_GROUPS: Record<ClaimStatus, 'open' | 'supported' | 'not_checkable'> = {
   contested: 'open',
+  partly_supported: 'open',
   unresolved: 'open',
+  contradicted: 'open',
   unknown: 'open',
   unchecked: 'open',
   plausible: 'supported',
@@ -53,19 +57,12 @@ export function forecastMayDiffer(claim: ScoredClaim): boolean {
   return isForecast(claim) && hasDifferingPassage(claim);
 }
 
-function claimRank(claim: ScoredClaim): number {
-  if (reportsDiffer(claim)) return 0;
-  if (forecastMayDiffer(claim)) return 1;
-  if ((claim.disputed_quotes?.length ?? 0) + (claim.skipped_passages?.length ?? 0) > 0) return 2;
-  if (claim.supporting_quotes.length > 0) return 3;
-  if ((claim.related_quotes?.length ?? 0) > 0) return 4;
-  return claim.status === 'not_checkable' ? 6 : 5;
+export function orderClaims(claims: ScoredClaim[]): NumberedClaim[] {
+  return claims.map((claim, index) => ({ claim, number: index + 1 }));
 }
 
-export function orderClaims(claims: ScoredClaim[]): NumberedClaim[] {
-  return claims
-    .map((claim, index) => ({ claim, number: index + 1 }))
-    .sort((left, right) => claimRank(left.claim) - claimRank(right.claim) || left.number - right.number);
+export function shownFirst(ordered: NumberedClaim[], limit: number): NumberedClaim[] {
+  return ordered.filter(({ claim }, index) => index < limit || reportsDiffer(claim) || forecastMayDiffer(claim));
 }
 
 export function summarize(briefing: DocumentBriefing): Glance {
@@ -86,6 +83,8 @@ export function summarize(briefing: DocumentBriefing): Glance {
     openByStatus,
     notCheckable,
     openQuestions,
+    detailsListed: briefing.unmentioned_details?.details.length ?? 0,
+    detailsNotListed: briefing.unmentioned_details?.details_not_listed ?? 0,
     nothingOpen: openByStatus.length + notCheckable + openQuestions === 0,
     searchNotes: warnings.length,
   };

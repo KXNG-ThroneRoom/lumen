@@ -384,7 +384,7 @@ const glanceSource = readFileSync(join(root, 'src/app/inspect/glance.ts'), 'utf8
 const glanceModule = ts.transpileModule(glanceSource, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText;
-const { orderClaims, summarize } = await import(`data:text/javascript;base64,${Buffer.from(glanceModule).toString('base64')}`);
+const { orderClaims, shownFirst, summarize } = await import(`data:text/javascript;base64,${Buffer.from(glanceModule).toString('base64')}`);
 
 function sampleClaim(status, overrides = {}) {
   return { status, supporting_quotes: [], contradicting_quotes: [], conflicting_quotes: [], ...overrides };
@@ -400,13 +400,18 @@ const glanceClaims = [
   sampleClaim('unresolved', { conflicting_quotes: [{}] }),
 ];
 const glanceOrder = orderClaims(glanceClaims).map((item) => item.number).join(',');
-if (glanceOrder !== '6,7,5,4,3,2,1') {
-  throw new Error(`claims are not listed with differing reports first: ${glanceOrder}`);
+if (glanceOrder !== '1,2,3,4,5,6,7') {
+  throw new Error(`claims are not listed in the article's order: ${glanceOrder}`);
+}
+const alwaysShown = shownFirst(orderClaims(glanceClaims), 2).map((item) => item.number).join(',');
+if (alwaysShown !== '1,2,5,6,7') {
+  throw new Error(`claims where reports differ, or may differ, must show before the list is opened: ${alwaysShown}`);
 }
 const glance = summarize({
   scored_claims: glanceClaims,
   independence_summary: { total_articles: 3, independent_evidence_streams: 1, warnings: ['a', 'b'] },
   unresolved_questions: ['q'],
+  unmentioned_details: { details: [{}, {}], details_not_listed: 5 },
 });
 const glanceExpected = {
   claims: 7,
@@ -424,6 +429,8 @@ const glanceExpected = {
   ],
   notCheckable: 2,
   openQuestions: 1,
+  detailsListed: 2,
+  detailsNotListed: 5,
   nothingOpen: false,
   searchNotes: 2,
 };
@@ -440,7 +447,9 @@ if (glanceNoteSource.indexOf('{briefing.notice}') > glanceNoteSource.indexOf('<d
 const statusGroups = new Map([
   ['unchecked', 'open'],
   ['unknown', 'open'],
+  ['partly_supported', 'open'],
   ['unresolved', 'open'],
+  ['contradicted', 'open'],
   ['contested', 'open'],
   ['plausible', 'supported'],
   ['probable', 'supported'],
@@ -457,6 +466,60 @@ if (apiStatuses.length === 0) {
 for (const status of apiStatuses) {
   if (!statusGroups.has(status) || !formatSource.includes(`  ${status}: { label:`)) {
     throw new Error(`the result page does not handle the API claim status: ${status}`);
+  }
+}
+
+const formatModule = ts.transpileModule(formatSource, {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const { claimStatus, joinReason, ruleTopic, withoutRuleCodes } = await import(
+  `data:text/javascript;base64,${Buffer.from(formatModule).toString('base64')}`
+);
+if (new Set(apiStatuses.map((status) => claimStatus(status).label)).size !== apiStatuses.length) {
+  throw new Error('two claim statuses share one label, so a reader cannot tell them apart');
+}
+const plainWordings = [
+  [
+    joinReason('near_duplicate: doc-a repeats text found in doc-b (containment 0.85, Jaccard 0.66).'),
+    'doc-a has nearly the same text as doc-b.',
+  ],
+  [
+    joinReason('some_later_kind: doc-a repeats text found in doc-b (containment 0.85, Jaccard 0.66).'),
+    'doc-a repeats text from doc-b.',
+  ],
+  [joinReason('same_publisher: doc-a, doc-b are linked by the publisher a.com.'), 'doc-a, doc-b are linked by the publisher a.com.'],
+  [withoutRuleCodes('counted under R3_CONTRADICTION'), 'counted under contradiction'],
+  [withoutRuleCodes('R3_ADDED_LATER: point capped at 0.50'), 'another rule: point capped at 0.50'],
+  [ruleTopic('contradiction'), 'Contradiction'],
+];
+for (const [shown, expected] of plainWordings) {
+  if (shown !== expected) throw new Error(`a reader would see "${shown}" instead of "${expected}"`);
+}
+const ruleCodes = [...new Set(scoringSource.match(/\bR3_[A-Z_]+/g) ?? [])];
+if (ruleCodes.length === 0 || ruleCodes.some((code) => withoutRuleCodes(`${code}: point capped`).includes('R3_'))) {
+  throw new Error('a rule code from scoring_v3.py reaches the reader');
+}
+const resultPageSources = Object.fromEntries(
+  ['GlanceSection', 'BriefingSection', 'ClaimCard', 'SourcesSection', 'UnmentionedSection'].map((name) => [
+    name,
+    readFileSync(join(root, `src/app/inspect/${name}.tsx`), 'utf8'),
+  ]),
+);
+const wordingChecks = [
+  ['SourcesSection', 'named(joinReason(reason))', true],
+  ['ClaimCard', 'withoutRuleCodes(chip.effect)', true],
+  ['ClaimCard', 'withoutRuleCodes(cap)', true],
+  ['ClaimCard', '{chip.label} <code', false],
+  ['ClaimCard', 'No passage supports the whole claim, but', true],
+  ['ClaimCard', 'Supports part of the claim, not counted as For', true],
+  ['GlanceSection', "countOf(glance.openQuestions, 'open question', 'open questions')", true],
+  ['BriefingSection', "countOf(questions.length, 'open question', 'open questions')", true],
+  ['GlanceSection', "countOf(glance.detailsListed, 'detail', 'details')", true],
+  ['UnmentionedSection', 'Not in this article: ', true],
+];
+for (const [name, fragment, wanted] of wordingChecks) {
+  if (resultPageSources[name].includes(fragment) !== wanted) {
+    throw new Error(`${name}.tsx ${wanted ? 'is missing' : 'still shows'}: ${fragment}`);
   }
 }
 

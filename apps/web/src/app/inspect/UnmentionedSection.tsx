@@ -31,9 +31,10 @@ function QuoteFigure({ item }: { item: UnmentionedDetail['quotes'][number] }) {
 function DetailList({ details, label }: { details: UnmentionedDetail[]; label: string }) {
   return (
     <ul className={styles.claimList} aria-label={label}>
-      {details.map(({ detail_id: id, source_note: note, quotes: [lead, ...others] }) => (
+      {details.map(({ detail_id: id, source_note: note, new_words: newWords, quotes: [lead, ...others] }) => (
         <li key={id} className={styles.claim}>
           <p className={styles.metaLabel}>{note}</p>
+          {newWords && newWords !== lead.quote ? <p className={styles.claimMeta}>Not in this article: “{newWords}”</p> : null}
           <QuoteFigure item={lead} />
           {others.length > 0 ? (
             <details>

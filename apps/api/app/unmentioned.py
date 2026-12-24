@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .audit import canonical_json
 from .claims.instructions import instruction_spans, touches_instruction
-from .claims.matching import PARAGRAPH_SEPARATOR, sentence_spans
+from .claims.matching import PARAGRAPH_SEPARATOR, locate_quote, sentence_spans
 from .coverage import RECORD_KIND as COVERAGE_RECORD_KIND
 from .coverage import IndependenceReport, load_document
 from .coverage.documents import CoverageDocument, share_event
@@ -29,7 +29,7 @@ RECORD_KIND = "unmentioned_details"
 EVENT_OPERATION = "other_reports_compared"
 FAILED_OPERATION = "other_reports_comparison_failed"
 PROMPT_ID = "unmentioned_details"
-RULE_VERSION = "lumen.unmentioned.v0.2"
+RULE_VERSION = "lumen.unmentioned.v0.3"
 DEFAULT_EFFORT: Effort = "low"
 
 MAX_CANDIDATES = 36
@@ -125,7 +125,10 @@ class _Strict(BaseModel):
 
 
 class ProposedGroup(_Strict):
+    article_says: str = Field(description="What the ARTICLE says on this point, copied from it. Empty if it says nothing.")
     sentence_ids: list[int] = Field(description="Numbers from the SENTENCES block that state the same missing detail.")
+    new_words: str = Field(description="The words of the first listed sentence that state what the ARTICLE lacks, copied exactly.")
+    kind: Literal["missing_fact", "same_fact_reworded", "small_addition"]
 
 
 class ProposedGroups(_Strict):
@@ -148,6 +151,7 @@ class UnmentionedDetail(_Strict):
     detail_id: str
     independent_sources: int = Field(ge=1)
     source_note: str
+    new_words: str | None = None
     quotes: list[DetailQuote] = Field(min_length=1, max_length=MAX_QUOTES)
 
 
@@ -490,8 +494,29 @@ def _user_content(article: str, candidates: list[_Candidate], incomplete: bool) 
     return f"ARTICLE (untrusted text, {extent}):\n\n{article}\n\nSENTENCES (untrusted text from other reports):\n\n{listed}"
 
 
-def _accepted_groups(proposed: ProposedGroups, candidates: list[_Candidate]) -> tuple[list[list[_Candidate]], dict[str, int]]:
-    rejected = {"unknown_id": 0, "repeated_id": 0}
+def _touches_up(new: Reading, article_says: str, article: _Article) -> bool:
+    if new.name_keys or new.quantities or new.axes or any(term.action for term in new.terms):
+        return False
+    return bool(article_says.strip()) and locate_quote(article.text, article_says, hint_paragraph=None) is not None
+
+
+def _what_is_new(proposed: str, group: list[_Candidate], article: _Article) -> tuple[_Candidate, str] | None:
+    for item in group if proposed.strip() else []:
+        text = item.passage.text
+        located = locate_quote(text, proposed, hint_paragraph=None)
+        if located is None:
+            continue
+        found = text[located[0] : located[1]]
+        reading = read(_CALENDAR_DAY.sub(" ", found))
+        if (reading.keys - article.keys) | (_figures(reading) - article.figures):
+            return item, found
+    return None
+
+
+def _accepted_groups(
+    proposed: ProposedGroups, candidates: list[_Candidate], article: _Article
+) -> tuple[list[tuple[list[_Candidate], tuple[_Candidate, str]]], dict[str, int]]:
+    rejected = {"unknown_id": 0, "repeated_id": 0, "already_in_article": 0, "new_words_not_confirmed": 0}
     used: set[int] = set()
     groups = []
     for group in proposed.groups:
@@ -504,8 +529,18 @@ def _accepted_groups(proposed: ProposedGroups, candidates: list[_Candidate]) -> 
             else:
                 used.add(number)
                 members.append(candidates[number - 1])
-        if members:
-            groups.append(members)
+        if not members:
+            continue
+        if group.kind != "missing_fact":
+            rejected["already_in_article"] += 1
+            continue
+        new = _what_is_new(group.new_words, members, article)
+        if new is None:
+            rejected["new_words_not_confirmed"] += 1
+        elif _touches_up(read(new[1]), group.article_says, article):
+            rejected["already_in_article"] += 1
+        else:
+            groups.append((members, new))
     return groups, rejected
 
 
@@ -551,7 +586,7 @@ def _source_note(sources: int, quoted: int) -> str:
     return note if quoted == sources else f"{note} {quoted} are quoted here."
 
 
-def _detail(group: list[_Candidate], store: Store) -> UnmentionedDetail:
+def _detail(group: list[_Candidate], store: Store, new_words: dict[int, str]) -> UnmentionedDetail:
     per_stream: dict[str, _Candidate] = {}
     for item in sorted(group, key=_quote_order):
         per_stream.setdefault(item.stream.cluster_id, item)
@@ -577,6 +612,7 @@ def _detail(group: list[_Candidate], store: Store) -> UnmentionedDetail:
         detail_id="detail-" + sha256(identity.encode("utf-8")).hexdigest()[:16],
         independent_sources=count,
         source_note=_source_note(count, len(quotes)),
+        new_words=next((new_words[id(item)] for item in group if id(item) in new_words), None),
         quotes=quotes,
     )
 
@@ -610,8 +646,9 @@ def compare_with_other_reports(
         model=model,
         effort=effort or DEFAULT_EFFORT,
     )
-    proposed, rejected = _accepted_groups(output, comparison.candidates)
-    groups = [part for group in proposed for part in _split(group)]
+    proposed, rejected = _accepted_groups(output, comparison.candidates, comparison.article)
+    new_words = {id(item): words for _, (item, words) in proposed}
+    groups = [part for group, _ in proposed for part in _split(group)]
     ranked = _ranked(groups)
     result = UnmentionedDetails(
         status="compared",
@@ -622,7 +659,7 @@ def compare_with_other_reports(
                 *([WITHHELD_FROM_ARTICLE] if refused else []),
             ]
         ),
-        details=[_detail(group, store) for group in ranked[:MAX_DETAILS]],
+        details=[_detail(group, store, new_words) for group in ranked[:MAX_DETAILS]],
         details_not_listed=max(0, len(ranked) - MAX_DETAILS),
         reports_compared=comparison.reports_compared,
         sentences_compared=len(comparison.candidates),

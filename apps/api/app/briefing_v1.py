@@ -270,6 +270,20 @@ def _numbered(numbers: list[int]) -> str:
     return f"Claims {', '.join(map(str, numbers[:-1]))} and {numbers[-1]}"
 
 
+def _undecided_question(claim: ScoredClaim) -> str:
+    if claim.supporting_quotes or claim.contradicting_quotes:
+        return "only reports that share an origin with this article speak to it directly. What does an independent source say?"
+    if claim.related_quotes:
+        return "the related passages found do not settle it. Where could it be checked?"
+    return "nothing compared so far supports or contradicts it. Where could it be checked?"
+
+
+def _limited_support_question(claim: ScoredClaim) -> str:
+    if claim.supporting_independent_streams == 1:
+        return "only one independent source supports it. Is there another that did its own reporting?"
+    return "the support found is limited. Which source addresses it most directly?"
+
+
 def unresolved_questions(claims: list[ScoredClaim]) -> list[str]:
     questions = []
     unchecked = [number for number, claim in enumerate(claims, start=1) if claim.status == "unchecked"]
@@ -285,9 +299,14 @@ def unresolved_questions(claims: list[ScoredClaim]) -> list[str]:
         elif claim.status == "contested":
             questions.append(f"{label}: an independent source has a passage that points both ways. What does it say in full?")
         elif claim.contradicting_independent_streams:
-            questions.append(f"{label}: independent sources contradict it and none supports it. Is there a primary record?")
+            none = "none supports all of it" if claim.partial_independent_streams else "none supports it"
+            questions.append(f"{label}: independent sources contradict it and {none}. Is there a primary record?")
+        elif claim.status == "partly_supported":
+            questions.append(f"{label}: other sources support only part of it. Does any source cover all of it?")
         elif claim.status == "unknown":
-            questions.append(f"{label}: nothing compared so far supports or contradicts it. Where could it be checked?")
+            questions.append(f"{label}: {_undecided_question(claim)}")
+        elif claim.status == "unresolved" and not flagged & {"anonymity", "missing_denominator", "checker_agreement"}:
+            questions.append(f"{label}: {_limited_support_question(claim)}")
         if "anonymity" in flagged:
             questions.append(f"{label}: the source is not named. Who is making this claim, and how would they know?")
         if "missing_denominator" in flagged:

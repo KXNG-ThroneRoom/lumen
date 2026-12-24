@@ -35,7 +35,7 @@ from app.evidence import (
 from app.evidence import check as check_module
 from app.evidence import claimreview as claimreview_module
 from app.evidence.claimreview import INDEX_ENV_VAR
-from app.evidence.deterministic_checker import read_stance
+from app.evidence.deterministic_checker import claim_parts, part_stated, read_stance
 from app.evidence.evaluation import GoldSet, evaluate, render_report, swapped
 from app.evidence.passages import quote_size_problem
 from app.evidence.types import EvidenceEdge, EvidenceRun, PriorFactCheckMatch
@@ -1311,3 +1311,99 @@ def test_repeated_runs_do_not_keep_opening_database_connections(store):
         check_evidence(subject, others, store, llm=answering(store=store))
 
     assert len(store._connections) <= 1 + check_module.SOURCES_AT_ONCE
+
+
+TWO_PARTS = "Police said the driver had shown signs of distress and posed a serious threat to public safety."
+FIRST_PART = "Police said the driver had shown signs of distress"
+SECOND_PART = "posed a serious threat to public safety"
+
+
+@pytest.mark.parametrize(
+    ("claim", "passage", "part"),
+    [
+        (TWO_PARTS, "The driver showed signs of distress at the depot, police said.", FIRST_PART),
+        (TWO_PARTS, "An officer said the driver was deemed a serious threat to public safety.", SECOND_PART),
+        (TWO_PARTS, "The driver did not pose a serious threat to public safety, police said.", None),
+        (TWO_PARTS, "The driver may have posed a serious threat to public safety.", None),
+        (TWO_PARTS, "Police denied that the driver posed a serious threat to public safety.", None),
+        (TWO_PARTS, "Did the driver pose a serious threat to public safety?", None),
+        (TWO_PARTS, "Public safety is a priority, police said.", None),
+        ("Tidewell attacked Brindle and seized the port.", "Tidewell attacked Brindle on Monday.", "Tidewell attacked Brindle"),
+        ("Tidewell attacked Brindle and seized the port.", "Brindle attacked Tidewell on Monday.", None),
+        ("Tidewell attacked Brindle and seized the port.", "Corven attacked Brindle after Tidewell left.", None),
+        ("Tidewell raised prices and cut 300 jobs.", "Tidewell cut 300 jobs in March.", "cut 300 jobs"),
+        ("Tidewell raised prices and cut 300 jobs.", "Tidewell cut 400 jobs in March.", None),
+        ("Tidewell raised prices and cut 300 jobs.", "Corven cut 300 jobs in March.", None),
+        ("The deal between Norvale and Arlen was signed.", "The deal between Norvale and Corven failed.", None),
+        ("The driver was a 40-year-old engineer.", "The 40-year-old later died.", None),
+    ],
+)
+def test_a_part_counts_only_if_the_passage_plainly_states_it(claim, passage, part):
+    assert part_stated(claim, passage) == part
+
+
+@pytest.mark.parametrize(
+    ("claim", "parts"),
+    [
+        (TWO_PARTS, [FIRST_PART, SECOND_PART]),
+        ("The minister said that taxes would fall and that schools would open.", ["The minister said that taxes would fall", "schools would open"]),
+        ("Rail and bus fares will rise and the depot will close.", ["Rail and bus fares will rise", "the depot will close"]),
+        ("Sales were between 5 and 6 million.", []),
+        ("The case was brought by Norvale and Arlen.", []),
+        ("The depot closed on Friday.", []),
+    ],
+)
+def test_a_claim_is_split_only_where_two_statements_meet(claim, parts):
+    assert claim_parts(claim) == parts
+
+
+@pytest.mark.parametrize("names", [("Tidewell", "Corven"), ("Hamas", "IDF"), ("Norvale", "Arlen")], ids="|".join)
+def test_parts_are_read_the_same_way_whoever_is_named(names):
+    first, second = names
+    claim = f"{first} raised prices and cut 300 jobs."
+    assert part_stated(claim, f"{first} cut 300 jobs in March.") == "cut 300 jobs"
+    assert part_stated(claim, f"{second} cut 300 jobs in March.") is None
+
+
+def test_passages_that_each_state_one_part_are_shown_as_partial_and_never_added_up(store):
+    subject, claim_id = subject_with(store, TWO_PARTS)
+    found = {
+        "The driver showed signs of distress at the depot, police said.": FIRST_PART,
+        "An officer said the driver was deemed a serious threat to public safety.": SECOND_PART,
+    }
+    documents = [add(store, f"{quote} Item {number} was noted.") for number, quote in enumerate(found)]
+    llm = FakeLLM(
+        lambda call: {"edges": [proposal(claim_id, quote, "insufficient") for quote in found if quote in call.user_content]}
+    )
+    run = check_evidence(subject, documents, store, llm=llm)
+    scored = score_real_claims(ExtractionRun.model_validate(store.list_records("extraction_run")[-1]), run, None)[0]
+
+    assert {item["quote"]: item["supported_part"] for item in scored.partial_quotes} == found
+    assert (scored.status, scored.partial_independent_streams, scored.partial_quotes_total) == ("partly_supported", 2, 2)
+    assert (scored.supporting_independent_streams, scored.confidence_band.point) == (0, 0.20)
+    assert scored.related_quotes == [] and scored.supporting_quotes == []
+
+
+def test_a_quote_cut_out_of_a_denial_is_not_partial_support(store):
+    subject, claim_id = subject_with(store, TWO_PARTS)
+    sentence = "Police denied that the driver posed a serious threat to public safety."
+    llm = answering(proposal(claim_id, "the driver posed a serious threat to public safety", "insufficient"))
+    run = check_evidence(subject, [add(store, f"{sentence} The depot reopened.")], store, llm=llm)
+    assert [edge.supported_part for edge in edges_of(run)] == [None]
+
+
+def test_a_claim_with_few_close_sentences_is_offered_more_of_the_document(store):
+    claim = "People who already own the lanterns must hand them in by January."
+    remote = "It is not thought that using previously bought lanterns has been made illegal."
+    subject, _ = subject_with(store, claim)
+    llm = answering()
+    check_evidence(subject, [add(store, f"People in Marlow queued for lanterns. {remote} Gulls circled the pier.")], store, llm=llm)
+    offered = llm.calls[0].user_content
+    assert remote in offered and "Gulls circled" not in offered
+
+
+def test_a_document_with_nothing_close_is_still_not_sent_to_the_model(store):
+    subject, _ = subject_with(store)
+    llm = answering()
+    check_evidence(subject, [add(store, "The harbor was calm. Gulls circled the pier.")], store, llm=llm)
+    assert llm.calls == []

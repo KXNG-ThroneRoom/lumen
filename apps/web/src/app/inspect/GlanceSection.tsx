@@ -21,18 +21,18 @@ function differText(glance: Glance): string {
 }
 
 function openText(glance: Glance): string {
+  if (glance.openQuestions > 0) return `${countOf(glance.openQuestions, 'open question', 'open questions')}.`;
+  if (glance.nothingOpen) return 'No claim is left open by the reports compared. New reports can change that.';
   const parts = glance.openByStatus.map(({ status, count }) => `${count} ${claimStatus(status).label.toLowerCase()}`);
   if (glance.notCheckable > 0) parts.push(`${glance.notCheckable} not checkable`);
-  if (glance.nothingOpen) return 'No claim is left open by the reports compared. New reports can change that.';
-  if (glance.openByStatus.length === 0 && glance.openQuestions > 0) parts.push(countOf(glance.openQuestions, 'question', 'questions'));
   return `${parts.join(', ')}.`;
 }
 
-function addedText(found: UnmentionedDetails): string {
+function addedText(found: UnmentionedDetails, glance: Glance): string {
   if (found.status !== 'compared') return 'Not compared with other reports.';
-  const count = found.details.length + found.details_not_listed;
-  if (count === 0) return 'No extra detail was picked out from other reports.';
-  return `${countOf(count, 'detail', 'details')} not found here.`;
+  if (glance.detailsListed === 0) return 'No extra detail was picked out from other reports.';
+  const more = glance.detailsNotListed > 0 ? ` ${glance.detailsNotListed} more did not fit the list.` : '';
+  return `${countOf(glance.detailsListed, 'detail', 'details')} not found here.${more}`;
 }
 
 function historyText(context: BackgroundContext): string {
@@ -119,7 +119,7 @@ export function GlanceSection({ briefing }: { briefing: DocumentBriefing }) {
         ) : null}
         {found ? (
           <Row target="unmentioned-heading" title="What others add">
-            {addedText(found)}
+            {addedText(found, glance)}
           </Row>
         ) : null}
         {glance.claims > 0 ? (

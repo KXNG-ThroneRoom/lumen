@@ -114,12 +114,60 @@ export function formatCost(costs: Array<number | null>): string {
   return 'less than $0.0001';
 }
 
+const JOIN_REASONS: Record<string, string> = {
+  exact_copy: 'has the same text as',
+  near_duplicate: 'has nearly the same text as',
+  trimmed_reprint: 'reprints a shorter version of',
+  shared_narration: 'repeats passages word for word from',
+};
+
+const COPIED_TEXT = /^([a-z_]+): (.+) repeats text found in (.+) \(containment [\d.]+, Jaccard [\d.]+\)\.$/;
+
+export function joinReason(reason: string): string {
+  const copied = COPIED_TEXT.exec(reason);
+  if (copied) return `${copied[2]} ${JOIN_REASONS[copied[1]] ?? 'repeats text from'} ${copied[3]}.`;
+  return reason.replace(/^[a-z]+(?:_[a-z]+)+: /, '');
+}
+
+const RULE_TOPICS: Record<string, string> = {
+  primary_evidence: 'Primary documents',
+  independent_streams: 'Independent sources',
+  anonymity: 'Named or unnamed source',
+  attribution: 'Who is credited',
+  contradiction: 'Contradiction',
+  missing_denominator: 'Comparison base',
+  checker_agreement: 'Agreement between checkers',
+  verifiability: 'Can it be checked',
+};
+
+const RULE_NAMES: Record<string, string> = {
+  R3_PRIMARY_SUPPORT: 'primary document',
+  R3_INDEPENDENT_STREAMS: 'independent sources',
+  R3_PARTIAL_SUPPORT: 'partial support',
+  R3_CONTRADICTION: 'contradiction',
+  R3_CONFLICTING_EVIDENCE: 'passages that point both ways',
+  R3_ANONYMOUS_CAP: 'unnamed source',
+  R3_MISSING_DENOMINATOR_CAP: 'missing comparison base',
+  R3_CHECKER_DISAGREEMENT: 'checker disagreement',
+  R3_INSUFFICIENT_EVIDENCE: 'too little evidence',
+};
+
+export function withoutRuleCodes(text: string): string {
+  return text.replace(/\bR3_[A-Z_]+\b/g, (code) => RULE_NAMES[code] ?? 'another rule');
+}
+
+export function ruleTopic(dimension: string): string {
+  return RULE_TOPICS[dimension] ?? humanize(dimension);
+}
+
 export type Tone = 'good' | 'middle' | 'bad' | 'plain';
 
 const STATUS_TEXT: Record<string, { label: string; tone: Tone }> = {
   unchecked: { label: 'Not checked yet', tone: 'plain' },
   unknown: { label: 'Not enough evidence', tone: 'plain' },
+  partly_supported: { label: 'Only part supported', tone: 'middle' },
   unresolved: { label: 'Unresolved', tone: 'middle' },
+  contradicted: { label: 'Sources contradict it', tone: 'middle' },
   contested: { label: 'Contested', tone: 'middle' },
   plausible: { label: 'Some support', tone: 'plain' },
   probable: { label: 'Good support', tone: 'good' },

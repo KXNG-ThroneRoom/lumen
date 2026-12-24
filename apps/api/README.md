@@ -132,8 +132,8 @@ curl -X POST http://127.0.0.1:8000/ingest/screenshot \
 ```bash
 curl -X POST http://127.0.0.1:8000/challenges \
   -H 'content-type: application/json' \
-  -d '{"target_kind": "rule_version", "target_id": "lumen.rules.v0.3", "quoted_text": "<rule text>",
-       "failure_mode": "<what goes wrong>", "evidence_submitted": "<why>", "rule_version_referenced": "lumen.rules.v0.3",
+  -d '{"target_kind": "rule_version", "target_id": "lumen.rules.v0.4", "quoted_text": "<rule text>",
+       "failure_mode": "<what goes wrong>", "evidence_submitted": "<why>", "rule_version_referenced": "lumen.rules.v0.4",
        "proposed_correction": "<what should change>", "severity": "medium", "reproducible": true}'
 ```
 

@@ -81,6 +81,10 @@ def offered(call) -> dict[str, int]:
     return {text: int(number) for number, text in LISTED.findall(block)}
 
 
+def group(numbers: list[int], new_words: str, kind: str = "missing_fact", article_says: str = "") -> dict:
+    return {"article_says": article_says, "sentence_ids": numbers, "new_words": new_words, "kind": kind}
+
+
 def picking(*groups: tuple[str, ...], extra: tuple[int, ...] = (), store: Store | None = None) -> FakeLLM:
     def respond(call):
         if call.prompt.prompt_id == "claim_extraction":
@@ -93,13 +97,13 @@ def picking(*groups: tuple[str, ...], extra: tuple[int, ...] = (), store: Store 
         if call.prompt.prompt_id != "unmentioned_details":
             return {"edges": []}
         numbers = offered(call)
-        return {"groups": [{"sentence_ids": [*(numbers[text] for text in group), *extra]} for group in groups]}
+        return {"groups": [group([*(numbers[text] for text in texts), *extra], texts[-1]) for texts in groups]}
 
     return FakeLLM(respond, store=store)
 
 
 def everything(call):
-    return {"groups": [{"sentence_ids": [number]} for number in offered(call).values()]}
+    return {"groups": [group([number], text) for text, number in offered(call).items()]}
 
 
 def compare(store: Store, llm, *texts: str, subject: str = SUBJECT, **details):
@@ -280,19 +284,19 @@ def test_instructions_in_the_article_are_not_sent_to_the_model(store):
 def test_unknown_and_repeated_ids_are_rejected(store):
     run = compare(store, picking((CRACKS,), (CRACKS, OLD), extra=(0, -1, 999)), LOCAL, RIVAL)
     assert quotes(run) == [[CRACKS], [OLD]] or quotes(run) == [[OLD], [CRACKS]]
-    assert run.rejected_ids == {"unknown_id": 6, "repeated_id": 1}
+    assert run.rejected_ids == {"unknown_id": 6, "repeated_id": 1, "already_in_article": 0, "new_words_not_confirmed": 0}
     (event,) = [item for item in store.events() if item.operation == "other_reports_compared"]
     assert event.metadata["rejected_ids"] == run.rejected_ids
 
 
 def test_only_unknown_ids_list_nothing(store):
-    run = compare(store, FakeLLM([{"groups": [{"sentence_ids": [500]}, {"sentence_ids": []}]}]), LOCAL, RIVAL)
+    run = compare(store, FakeLLM([{"groups": [group([500], CRACKS), group([], CRACKS)]}]), LOCAL, RIVAL)
     assert run.result.details == [] and run.result.summary == NOTHING_FOUND
 
 
 def test_model_text_cannot_enter_the_result(store):
     with pytest.raises(LLMError) as refused:
-        compare(store, FakeLLM([{"groups": [{"sentence_ids": [1], "note": "The outlet hid this."}]}]), LOCAL, RIVAL)
+        compare(store, FakeLLM([{"groups": [{**group([1], CRACKS), "note": "The outlet hid this."}]}]), LOCAL, RIVAL)
     assert refused.value.code == "invalid_output"
 
 
@@ -594,12 +598,53 @@ def test_more_sources_than_quotes_is_stated_and_silent_reports_are_not_counted(s
         "Anglers left Salt Point early as Tidewell Lines buses crossed Brindle toward Marlow.",
     ]
     silent = f"{SUBJECT.split(chr(10))[2]} Tidewell Lines serves Brindle, Marlow and Salt Point."
-    llm = FakeLLM(lambda call: {"groups": [{"sentence_ids": [offered(call)[text] for text in sayings]}]})
+    llm = FakeLLM(lambda call: {"groups": [group([offered(call)[text] for text in sayings], sayings[0])]})
     run = compare(store, llm, *(f"{first}\n\n{second}" for first, second in zip(openings, sayings, strict=True)), silent)
     (detail,) = run.result.details
     assert (detail.independent_sources, len(detail.quotes)) == (4, 3)
     assert detail.source_note == "Reported by 4 independent sources. 3 are quoted here."
     assert run.result.reports_compared == len({item[0] for item in run.offered}) == 4
+
+
+def answered(store: Store, text: str, new_words: str, kind: str = "missing_fact", article_says: str = ""):
+    llm = FakeLLM(lambda call: {"groups": [group([offered(call)[text]], new_words, kind, article_says)]})
+    return compare(store, llm, LOCAL, f"{RIVAL} {REPAIR}")
+
+
+REPAIR = "Corven Works fitted temporary steel braces along the lower gangway at Salt Point."
+SAID = "the terminal would stay shut until engineers finish their checks"
+
+
+@pytest.mark.parametrize("kind", ["same_fact_reworded", "small_addition"])
+def test_a_sentence_the_model_finds_in_the_article_is_not_listed(store, kind):
+    run = answered(store, CRACKS, "cracks in two support beams", kind, SAID)
+    assert run.result.details == [] and run.rejected_ids["already_in_article"] == 1
+
+
+def test_a_detail_says_which_words_are_new(store):
+    (detail,) = answered(store, CRACKS, "found cracks in two support beams").result.details
+    assert detail.new_words == "found cracks in two support beams"
+    assert detail.new_words in detail.quotes[0].quote
+
+
+@pytest.mark.parametrize("words", ["", "a gas leak under the pier", "the Salt Point terminal", "Friday"])
+def test_new_words_must_be_in_the_sentence_and_not_in_the_article(store, words):
+    run = answered(store, CRACKS, words)
+    assert run.result.details == [] and run.rejected_ids["new_words_not_confirmed"] == 1
+
+
+def test_a_calendar_date_alone_is_not_a_new_detail(store):
+    dated = "Inspectors walked the Salt Point pier on 14 March 2026 with staff from Corven Works."
+    llm = FakeLLM(lambda call: {"groups": [group([offered(call)[dated]], "14 March 2026")]})
+    run = compare(store, llm, LOCAL, f"{RIVAL} {dated}")
+    assert run.result.details == [] and run.rejected_ids["new_words_not_confirmed"] == 1
+
+
+def test_a_descriptive_touch_on_a_reported_point_is_not_a_missing_fact(store):
+    touch = answered(store, REPAIR, "temporary steel braces", article_says=SAID)
+    assert touch.result.details == [] and touch.rejected_ids["already_in_article"] == 1
+    assert answered(store, REPAIR, "temporary steel braces").result.details != []
+    assert answered(store, REPAIR, "fitted temporary steel braces", article_says=SAID).result.details != []
 
 
 def test_older_rule_versions_of_this_comparison_can_be_challenged(store):

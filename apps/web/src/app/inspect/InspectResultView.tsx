@@ -203,6 +203,7 @@ export function InspectResultView({
           ...claim.contradicting_quotes,
           ...claim.conflicting_quotes,
           ...(claim.disputed_quotes ?? []),
+          ...(claim.partial_quotes ?? []),
           ...(claim.related_quotes ?? []),
         ]) {
           wanted.add(item.document_id);

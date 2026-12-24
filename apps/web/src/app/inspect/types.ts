@@ -259,7 +259,9 @@ export type AnalyzeOptions = {
 export type ClaimStatus =
   | 'unchecked'
   | 'unknown'
+  | 'partly_supported'
   | 'unresolved'
+  | 'contradicted'
   | 'contested'
   | 'plausible'
   | 'probable'
@@ -283,6 +285,7 @@ export type EvidenceQuote = {
   same_stream_as_article: boolean | null;
   checkers_disagree: boolean;
   disagreement_note: string | null;
+  supported_part?: string | null;
 };
 
 export type PriorCheck = {
@@ -310,11 +313,14 @@ export type ScoredClaim = {
   supporting_independent_streams: number;
   contradicting_independent_streams: number;
   conflicting_independent_streams: number;
+  partial_independent_streams?: number;
   prior_checks: PriorCheck[];
   supporting_quotes: EvidenceQuote[];
   contradicting_quotes: EvidenceQuote[];
   conflicting_quotes: EvidenceQuote[];
   disputed_quotes?: EvidenceQuote[];
+  partial_quotes?: EvidenceQuote[];
+  partial_quotes_total?: number;
   related_quotes?: EvidenceQuote[];
   related_quotes_total?: number;
   skipped_passages?: Array<{ evidence_document_id: string; passage_start: number; passage_end: number; reason: string }>;
@@ -329,6 +335,7 @@ export type UnmentionedDetail = {
   detail_id: string;
   independent_sources: number;
   source_note: string;
+  new_words?: string | null;
   quotes: Array<{
     document_id: string;
     outlet: string;

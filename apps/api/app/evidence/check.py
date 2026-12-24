@@ -21,13 +21,14 @@ from ..llm.prompts import load_prompt
 from ..llm.types import Effort, LLMCallRecord, LLMClient, PromptSpec
 from ..storage import StorageError, Store, StoredDocument
 from .claimreview import ClaimReviewError, configured_claimreview_records, find_prior_checks
-from .deterministic_checker import OPPOSITES, RuleReading, compare_readings, read_stance, reconcile_checkers
+from .deterministic_checker import OPPOSITES, RuleReading, compare_readings, part_stated, read_stance, reconcile_checkers
 from .language import Reading, read
 from .passages import (
     MAX_QUOTE_WORDS,
     PASSAGES_PER_CLAIM,
     Passage,
     closest_passages,
+    passages_to_offer,
     quote_size_problem,
     relevant_passages,
     split_passages,
@@ -221,6 +222,7 @@ def _edge(
     second_stance: EvidenceStance | None = None,
     llm_call_id: str | None = None,
     disagreement: tuple[bool, str | None] = (False, None),
+    supported_part: str | None = None,
 ) -> EvidenceEdge:
     disagree, note = disagreement
     identity = canonical_json([claim_id, source.document_id, *span, stance.value, method])
@@ -241,12 +243,22 @@ def _edge(
         disagreement_note=note,
         rationale=_shortened(rationale, MAX_RATIONALE_CHARS),
         llm_call_id=llm_call_id,
+        supported_part=supported_part,
     )
+
+
+def _part_stated(claim_text: str, quote: str, sentence: str, stance: EvidenceStance, disagree: bool) -> str | None:
+    if stance is not EvidenceStance.INSUFFICIENT or disagree:
+        return None
+    part = part_stated(claim_text, quote)
+    return part if part == part_stated(claim_text, sentence) else None
 
 
 def _rule_edge(item: _ClaimText, source: _Source, passage: Passage, result: RuleReading) -> EvidenceEdge:
     span = passage.start, passage.end
-    return _edge(item.claim.claim_id, source, span, result.stance, "deterministic_rule", f"Fixed rules: {result.reason}.")
+    part = _part_stated(item.claim.text, passage.text, passage.text, result.stance, False)
+    reason = f"Fixed rules: {result.reason}."
+    return _edge(item.claim.claim_id, source, span, result.stance, "deterministic_rule", reason, supported_part=part)
 
 
 def _decided_edges(item: _ClaimText, source: _Source) -> list[tuple[EvidenceEdge, bool]]:
@@ -347,7 +359,9 @@ def _accept_proposals(
         wording = next((item.rationale for item in items if item.stance is stance), "")
         if not wording and stance is EvidenceStance.CONFLICTING:
             wording = "The model labeled this passage both as support and as a contradiction."
-        second = read_stance(claims[claim_id].text, _full_sentence(source.text, span))
+        claim_text, sentence = claims[claim_id].text, _full_sentence(source.text, span)
+        second = read_stance(claim_text, sentence)
+        disagreement = reconcile_checkers(stance, second.stance, second.unresolved_conflict)
         edges.append(
             _edge(
                 claim_id,
@@ -358,7 +372,8 @@ def _accept_proposals(
                 _neutral_rationale(wording, stance),
                 second.stance,
                 call_id,
-                reconcile_checkers(stance, second.stance, second.unresolved_conflict),
+                disagreement,
+                _part_stated(claim_text, source.text[span[0] : span[1]], sentence, stance, disagreement[0]),
             )
         )
     return edges, rejected
@@ -383,7 +398,8 @@ def _model_edges(
     edges: list[EvidenceEdge] = []
     rejected: list[RejectedEvidenceEdge] = []
     calls: list[LLMCallRecord] = []
-    selected = [(item, found) for item in claims if (found := closest_passages(item.reading, source.passages))]
+    related = any(closest_passages(item.reading, source.passages, 1) for item in claims)
+    selected = [(item, found) for item in claims if related and (found := passages_to_offer(item.reading, source.passages))]
     for start in range(0, len(selected), CLAIMS_PER_CALL):
         batch = selected[start : start + CLAIMS_PER_CALL]
         passages = sorted({passage.start: passage for _, found in batch for passage in found}.values(), key=lambda item: item.start)

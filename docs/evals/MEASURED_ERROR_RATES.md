@@ -140,7 +140,7 @@ This is one reader's judgment, not a measured faithfulness rate.
 
 ## Evidence stance: fixed rules only
 
-Run `20261224T141139173081Z`, rule version `lumen.evidence.v0.4`. All 50 cases were planned, attempted and completed. No model or network call was made.
+Run `20261224T141139173081Z`, rule version `lumen.evidence.v0.4`. All 50 cases were planned, attempted and completed. No model or network call was made. Run `20261224T154507555743Z` under `lumen.evidence.v0.5` gave the same table and the same misses. The set has no labels for support of only part of a claim, so that step is not measured.
 
 | Expected stance | Cases | Predicted | Correct | Precision | Recall |
 | --- | --- | --- | --- | --- | --- |

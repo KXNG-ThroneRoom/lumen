@@ -15,6 +15,7 @@ MIN_QUOTE_WORDS = 2
 MIN_QUOTE_CHARS = 12
 MAX_PASSAGE_CHARS = 2000
 PASSAGES_PER_CLAIM = 3
+PASSAGES_WHEN_FEW_ARE_CLOSE = 16
 MIN_PASSAGE_SCORE = 2
 NAME_WEIGHT = 2
 
@@ -61,11 +62,18 @@ def _score(claim: Reading, passage: Reading) -> int:
     return NAME_WEIGHT * len(named) + len(shared - named) + len(axes) + len(figures) + len(measures)
 
 
-def relevant_passages(claim: Reading, passages: list[Passage]) -> list[Passage]:
-    scored = [(score, item) for item in passages if (score := _score(claim, item.reading)) >= MIN_PASSAGE_SCORE]
+def relevant_passages(claim: Reading, passages: list[Passage], least: int = MIN_PASSAGE_SCORE) -> list[Passage]:
+    scored = [(score, item) for item in passages if (score := _score(claim, item.reading)) >= least]
     scored.sort(key=lambda entry: (-entry[0], entry[1].start))
     return [item for _, item in scored]
 
 
 def closest_passages(claim: Reading, passages: list[Passage], limit: int = PASSAGES_PER_CLAIM) -> list[Passage]:
     return relevant_passages(claim, passages)[:limit]
+
+
+def passages_to_offer(claim: Reading, passages: list[Passage]) -> list[Passage]:
+    close = closest_passages(claim, passages)
+    if len(close) == PASSAGES_PER_CLAIM:
+        return close
+    return relevant_passages(claim, passages, least=1)[:PASSAGES_WHEN_FEW_ARE_CLOSE]
