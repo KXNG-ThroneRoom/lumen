@@ -322,6 +322,8 @@ def scripted(*claims: str, store: Store | None = None) -> FakeLLM:
     def respond(call):
         if call.prompt.prompt_id == "claim_extraction":
             return proposals(*claims)
+        if call.prompt.prompt_id == "unmentioned_details":
+            return {"groups": []}
         claim_id = re.search(r"claim_id: (\S+)", call.user_content).group(1)
         quotes = [(WIRE_SENTENCE, "supported")] if WIRE_SENTENCE in call.user_content else []
         return {
@@ -518,7 +520,7 @@ def test_analyze_and_briefing_routes_end_to_end(store, client):
     assert len(store.list_records("briefing_v1", subject_id=subject)) == 1
     generated = [item for item in store.events(subject_id=subject) if item.operation == "briefing_generated"]
     assert [item["kind"] for item in generated[0].metadata["record_refs"]] == [
-        "briefing_v1", "extraction_run", "coverage_report", "evidence_run",
+        "briefing_v1", "extraction_run", "coverage_report", "evidence_run", "unmentioned_details",
     ]
     assert store.verify_ledger().valid
     for document_id in (subject, *related):

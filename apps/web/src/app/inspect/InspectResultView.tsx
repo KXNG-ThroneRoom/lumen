@@ -22,6 +22,7 @@ import { FramingPanel } from './FramingPanel';
 import { ProvenancePanel } from './ProvenancePanel';
 import { MissingWords, ReadWords } from './ReadWords';
 import { SourcesSection } from './SourcesSection';
+import { UnmentionedSection } from './UnmentionedSection';
 import type {
   AnalysisState,
   AnalyzeOptions,
@@ -308,6 +309,7 @@ export function InspectResultView({
         </ErrorCallout>
       ) : null}
 
+      {briefing?.unmentioned_details && !running ? <UnmentionedSection found={briefing.unmentioned_details} /> : null}
       {briefing ? (
         <BriefingSection briefing={briefing} run={run} related={related} inProgress={running} onChallenge={challenge} />
       ) : null}

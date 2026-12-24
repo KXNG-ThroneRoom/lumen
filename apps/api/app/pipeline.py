@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor, wait
 from functools import cache, partial
+from threading import Lock
 from typing import Any
 
 import httpx
@@ -19,6 +21,7 @@ from .evidence import (
     EvidenceError,
     EvidenceRun,
     check_evidence,
+    keep_evidence_current,
     latest_coverage_report,
 )
 from .evidence.check import DEFAULT_EFFORT, PROMPT_ID
@@ -30,8 +33,19 @@ from .llm.prompts import load_prompt
 from .llm.types import Effort, LLMClient, LLMError
 from .screenshots import shows_only_a_headline
 from .storage import Store, StoredDocument
+from .unmentioned import (
+    UnmentionedRun,
+    compare_with_other_reports,
+    has_other_reports,
+    keep_run,
+    prepare_comparison,
+    record_failed_comparison,
+    recorded_run,
+)
 
 OpenModel = Callable[[], LLMClient]
+MAX_COMPARISONS_AT_ONCE = 8
+_comparison_pool = ThreadPoolExecutor(max_workers=MAX_COMPARISONS_AT_ONCE, thread_name_prefix="lumen-comparison")
 
 
 class AnalysisError(Exception):
@@ -213,6 +227,73 @@ def _evidence_stage(
         raise _model_failure(store, document.document_id, "evidence_check_failed", "evidence", payload, exc) from exc
 
 
+def _opened_once(source: OpenModel) -> OpenModel:
+    lock, opened = Lock(), cache(source)
+
+    def open_model() -> LLMClient:
+        with lock:
+            return opened()
+
+    return open_model
+
+
+def _comparison_stage(
+    document_id: str,
+    store: Store,
+    report: IndependenceReport,
+    open_model: OpenModel,
+    default_model: str | None,
+    model: str | None,
+    effort: Effort | None,
+) -> UnmentionedRun:
+    def recorded(name: str | None, any_model: bool = False) -> UnmentionedRun | None:
+        run = recorded_run(store, document_id, report, name, effort, any_model)
+        return None if run is None else keep_run(store, run)
+
+    found = recorded(model or default_model)
+    if found is not None:
+        return found
+    comparison = prepare_comparison(document_id, report, store)
+    if comparison.reason is not None:
+        return compare_with_other_reports(comparison, store, None)
+    try:
+        llm = open_model()
+    except Exception:
+        found = recorded(None, any_model=True) if model is None else None
+        return found or record_failed_comparison(
+            store, document_id, report.report_id, "model_unavailable", model=model or default_model, effort=effort
+        )
+    served_by_default = getattr(llm, "default_model", None)
+    if model is None and served_by_default != default_model:
+        found = recorded(served_by_default)
+        if found is not None:
+            return found
+    try:
+        return compare_with_other_reports(comparison, store, llm, model=model, effort=effort)
+    except LLMError as exc:
+        found = recorded(None, any_model=True) if model is None and exc.code == "no_credentials" else None
+        return found or record_failed_comparison(
+            store, document_id, report.report_id, exc.code, model=model or served_by_default, effort=effort
+        )
+
+
+def _safe_comparison_stage(
+    document_id: str,
+    store: Store,
+    report: IndependenceReport,
+    open_model: OpenModel,
+    default_model: str | None,
+    model: str | None,
+    effort: Effort | None,
+) -> UnmentionedRun:
+    try:
+        return _comparison_stage(document_id, store, report, open_model, default_model, model, effort)
+    except Exception:
+        return record_failed_comparison(
+            store, document_id, report.report_id, "unexpected_error", model=model or default_model, effort=effort
+        )
+
+
 def analyze_document(
     document_id: str,
     store: Store,
@@ -235,7 +316,7 @@ def analyze_document(
         raise AnalysisError("not_found", "document", "No such document.")
     default_model = configured_model() if llm is None else getattr(llm, "default_model", None)
     source = llm_factory if llm is None else lambda: llm
-    open_model = None if deterministic_only or source is None else cache(source)
+    open_model = None if deterministic_only or source is None else _opened_once(source)
     claims = _claims_stage(document, store, open_model, model, effort)
     report = _coverage_stage(
         document_id,
@@ -248,12 +329,24 @@ def analyze_document(
         fetch_transport,
         fetch_resolver,
     )
-    evidence = _evidence_stage(document, store, claims, report, open_model, default_model, model, effort)
+    comparing = None
+    if open_model is not None and report is not None and has_other_reports(document_id, report):
+        comparing = _comparison_pool.submit(
+            _safe_comparison_stage, document_id, store, report, open_model, default_model, model, effort
+        )
+    try:
+        evidence = _evidence_stage(document, store, claims, report, open_model, default_model, model, effort)
+    finally:
+        if comparing is not None:
+            wait([comparing])
+    keep_evidence_current(store, evidence)
+    compared = comparing.result() if comparing is not None else None
     return build_document_briefing(
         document_id,
         store,
         claims_run_id=claims.run_id,
         evidence_run_id=evidence.run_id,
         coverage_report_id=report.report_id if report else None,
+        unmentioned_run_id=compared.run_id if compared else None,
         persist=True,
     )

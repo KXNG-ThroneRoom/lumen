@@ -650,6 +650,49 @@ def _has_event(store: Store, run: EvidenceRun) -> bool:
     )
 
 
+def current_evidence_run(store: Store, document_id: str, claims_run_id: str) -> EvidenceRun | None:
+    stored = [item for item in store.list_records(RECORD_KIND, subject_id=document_id) if item["claims_run_id"] == claims_run_id]
+    if not stored:
+        return None
+    report_id = stored[-1]["coverage_report_id"]
+    return _current_for_report(store, document_id, [item for item in stored if item["coverage_report_id"] == report_id])
+
+
+def _current_for_report(store: Store, document_id: str, stored: list[dict[str, Any]]) -> EvidenceRun:
+    runs = {item["run_id"]: item for item in stored}
+    for event in reversed(store.events(subject_id=document_id)):
+        if event.operation == EVENT_OPERATION and event.metadata.get("run_id") in runs:
+            return EvidenceRun.model_validate(runs[event.metadata["run_id"]])
+    return EvidenceRun.model_validate(stored[-1])
+
+
+def keep_evidence_current(store: Store, run: EvidenceRun) -> None:
+    with _persist_lock:
+        stored = [
+            item
+            for item in store.list_records(RECORD_KIND, subject_id=run.subject_document_id)
+            if (item["claims_run_id"], item["coverage_report_id"]) == (run.claims_run_id, run.coverage_report_id)
+        ]
+        if _current_for_report(store, run.subject_document_id, stored).run_id == run.run_id:
+            return
+        store.append_event(
+            operation=EVENT_OPERATION,
+            reason="Reused a stored evidence run for the same claims and reports, which makes it the current one.",
+            input_payload={"claims_run_id": run.claims_run_id, "coverage_report_id": run.coverage_report_id},
+            output_payload={"run_id": run.run_id},
+            subject_id=run.subject_document_id,
+            metadata={
+                "run_id": run.run_id,
+                "method": run.method,
+                "evidence_rule_version": run.rule_version,
+                "reused": True,
+                "record_refs": [store.record_ref(RECORD_KIND, run.run_id)],
+            },
+            model_version=run.model or "none",
+            prompt_hash=run.llm_calls[0].prompt_sha256 if run.llm_calls else "none",
+        )
+
+
 def _append_event(
     store: Store, run: EvidenceRun, claims: ExtractionRun, sources: list[_Source], prompt: PromptSpec | None
 ) -> None:

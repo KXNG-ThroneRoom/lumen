@@ -50,6 +50,7 @@ The `/inspect` page has one main flow. Add an article link, pasted text or a scr
 | Part of the page | What it shows | API routes |
 | --- | --- | --- |
 | Input | Article link, pasted text, or a PNG, JPEG or WebP image up to 7 MB | `POST /ingest/url`, `/ingest/text`, `/ingest/screenshot` |
+| In other reports, not found here | Up to six details from other reports, with exact quotes, links and the number of independent sources. Two are open, the rest unfold | `POST /documents/{id}/analyze`, `GET /documents/{id}/briefing` |
 | Claims and evidence | Each claim with its exact quote, status, confidence band, passages for and against, reasons, what would change it, rule IDs and limits | `POST /documents/{id}/analyze`, `GET /documents/{id}/briefing` |
 | Independent sources | Articles grouped by origin, the wire services they credit, the words sent out in each search, and a form to compare more links or text | `GET /documents/{id}/coverage` |
 | What Lumen did | The recorded steps and the ledger check | `GET /documents/{id}`, `GET /ledger/verify` |

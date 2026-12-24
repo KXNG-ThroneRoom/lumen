@@ -86,13 +86,28 @@ Related references:
 - **The primary-document label can be wrong.** Pasted text that looks like a court filing earns the extra points.
 - **Unnamed sources and missing comparison bases come from English word rules,** so a cap can be missed or applied wrongly.
 - **"Not present in other streams" can be wrong.** It is decided by shared words, so a paraphrase can be missed. A stream about a different event also counts as not mentioning the claim.
-- **An omission signal says nothing about motive,** and it works one way: the briefing does not list what others report and this article leaves out.
+- **An omission signal says nothing about motive.** It covers this article's claims that others do not mention. The reverse is described in the next section.
 - **Emphasis is approximate.** "Headline" is the stored title and "lede" is the first paragraph of the extracted text.
 - **Reading a briefing leaves no trace.** Only `POST /documents/{id}/analyze` stores a briefing and records it in the ledger. A briefing read after a stage changes, but before the next analysis, is not on the record.
 - **A cautious second checker can hold back real support.** If the fixed-rule checker wrongly reads a supporting passage as contradicting, that stream earns no points. The band's upper end still allows for it, and both readings are shown.
 - **Claims about the future show no band,** even when the checkers disagree about a passage. The disagreement is stated in words.
 - **The coverage grid needs every stored text.** If one is missing or damaged, the briefing is returned without the grid and says so.
 - **Without a working model provider, an analysis can reuse a run made by a different model.** This happens only if you did not name a model. The briefing says which model was used.
+
+### Details in other reports that this article does not mention (`unmentioned_details` in the briefing)
+
+- **It says nothing about why a detail is missing.** An article can leave things out for space, timing or focus, and another report may have been published later.
+- **A listed detail may be in the article after all.** Fixed rules and a model look for it, but both can miss a paraphrase. Check the article before relying on the list.
+- **A sentence can mix old and new.** The whole sentence is quoted, so part of it may repeat what the article says. Lumen does not mark which part is new.
+- **The details are not checked.** They are other outlets' own words, which can be wrong or one-sided. They affect no status or band.
+- **It is not a full list.** At most 36 sentences are compared, 12 per independent source, and at most six details are shown. Sentences over 50 words or 360 characters, questions, quoted speech that does not name its speaker, and opening sentences that retell the event are skipped. A detail found only there is missed.
+- **Reports that do not clearly share names or wording with the article are skipped,** even if you added them yourself.
+- **"Independent sources" can be too low or too high.** Nearly identical sentences count once, and sentences that share no new word are not counted together. Outlets that each report the same company or government statement count separately, as do outlets that rely on one unnamed origin.
+- **Long articles are shown to the model in part.** Above 20,000 characters it reads only the sentences closest to the other reports. Fixed rules still read all of it. The model is told its text is partial, and the section says so next to the details, but a detail stated only in the unseen part can still be listed. The same holds if sentences of the article are withheld because they read like instructions.
+- **Directions to a model are caught only in fixed English wordings.** A direction in the middle of a sentence, or in words the rules do not know, could sway which sentences are picked. In rare cases an ordinary sentence worded that way is left out.
+- **The word rules are for English.** In other languages the list is less reliable.
+- **It needs a model.** With `deterministic_only`, or when the step fails, the briefing says the comparison was not made.
+- **Accuracy is not measured.** It has been read by hand on a few live articles, which is too few for an error rate.
 
 ### Framing analysis on real articles (`POST /documents/{id}/framing`)
 

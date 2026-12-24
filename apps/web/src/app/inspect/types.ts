@@ -322,6 +322,33 @@ export type CoverageMatrixRow = {
   signals: Array<{ claim_id: string; kind: 'omission' | 'divergence'; text: string }>;
 };
 
+export type UnmentionedDetail = {
+  detail_id: string;
+  independent_sources: number;
+  source_note: string;
+  quotes: Array<{
+    document_id: string;
+    outlet: string;
+    url: string | null;
+    published_at: string | null;
+    quote: string;
+    quote_start: number;
+    wire_services: string[];
+  }>;
+};
+
+export type UnmentionedDetails = {
+  status: 'compared' | 'not_compared';
+  summary: string;
+  details: UnmentionedDetail[];
+  details_not_listed: number;
+  reports_compared: number;
+  sentences_compared: number;
+  instruction_like_skipped: number;
+  model: string | null;
+  limitations: string[];
+};
+
 export type DocumentBriefing = {
   schema_version: string;
   briefing_id: string;
@@ -345,6 +372,7 @@ export type DocumentBriefing = {
   };
   scored_claims: ScoredClaim[];
   coverage_matrix: { rows: CoverageMatrixRow[] } | null;
+  unmentioned_details?: UnmentionedDetails | null;
   unresolved_questions: string[];
   model_assisted: boolean;
   model_disclosures: string[];
