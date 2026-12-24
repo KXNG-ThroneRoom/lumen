@@ -27,7 +27,7 @@ Under `lumen.rules.v0.4`:
 
 - **Disputed support earns no points.** If the second checker reads a supporting passage as contradicting or conflicting, that stream adds nothing to the point. The band widens to cover both readings, the claim cannot reach `probable`, and the second reading is shown.
 - **Support for part of a claim earns no points.** It is shown with the words it covers, and the claim is `partly_supported` if no source speaks to all of it. Parts from different sources are not added together.
-- **Contradicted with no support has its own status.** `contradicted` reports what the sources compared say. It is not a finding that the claim is false.
+- **Contradicted with no support has its own status.** `contradicted` reports what the sources compared say. It is not a finding that the claim is false. If the two checkers read every such source in opposite ways, the claim stays `unresolved`.
 - **Passages that point both ways are shown, not dropped.** An independent one makes the claim `contested`, caps the point at 0.50 and widens the band.
 - **Claims that cannot be checked have no band to widen.** A checker disagreement on one is disclosed in words instead.
 

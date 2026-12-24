@@ -163,6 +163,7 @@ class _Readings:
     undisputed: int
     disputed: int
     contradicting: int
+    disputed_contradictions: int
     conflicting: int
     partial: int
     related: bool
@@ -224,11 +225,14 @@ def status_for(
     conflicting_streams: int = 0,
     opposed_reading: bool = False,
     partial_streams: int = 0,
+    disputed_contradictions: int = 0,
 ) -> ScoredStatus:
     if conflicting_streams:
         return "contested"
     if contradicting_streams:
-        return "contested" if supporting_streams else "contradicted"
+        if supporting_streams:
+            return "contested"
+        return "contradicted" if contradicting_streams > disputed_contradictions else "unresolved"
     if point >= STRONG_THRESHOLD and supporting_streams >= STRONG_MIN_STREAMS and not checkers_disagree:
         return "strongly_corroborated"
     if point >= PROBABLE_THRESHOLD:
@@ -267,6 +271,9 @@ def _readings(summary: ClaimEvidenceSummary, own_stream: frozenset[str], own_clu
     supporting = [edge for edge in summary.supporting_edges if not _in_own_stream(edge, own_stream, own_cluster)]
     context = [edge for edge in summary.context_edges if not _in_own_stream(edge, own_stream, own_cluster)]
     disputed = {_stream_key(edge) for edge in supporting if _opposing_stance(edge)}
+    against = [edge for edge in summary.contradicting_edges if not _in_own_stream(edge, own_stream, own_cluster)]
+    other_side = (EvidenceStance.SUPPORTED, EvidenceStance.CONFLICTING)
+    doubted = {_stream_key(edge) for edge in against if edge.checkers_disagree and edge.second_checker_stance in other_side}
     decided = [*supporting, *summary.contradicting_edges, *(edge for edge in context if edge.stance is EvidenceStance.CONFLICTING)]
     partial = {_stream_key(edge) for edge in context if _states_a_part(edge)} - {_stream_key(edge) for edge in decided}
     disputed_count = min(len(disputed), summary.supporting_independent_streams)
@@ -280,6 +287,7 @@ def _readings(summary: ClaimEvidenceSummary, own_stream: frozenset[str], own_clu
         undisputed=undisputed_count,
         disputed=disputed_count,
         contradicting=summary.contradicting_independent_streams,
+        disputed_contradictions=len(doubted),
         conflicting=len({_stream_key(edge) for edge in context if edge.stance is EvidenceStance.CONFLICTING}),
         partial=len(partial),
         related=bool(context),
@@ -527,7 +535,7 @@ def _score_with_evidence(
     band = confidence_band(tally.point, tally.half_width, tally.upper)
     status = status_for(
         band.point, readings.supporting, readings.contradicting, summary.any_checker_disagreement, readings.conflicting,
-        bool(readings.opposing_stances), readings.partial,
+        bool(readings.opposing_stances), readings.partial, readings.disputed_contradictions,
     )
     return status, band, tally
 

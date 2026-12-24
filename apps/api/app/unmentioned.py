@@ -514,15 +514,15 @@ def _accepted_groups(
     used: set[int] = set()
     groups = []
     for group in proposed.groups:
-        members = []
+        listed: list[int] = []
         for number in group.sentence_ids:
             if not 1 <= number <= len(candidates):
                 rejected["unknown_id"] += 1
-            elif number in used:
+            elif number in used or number in listed:
                 rejected["repeated_id"] += 1
             else:
-                used.add(number)
-                members.append(candidates[number - 1])
+                listed.append(number)
+        members = [candidates[number - 1] for number in listed]
         if not members:
             continue
         if group.kind != "missing_fact":
@@ -532,6 +532,7 @@ def _accepted_groups(
         if new is None:
             rejected["new_words_not_confirmed"] += 1
         else:
+            used.update(listed)
             groups.append((members, new))
     return groups, rejected
 

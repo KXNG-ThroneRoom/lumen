@@ -621,6 +621,19 @@ def test_a_sentence_the_model_finds_in_the_article_is_not_listed(store, kind):
     assert run.result.details == [] and run.rejected_ids["already_in_article"] == 1
 
 
+def test_a_dropped_group_does_not_use_up_its_sentences(store):
+    llm = FakeLLM(
+        lambda call: {
+            "groups": [
+                group([offered(call)[CRACKS]], "at the Salt Point terminal", "same_fact_reworded"),
+                group([offered(call)[CRACKS]], "found cracks in two support beams"),
+            ]
+        }
+    )
+    run = compare(store, llm, LOCAL, RIVAL)
+    assert quotes(run) == [[CRACKS]] and run.rejected_ids["repeated_id"] == 0
+
+
 def test_a_detail_says_which_words_are_new(store):
     (detail,) = answered(store, CRACKS, "found cracks in two support beams").result.details
     assert detail.new_words == "found cracks in two support beams"

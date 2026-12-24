@@ -298,7 +298,7 @@ def unresolved_questions(claims: list[ScoredClaim]) -> list[str]:
             questions.append(f"{label}: independent sources point both ways. What explains the difference?")
         elif claim.status == "contested":
             questions.append(f"{label}: an independent source has a passage that points both ways. What does it say in full?")
-        elif claim.contradicting_independent_streams:
+        elif claim.status == "contradicted":
             none = "none supports all of it" if claim.partial_independent_streams else "none supports it"
             questions.append(f"{label}: independent sources contradict it and {none}. Is there a primary record?")
         elif claim.status == "partly_supported":

@@ -1114,6 +1114,18 @@ def test_contradicted_claims_are_told_apart_from_thinly_supported_ones():
     assert mixed.status == "contradicted" and "none supports all of it" in unresolved_questions([mixed])[0]
 
 
+@pytest.mark.parametrize("second", [EvidenceStance.SUPPORTED, EvidenceStance.CONFLICTING])
+def test_a_contradiction_the_checkers_read_in_opposite_ways_picks_no_side(second):
+    doubted = [
+        edge.model_copy(update={"checkers_disagree": True, "second_checker_stance": second})
+        for edge in edges(EvidenceStance.CONTRADICTED, 2, dual=True)
+    ]
+    scored = scored_with(*doubted)
+    assert scored.status == "unresolved" and scored.contradicting_independent_streams == 2
+    assert unresolved_questions([scored]) == ["Claim 1: the checkers read a passage differently. What does the passage say in context?"]
+    assert scored_with(doubted[0], edges(EvidenceStance.CONTRADICTED, 2, dual=True)[1]).status == "contradicted"
+
+
 def test_every_open_claim_has_a_question():
     still_open = {"unchecked", "unknown", "partly_supported", "unresolved", "contradicted", "contested"}
     seen = set()

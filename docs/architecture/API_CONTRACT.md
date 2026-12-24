@@ -498,7 +498,7 @@ Response: an `EvidenceRun`. Each evidence quote is one passage of at most 60 wor
 
 - The claim is split at "and", "but", "because" or "while" where both sides have a verb. A claim that joins no two statements has no parts.
 - The passage must carry the part's key words and figures as one unbroken run, in the same order. Small function words are ignored, and so are the words that name the speaker. A linking verb, such as "posed", may differ if the passage has one too, as in "was deemed a serious threat".
-- The subject of the statement must come directly before that run, with no comma, "and" or similar word between them, in the same form and with nothing before it but "the" or an age: "rival company" and "another officer" do not match. "A company" does not match "the company". This is not checked if the claim only says "the man", "a person" or the like.
+- The subject of the statement must come directly before that run, with no comma, "and" or similar word between them, in the same form. It must open its sentence or clause, with nothing before it but "the" or an age, so "rival company", "another officer" and "a man who saw the officer" do not match. A word such as "a" or "two" in the passage must be in the claim too. This is not checked if the claim only says "the man", "a person" or the like.
 - Names and dates of the part must be in the passage. A name or noun of the claim must not be only an owner in the passage, as in "Tidewell's rival". The object of a shared action must be the same, and the action must be done, or undergone, in both: "fined" does not match "was fined".
 - The claim, the part and the passage must have the same number of negations and denials and the same hedges, so "did not pose a threat" or "may have posed a threat" is not partial support. This also refuses some real matches.
 - It is null if the checkers disagree on the passage, or if the passage states every part.
@@ -847,7 +847,7 @@ Status, first match wins:
 | Status | Condition |
 | --- | --- |
 | `contested` | Independent streams on both sides, or an independent passage that points both ways |
-| `contradicted` | Independent streams contradict it and none supports it. This says what the sources compared show, not that the claim is false |
+| `contradicted` | Independent streams contradict it and none supports it, and in at least one of them the second checker did not read a contradicting passage as `supported` or `conflicting`. If it did in all of them, the claim is `unresolved`. This says what the sources compared show, not that the claim is false |
 | `strongly_corroborated` | Point at least 0.80, two or more supporting streams, no checker disagreement |
 | `probable` | Point at least 0.65 |
 | `plausible` | Point at least 0.45 |

@@ -34,8 +34,8 @@ UNDERCUT = frozenset(
     "almost nearly barely hardly scarcely falsely wrongly supposedly purportedly rumor rumors rumour rumours hoax myth "
     "another other others different former rival second previous earlier".split()
 )
-INTRODUCED_BY = ASSERTIONS | frozenset("the this that as when while and but because".split())
-NEW_THING = frozenset("a an some any each every no".split())
+OPENS_A_CLAUSE = ASSERTIONS | frozenset("that as when while and but because".split())
+NEW_THING = frozenset("a an some any each every no two three four five six seven eight nine ten both several many few all most".split())
 BEING = frozenset("is are was were be been being got".split())
 VERB_HELPERS = frozenset("is are was were has have had will would can could".split())
 EXACT_FIGURE_TOLERANCE = 0.0005
@@ -598,7 +598,10 @@ def _acts_directly(form: str, before: tuple[str, int] | None, start: int, passag
     lead = at - 1
     while lead >= 0 and (passage.pieces[lead].raw[0].isdigit() or passage.pieces[lead].lower in {"year", "old"}):
         lead -= 1
-    if lead >= 0 and passage.pieces[lead].lower not in INTRODUCED_BY:
+    if lead >= 0 and passage.pieces[lead].lower in {"the", "this"}:
+        lead -= 1
+    after_comma = lead >= 0 and passage.text[passage.pieces[lead].end : passage.pieces[lead + 1].start].strip() in {",", ";", ":"}
+    if lead >= 0 and not after_comma and passage.pieces[lead].lower not in OPENS_A_CLAUSE:
         return False
     joined = any(piece.lower in JOINTS for piece in passage.pieces[at + 1 : start])
     return not joined and "," not in passage.text[passage.pieces[at].end : passage.pieces[start].start]
