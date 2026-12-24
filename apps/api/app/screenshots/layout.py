@@ -337,6 +337,14 @@ def _word_count(paragraph: list[Row]) -> int:
     return sum(any(ch.isalnum() for ch in word.text) for row in paragraph for word in row.words)
 
 
+def _headline_words(paragraph: list[Row]) -> int:
+    return sum(
+        any(ch.isdigit() for ch in word.text) or sum(ch.isalpha() for ch in word.text) >= 2
+        for row in paragraph
+        for word in row.words
+    )
+
+
 def _usual_size(paragraphs: list[list[Row]]) -> float:
     sizes = sorted(row.size for paragraph in paragraphs for row in paragraph for _ in row.words)
     return sizes[len(sizes) // 2]
@@ -344,7 +352,9 @@ def _usual_size(paragraphs: list[list[Row]]) -> float:
 
 def _headline(paragraphs: list[list[Row]]) -> tuple[int, int] | None:
     usable = [item for item in paragraphs if not all(_is_chrome(row.text) for row in item)]
-    fitting = [item for item in usable if MIN_HEADLINE_WORDS <= _word_count(item) <= MAX_HEADLINE_WORDS]
+    fitting = [
+        item for item in usable if MIN_HEADLINE_WORDS <= _headline_words(item) and _word_count(item) <= MAX_HEADLINE_WORDS
+    ]
     if not fitting:
         return None
     first = max(fitting, key=_size)

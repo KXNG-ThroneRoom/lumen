@@ -388,3 +388,14 @@ def test_a_post_still_names_the_stream_it_joins(store):
 
     assert [item.root_origin_label for item in report.clusters] == ["X post"]
     assert report.independent_evidence_streams == 1
+
+
+def test_search_words_keep_numbers_whole():
+    claims = [
+        ("c1", "Nearly 275,000 Indians are facing removal from Canada."),
+        ("c2", "The 1,370-page legislation was signed by the president."),
+    ]
+    queries = [item.query for item in plan_searches("Removals rise", claims).claims]
+
+    assert "275000 indians" in queries[0] and "1370 page legislation" in queries[1]
+    assert not any(word in {"000", "370"} for query in queries for word in query.split())

@@ -377,3 +377,32 @@ def test_an_image_is_kept_when_no_temporary_file_can_be_made(client, fake_reader
     answer = send(client)
     assert answer["provenance"]["text_reading"]["status"] == "failed"
     assert answer["document"]["document_id"] and answer["document"]["text_sha256"] is None
+
+
+CAPTION = "The removals come as Canada has been cracking".split()
+
+
+def test_a_site_toolbar_is_not_taken_for_the_headline():
+    def boxes(block: int, number: int, *words: tuple[int, int, int, int, int, str]) -> str:
+        return "\n".join(
+            f"5\t1\t{block}\t1\t{number}\t{index}\t{left}\t{top}\t{width}\t{height}\t{confidence}\t{text}"
+            for index, (left, top, width, height, confidence, text) in enumerate(words, start=1)
+        )
+
+    table = "\n".join(
+        [
+            boxes(2, 1, (605, 2, 7, 40, 29, "6"), (625, 2, 40, 40, 83, "eBooks"), (780, 19, 52, 12, 0, "wow"), (858, 15, 28, 13, 65, "=Q")),
+            boxes(
+                5, 1, (13, 435, 128, 43, 95, "Nearly"), (151, 437, 124, 41, 95, "11,000"), (287, 435, 149, 34, 95, "Indians"),
+                (448, 434, 78, 34, 95, "face"), (537, 435, 161, 34, 95, "removal"),
+            ),
+            boxes(
+                5, 2, (13, 485, 241, 44, 96, "proceedings"), (266, 485, 39, 33, 95, "in"), (315, 485, 145, 34, 95, "Canada"),
+                (470, 485, 76, 34, 94, "this"), (556, 495, 85, 33, 96, "year"),
+            ),
+            boxes(10, 1, *((12 + 108 * at, 1240, 98, 17, 95, word) for at, word in enumerate(CAPTION))),
+        ]
+    )
+    layout = read_layout(parse_words(table), 900, 1600)
+    assert layout is not None
+    assert layout.headline == "Nearly 11,000 Indians face removal proceedings in Canada this year"

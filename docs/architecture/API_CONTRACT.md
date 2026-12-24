@@ -329,10 +329,10 @@ What each signal depends on:
 | Signal | Text rules only | Text rules combined with a model field |
 | --- | --- | --- |
 | `missing_denominator` | Exact relative figures: percentages, "doubled", "threefold", "twice as many". | Looser words such as "surged" or "fell" count only when `kind` is `statistical`. |
-| `verifiability` | Strong opinion words, claims no evidence could settle, future wording, a missing baseline, an unresolved "it" or "they". | `kind: "opinion"` gives `not_checkable_opinion`, unless the quote states a measurement or relative figure and contains no judgment word. `kind: "prediction"` gives `not_checkable_future`. |
+| `verifiability` | Strong opinion words, claims no evidence could settle, future wording, a missing baseline, an unresolved "it" or "they". | `kind: "opinion"` gives `not_checkable_opinion`, unless the quote states a measurement or relative figure and contains no judgment word. `kind: "prediction"` gives `not_checkable_future`, unless the claim's main clause says that a named speaker said it, which makes what was said checkable. |
 | `anonymous_attribution` | Whether the sentence relies on an unnamed source. | `asserted_by` clears it only if the sentence names that speaker as the source. For wording such as "was reported", the same paragraph may name them. |
 
-- `kind` is the model's label, except that code changes `factual` or `statistical` to `prediction` when the quote is about the future. A claim can therefore show `kind: "opinion"` with a checkable `verifiability`.
+- `kind` is the model's label, except that code changes `factual` or `statistical` to `prediction` when the claim is about the future. A quote that states a fact and goes on to a forecast does not make the fact a forecast. A claim can therefore show `kind: "opinion"` with a checkable `verifiability`.
 - Every name and identifying word in `asserted_by` must appear in the article. If the sentence credits an unnamed group and the model names someone else, `asserted_by` becomes "an unnamed source quoted in the article" and `attribution_warning` says why.
 - `verifiability` is separate from `checkable`, which is the model's own proposal. The two can disagree.
 - Runs stored before these fields existed are returned without them by `GET /documents/{document_id}/claims`.

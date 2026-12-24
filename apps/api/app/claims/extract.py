@@ -18,10 +18,24 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..audit import canonical_json
 from ..llm.types import Effort, LLMCallRecord, LLMClient, PromptSpec
-from .grounding import SPEAKER_PLACEHOLDERS, SourceVocabulary, content_words, unsupported_names, unsupported_speaker_words
+from .grounding import (
+    FUNCTION_WORDS,
+    SPEAKER_PLACEHOLDERS,
+    SourceVocabulary,
+    content_words,
+    unsupported_names,
+    unsupported_speaker_words,
+)
 from .instructions import instruction_spans, mentions_instructions, touches_instruction
 from .matching import locate_quote, paragraph_of, paragraph_spans, sentence_containing, spans_multiple_sentences
-from .signals import classify_verifiability, contradicts_unnamed_group, credits_unnamed_group, has_anonymous_attribution, lacks_denominator
+from .signals import (
+    classify_verifiability,
+    contradicts_unnamed_group,
+    credits_unnamed_group,
+    has_anonymous_attribution,
+    identifies_speaker,
+    lacks_denominator,
+)
 from .types import (
     ClaimKind,
     ExtractedClaim,
@@ -132,6 +146,81 @@ def is_about_future(quote: str) -> bool:
     """True when the quote's statement is plainly about the future."""
     cleaned = _WILL_NOUN.sub(" ", quote)
     return bool(_FUTURE.search(cleaned))
+
+
+_COORDINATOR = re.compile(r",?\s*\b(?:and|but)\s+(?:(?:it|they|he|she|also|then)\s+){0,2}", re.I)
+_WORDS = re.compile(r"\w+")
+
+
+def _words(text: str) -> set[str]:
+    return {word for word in _WORDS.findall(text.casefold()) if word not in FUNCTION_WORDS}
+
+
+def _before_a_coordinated_forecast(quote: str) -> str | None:
+    for match in _COORDINATOR.finditer(quote):
+        if _FUTURE.match(quote, match.end()):
+            head = quote[: match.start()]
+            return None if is_about_future(head) else head
+    return None
+
+
+def forecasts(claim_text: str, quote: str) -> bool:
+    if is_about_future(claim_text):
+        return True
+    if not is_about_future(quote):
+        return False
+    head = _before_a_coordinated_forecast(quote)
+    if head is None:
+        return True
+    stated = _words(claim_text)
+    shared = stated & _words(quote)
+    return 2 * len(shared) < len(stated) or not shared <= _words(head)
+
+
+_SAID = (
+    r"(?:said|says|told|stated|claimed|argued|argues|warned|warns|announced|announces|insisted|insists|denied|denies|"
+    r"acknowledged|confirmed|confirms|added|vowed|pledged|promised|predicted|predicts|declared|wrote)"
+)
+_SPEECH_VERB = re.compile(rf"\b{_SAID}\b(?!\s+by\b)", re.I)
+_SPEECH_TAG = re.compile(
+    rf",\s*(?P<subject>[^,]{{1,80}}?)\s+(?:(?:has|have)\s+)?{_SAID}(?:\s+(?:today|yesterday|on\s+\w+day))?\s*\.?$", re.I
+)
+_NOT_THE_MAIN_CLAUSE = re.compile(r"\b(?:that|who|whom|which|if|unless|whether|because|will|would|could|shall|won[’']t)\b", re.I)
+_NOT_A_VERB_AFTER = _NOT_REPORTING_BEFORE | {"to", "may", "might", "not"}
+_SPEECH_CONTEXT = re.compile(
+    r"\b(?:saying|announcing|warning|telling|stating|claiming|arguing|predicting|confirming|vowing|pledging|promising|"
+    r"insisting|declaring|vowed|pledged|promised|declared|wrote|writes)\b",
+    re.I,
+)
+
+
+def _shares_a_name(subject: str, speaker: str) -> bool:
+    return bool(
+        {word.casefold() for word in content_words(subject)} & {word.casefold() for word in content_words(speaker)}
+    )
+
+
+def _main_clause_reports(claim_text: str, speaker: str) -> bool:
+    for match in _SPEECH_VERB.finditer(claim_text):
+        subject = claim_text[: match.start()]
+        words = subject.split()
+        if not words or words[-1].casefold() in _NOT_A_VERB_AFTER or words[-1].endswith(("'s", "’s")):
+            continue
+        if not _NOT_THE_MAIN_CLAUSE.search(subject) and _shares_a_name(subject, speaker):
+            return True
+    tag = _SPEECH_TAG.search(claim_text)
+    if tag is None:
+        return False
+    subject = tag.group("subject")
+    return not _NOT_THE_MAIN_CLAUSE.search(subject) and _shares_a_name(subject, speaker)
+
+
+def reports_a_named_speaker(claim_text: str, speaker: str, passage: str) -> bool:
+    return (
+        identifies_speaker(speaker)
+        and bool(_CLAIM_REPORTING.search(passage) or _SPEECH_CONTEXT.search(passage))
+        and _main_clause_reports(claim_text, speaker)
+    )
 
 
 _LEADING_PRONOUN = re.compile(r"^(It|They|He|She|This|These|Those)\b")
@@ -310,7 +399,8 @@ def _decide(
         asserted_by, warning = UNNAMED_SPEAKER, ATTRIBUTION_WARNING
 
     kind = ClaimKind(prop.kind.value)
-    if kind in (ClaimKind.FACTUAL, ClaimKind.STATISTICAL) and is_about_future(quote):
+    about_future = forecasts(claim_text, quote)
+    if kind in (ClaimKind.FACTUAL, ClaimKind.STATISTICAL) and about_future:
         kind = ClaimKind.PREDICTION
 
     note = prop.ambiguity_note.strip() or None
@@ -333,7 +423,10 @@ def _decide(
             kind,
             quote=quote,
             unresolved_reference=pronoun is not None,
-            about_future=is_about_future(quote),
+            about_future=about_future,
+            reports_a_speaker=is_attributed(asserted_by)
+            and warning is None
+            and reports_a_named_speaker(claim_text, asserted_by, paragraph),
             reported_speech=reads_as_reported_speech(sentence),
             missing_denominator=missing_denominator,
         ),

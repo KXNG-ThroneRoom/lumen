@@ -1050,3 +1050,92 @@ def test_every_rejection_reason_has_plain_wording_on_the_page():
     assert {"embedded_instruction", "unsupported_accusation", "quote_not_found"} <= used
     assert used == set(re.findall(r"^  ([a-z_]+): '", listed, re.M))
     assert all(f"`{reason}`" in contract for reason in used)
+
+
+MINORITY = "The AfD does not have an absolute majority in the state parliament and will need the support of other parties."
+BOTH_SIDES = 'On Wednesday, President Donald Trump said "both sides will avoid further escalation" on tariffs.'
+MOTION = "AfD lawmakers lost no time in announcing that they would file a motion to cancel the contract this week."
+
+
+@pytest.mark.parametrize(
+    "text, quote, claim",
+    [
+        (MINORITY, MINORITY, "The AfD does not have an absolute majority in the state parliament."),
+        (
+            "The plant employs 400 people, but it will close in May.",
+            "The plant employs 400 people, but it will close in May.",
+            "The plant employs 400 people.",
+        ),
+    ],
+)
+def test_a_fact_is_not_a_forecast_because_its_sentence_goes_on_to_one(text, quote, claim):
+    found = _only(text, quote=quote, claim=claim)
+    assert found.kind is ClaimKind.FACTUAL and found.verifiability is VerifiabilityKind.CHECKABLE
+
+
+@pytest.mark.parametrize(
+    "text, claim",
+    [
+        (MINORITY, "The AfD will need the support of other parties."),
+        (MINORITY, "The AfD requires outside backing."),
+        (MINORITY, "The AfD does not have an absolute majority and will need the support of other parties."),
+        ("The bridge will close in May.", "The bridge closes in May."),
+        ("The bridge and tunnel will close.", "The bridge shuts."),
+        ("Fares and tolls will rise.", "Fares are rising."),
+        ("The council approved the plan and the bridge will close in May.", "The bridge closes in May."),
+    ],
+)
+def test_the_forecast_half_of_a_sentence_stays_a_forecast(text, claim):
+    assert _only(text, quote=text, claim=claim).verifiability is VerifiabilityKind.NOT_CHECKABLE_FUTURE
+
+
+@pytest.mark.parametrize(
+    "text, quote, claim, speaker",
+    [
+        (BOTH_SIDES, '"both sides will avoid further escalation" on tariffs',
+         "Trump said both sides will avoid further escalation on tariffs.", "President Donald Trump"),
+        (MOTION, MOTION, "AfD lawmakers announced that they would file a motion to cancel the contract.", "AfD lawmakers"),
+        (
+            "The Alliance (BSW), who on Monday said they would vote in favor of the cancellation, is a likely helper.",
+            "who on Monday said they would vote in favor of the cancellation",
+            "The BSW said it would vote in favor of the cancellation.",
+            "Alliance (BSW)",
+        ),
+        (
+            "Meta said it disagreed with the court order and would appeal.",
+            "and would appeal",
+            "Meta said it would appeal the court order.",
+            "Meta",
+        ),
+        (
+            '"We will intensify our efforts," Scott Bessent and Jamieson Greer said in the statement.',
+            "We will intensify our efforts",
+            "Bessent and Greer said they will intensify their efforts.",
+            "Scott Bessent and Jamieson Greer",
+        ),
+        ("The bridge will reopen, the minister said.", "The bridge will reopen, the minister said.",
+         "The bridge will reopen, the minister said.", "the minister"),
+    ],
+)
+def test_a_report_of_a_named_speakers_forecast_is_checkable_as_what_was_said(text, quote, claim, speaker):
+    found = _only(text, quote=quote, claim=claim, asserted_by=speaker, kind="prediction")
+    assert found.kind is ClaimKind.PREDICTION
+    assert found.verifiability is not VerifiabilityKind.NOT_CHECKABLE_FUTURE
+
+
+@pytest.mark.parametrize(
+    "text, claim, speaker",
+    [
+        (BOTH_SIDES, "Both sides will avoid further escalation on tariffs.", "President Donald Trump"),
+        ("The death toll could still rise, officials said.", "Officials said the death toll could still rise.", "officials"),
+        ("Sources say the bridge will close.", "Sources say the bridge will close.", "unnamed sources"),
+        ("Hale said output would fall.", "Output will fall, according to Hale.", "Hale"),
+        ("Hale said the mine will close.", "The mine that Hale said was unsafe will close.", "Hale"),
+        ("Hale said the mine will close.", "Hale is expected to say the mine will close.", "Hale"),
+        ("Hale said the mine will close.", "Hale will have said the mine will close.", "Hale"),
+        ("Hale said the mine will close.", "The mine will close before Hale's announced review ends.", "Hale"),
+    ],
+)
+def test_a_real_forecast_stays_uncheckable(text, claim, speaker):
+    found = _only(text, claim=claim, asserted_by=speaker, kind="prediction")
+    assert found.verifiability is VerifiabilityKind.NOT_CHECKABLE_FUTURE

@@ -134,6 +134,17 @@ def _names_someone(speaker: str) -> bool:
     return bool(_LEADING_THE.match(speaker)) or _is_name(speaker)
 
 
+def identifies_speaker(speaker: str) -> bool:
+    who = _speaker_only(speaker)
+    if _ANONYMITY.search(who):
+        return False
+    if not _is_unnamed_group(who):
+        return _names_someone(who)
+    return any(
+        name.casefold() not in FUNCTION_WORDS and not _is_generic(name) for name in _PROPER_NAME.findall(who)
+    )
+
+
 def contradicts_unnamed_group(sentence: str, speaker: str) -> bool:
     plain, who = strip_marks(sentence), _speaker_only(speaker)
     clauses = _unnamed_group_clauses(plain)
@@ -267,6 +278,7 @@ def classify_verifiability(
     about_future: bool,
     reported_speech: bool,
     missing_denominator: bool,
+    reports_a_speaker: bool = False,
 ) -> VerifiabilityKind:
     opinion_cue = _OPINION_CUE.search(quote)
     if opinion_cue and not reported_speech:
@@ -277,7 +289,7 @@ def classify_verifiability(
             return VerifiabilityKind.NOT_CHECKABLE_OPINION
     if _UNFALSIFIABLE.search(quote):
         return VerifiabilityKind.NOT_CHECKABLE_UNFALSIFIABLE
-    if kind is ClaimKind.PREDICTION or about_future:
+    if (kind is ClaimKind.PREDICTION or about_future) and not reports_a_speaker:
         return VerifiabilityKind.NOT_CHECKABLE_FUTURE
     if missing_denominator or unresolved_reference:
         return VerifiabilityKind.CHECKABLE_WITH_MISSING_CONTEXT

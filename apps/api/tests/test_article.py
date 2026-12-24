@@ -201,3 +201,24 @@ def test_model_forbids_extra():
     art = extract_article(load("jsonld_article.html"))
     with pytest.raises(Exception):
         ExtractedArticle(**{**art.model_dump(), "surprise": 1})
+
+
+def test_linked_words_inside_a_sentence_are_kept():
+    def link(words: str) -> str:
+        return f'<span class="link"><a href="https://news.example.com/more">{words}</a></span>'
+
+    paragraphs = [
+        f"The President on Wednesday signed the&nbsp;{link('farm bill')}, the legislation that supports farmers and ranchers.",
+        f"{link('CBS News')} was first to report that the president would sign the legislation on Wednesday.",
+        f"But the war and his tariffs have&nbsp;{link('resulted in higher')}&nbsp;fertilizer, fuel and supply prices.",
+        f"Related: {link('A headline for another story that was published earlier')}",
+        link("A second headline that stands alone on its own line"),
+        " ".join(["The bill sets farm and nutrition policy for five years at a time."] * 8),
+    ]
+    body = "".join(f"<p>{item}</p>" for item in paragraphs)
+    text = extract_article(f"<html><body><article><h1>Farm bill signed</h1>{body}</article></body></html>").text
+
+    assert "signed the farm bill, the legislation" in text
+    assert "CBS News was first to report" in text
+    assert "tariffs have resulted in higher fertilizer" in text
+    assert "another story" not in text and "stands alone" not in text

@@ -19,6 +19,8 @@ from trafilatura.utils import decode_file
 
 EXTRACTOR_NAME = "trafilatura"
 ARTICLE_LD_TYPES = {"newsarticle", "article", "reportagenewsarticle"}
+_SENTENCE_GOES_ON = re.compile(r"""^\s*[,.;:!?)'"’”]|^\W*\w""")
+_SENTENCE_WORDS = 5
 _HTMLISH = re.compile(r"<\s*(!doctype|html|head|body|article|main|div|p|h1|h2|span|section|title)\b", re.I)
 _PAYWALL_PHRASES = (
     "subscribe to continue reading",
@@ -89,6 +91,35 @@ def _normalize_text(raw: str) -> str:
         if para:
             paragraphs.append(para)
     return "\n\n".join(paragraphs)
+
+
+def _is_dropped_link_wrapper(element: Any) -> bool:
+    named = "link" in (element.get("class") or "").split() or element.get("id") == "link"
+    return named or "border" in (element.get("style") or "")
+
+
+def _is_part_of_a_sentence(element: Any) -> bool:
+    link = next(element.iterancestors("a"), None)
+    if link is None and element.find(".//a") is None:
+        return False
+    block = next(element.iterancestors("p", "li", "blockquote"), None)
+    if block is None:
+        return False
+    node = element if link is None else link
+    linked = sum(len(item.text_content().split()) for item in block.iter("a"))
+    return bool(_SENTENCE_GOES_ON.match(node.tail or "")) or len(block.text_content().split()) - linked >= _SENTENCE_WORDS
+
+
+def _keeping_linked_words(decoded: str) -> Any:
+    page = trafilatura.load_html(decoded)
+    if page is None:
+        return decoded
+    wrappers = [el for el in page.iter("span") if _is_dropped_link_wrapper(el) and _is_part_of_a_sentence(el)]
+    if not wrappers:
+        return decoded
+    for element in wrappers:
+        element.drop_tag()
+    return page
 
 
 def _ld_nodes(tree: Any) -> list[dict[str, Any]]:
@@ -241,7 +272,7 @@ def extract_article(
     doc = None
     try:
         doc = trafilatura.bare_extraction(
-            decoded,
+            _keeping_linked_words(decoded),
             url=url,
             favor_precision=True,
             include_comments=False,
