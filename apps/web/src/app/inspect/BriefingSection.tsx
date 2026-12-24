@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ClaimCard, type RelatedDocuments } from './ClaimCard';
 import { claimStatus, countOf } from './format';
-import { LimitsNote } from './GlanceSection';
-import { orderClaims, reportsDiffer } from './glance';
+import { LimitsNote, Tally } from './GlanceSection';
+import { forecastMayDiffer, orderClaims, reportsDiffer } from './glance';
 import type { ChallengeTarget, DocumentBriefing, ExtractionRun } from './types';
 import styles from './inspect.module.css';
 
@@ -39,7 +39,13 @@ export function BriefingSection({
   const toggled = useRef(false);
   const ordered = orderClaims(claims);
   const listed = showAll ? ordered : ordered.slice(0, CLAIMS_SHOWN);
-  const differingHidden = ordered.slice(CLAIMS_SHOWN).filter(({ claim }) => reportsDiffer(claim)).length;
+  const hidden = ordered.slice(CLAIMS_SHOWN);
+  const differingHidden = hidden.filter(({ claim }) => reportsDiffer(claim)).length;
+  const forecastsHidden = hidden.filter(({ claim }) => forecastMayDiffer(claim)).length;
+  const hiddenNotes = [
+    differingHidden > 0 ? `reports differ on ${differingHidden} more` : null,
+    forecastsHidden > 0 ? `may differ on ${countOf(forecastsHidden, 'more forecast', 'more forecasts')}` : null,
+  ].filter(Boolean);
   const signals = new Map((briefing.coverage_matrix?.rows ?? []).map((row) => [row.claim_id, row.signals.map((item) => item.text)]));
   const details = new Map((run?.claims ?? []).map((claim) => [claim.claim_id, claim]));
 
@@ -61,6 +67,7 @@ export function BriefingSection({
           <p className={`${styles.badge} ${styles.toneMiddle}`}>
             <span className={styles.badgeLabel}>Still working</span> These are the claims so far. The evidence is not in yet.
           </p>
+          <Tally briefing={briefing} />
           <LimitsNote briefing={briefing} />
         </>
       ) : null}
@@ -112,7 +119,7 @@ export function BriefingSection({
           {showAll
             ? 'Show fewer claims'
             : `Show all ${countOf(claims.length, 'claim', 'claims')}${
-                differingHidden > 0 ? ` (reports differ on ${differingHidden} more)` : ''
+                hiddenNotes.length > 0 ? ` (${hiddenNotes.join(', ')})` : ''
               }`}
         </button>
       ) : null}

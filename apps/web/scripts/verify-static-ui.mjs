@@ -358,9 +358,9 @@ for (const file of components) {
 const inspectExpectations = new Map([
   [
     'src/app/inspect/GlanceSection.tsx',
-    ['At a glance', 'Nothing here rates it as a whole.', 'briefing.notice', 'briefing.limitations.map', 'model_assisted', 'Where reports differ', 'Still open', 'Gaps'],
+    ['At a glance', 'Nothing here rates it as a whole.', '<p>{briefing.notice}</p>', 'A confidence band is not the chance that a claim is right.', 'briefing.limitations.map', 'model_assisted', 'Where reports differ', 'Still open', 'Gaps'],
   ],
-  ['src/app/inspect/BriefingSection.tsx', ['CLAIMS_SHOWN', 'aria-expanded={showAll}', 'orderClaims(claims)', 'Show all ']],
+  ['src/app/inspect/BriefingSection.tsx', ['CLAIMS_SHOWN', 'aria-expanded={showAll}', 'orderClaims(claims)', 'Show all ', '<Tally', '<LimitsNote', 'forecastMayDiffer']],
   ['src/app/inspect/ClaimCard.tsx', ['<details', '<summary', 'Why this result', 'What would change this', 'not the chance that the claim is right']],
   ['src/app/inspect/InspectResultView.tsx', ['<GlanceSection', '!ledger.valid', 'it does not replace judgment', 'Unknown, unresolved, and contested are valid outcomes.']],
   ['src/app/inspect/SourcesSection.tsx', ['summary.warnings.map']],
@@ -406,6 +406,7 @@ if (glanceOrder !== '6,7,5,4,3,2,1') {
 const glance = summarize({
   scored_claims: glanceClaims,
   independence_summary: { total_articles: 3, independent_evidence_streams: 1, warnings: ['a', 'b'] },
+  unresolved_questions: ['q'],
 });
 const glanceExpected = {
   claims: 7,
@@ -417,15 +418,69 @@ const glanceExpected = {
   forecastsMayDiffer: 1,
   checkersDisagree: 1,
   openByStatus: [
+    { status: 'contested', count: 1 },
     { status: 'unresolved', count: 2 },
     { status: 'unknown', count: 1 },
   ],
   notCheckable: 2,
+  openQuestions: 1,
+  nothingOpen: false,
   searchNotes: 2,
 };
 const glanceMismatch = summarizeMismatch(glance, glanceExpected);
 if (glanceMismatch) {
   throw new Error(`summary counts drifted from the briefing: ${glanceMismatch}`);
+}
+
+const glanceNoteSource = readFileSync(join(root, 'src/app/inspect/GlanceSection.tsx'), 'utf8');
+if (glanceNoteSource.indexOf('{briefing.notice}') > glanceNoteSource.indexOf('<details>')) {
+  throw new Error('the briefing notice must stay visible above the closed list of limits');
+}
+
+const statusGroups = new Map([
+  ['unchecked', 'open'],
+  ['unknown', 'open'],
+  ['unresolved', 'open'],
+  ['contested', 'open'],
+  ['plausible', 'supported'],
+  ['probable', 'supported'],
+  ['strongly_corroborated', 'supported'],
+  ['not_checkable', 'not_checkable'],
+  ['status_added_later', 'open'],
+]);
+const scoringSource = readFileSync(join(root, '../api/app/scoring_v3.py'), 'utf8');
+const apiStatuses = [...(/ScoredStatus = Literal\[([^\]]*)\]/.exec(scoringSource)?.[1] ?? '').matchAll(/"([a-z_]+)"/g)].map((match) => match[1]);
+const formatSource = readFileSync(join(root, 'src/app/inspect/format.ts'), 'utf8');
+if (apiStatuses.length === 0) {
+  throw new Error('could not read the claim statuses from scoring_v3.py');
+}
+for (const status of apiStatuses) {
+  if (!statusGroups.has(status) || !formatSource.includes(`  ${status}: { label:`)) {
+    throw new Error(`the result page does not handle the API claim status: ${status}`);
+  }
+}
+
+function summarizeOne(status, questions = []) {
+  return summarize({
+    scored_claims: [sampleClaim(status)],
+    independence_summary: { total_articles: 2, independent_evidence_streams: 2, warnings: [] },
+    unresolved_questions: questions,
+  });
+}
+
+for (const [status, group] of statusGroups) {
+  const single = summarizeOne(status);
+  const open = single.openByStatus.map((item) => `${item.status}:${item.count}`).join(',');
+  if (
+    open !== (group === 'open' ? `${status}:1` : '') ||
+    single.notCheckable !== (group === 'not_checkable' ? 1 : 0) ||
+    single.nothingOpen !== (group === 'supported')
+  ) {
+    throw new Error(`the summary miscounts what is still open for a claim that is ${status}`);
+  }
+}
+if (summarizeOne('plausible', ['q']).nothingOpen) {
+  throw new Error('the summary must not say nothing is open while open questions are listed');
 }
 
 console.log(`Static UI scaffold verified: ${requiredFiles.length} files, ${components.length} support components, simplified tabbed demo.`);

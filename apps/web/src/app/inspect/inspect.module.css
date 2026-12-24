@@ -1113,6 +1113,10 @@
   margin: 0;
 }
 
+.glanceNote p + p {
+  margin-top: 8px;
+}
+
 .claimRows {
   gap: 8px;
 }
@@ -1130,9 +1134,11 @@
 }
 
 .claimSummary {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  column-gap: 12px;
+  row-gap: 3px;
   min-height: 48px;
   padding: 10px 14px;
   border-radius: 12px;
@@ -1143,6 +1149,9 @@
 .claimSummary,
 .summaryButton {
   width: 100%;
+}
+
+.summaryButton {
   gap: 12px;
 }
 
@@ -1160,11 +1169,8 @@
   display: none;
 }
 
-.claimSummaryBody {
-  display: grid;
-  flex: 1;
-  gap: 3px;
-  min-width: 0;
+.claimSummary > * {
+  grid-column: 1;
 }
 
 .claimSummary::after,
@@ -1177,6 +1183,12 @@
   border-right: 2px solid var(--muted);
   border-bottom: 2px solid var(--muted);
   transform: rotate(45deg);
+}
+
+.claimSummary::after {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  align-self: center;
 }
 
 details[open] > .claimSummary::after,

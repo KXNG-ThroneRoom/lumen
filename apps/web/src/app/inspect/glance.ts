@@ -1,4 +1,4 @@
-import type { DocumentBriefing, ScoredClaim } from './types';
+import type { ClaimStatus, DocumentBriefing, ScoredClaim } from './types';
 
 export type NumberedClaim = { claim: ScoredClaim; number: number };
 
@@ -13,10 +13,29 @@ export type Glance = {
   checkersDisagree: number;
   openByStatus: Array<{ status: string; count: number }>;
   notCheckable: number;
+  openQuestions: number;
+  nothingOpen: boolean;
   searchNotes: number;
 };
 
-const OPEN_STATUSES = ['unresolved', 'unknown', 'unchecked'];
+const STATUS_GROUPS: Record<ClaimStatus, 'open' | 'supported' | 'not_checkable'> = {
+  contested: 'open',
+  unresolved: 'open',
+  unknown: 'open',
+  unchecked: 'open',
+  plausible: 'supported',
+  probable: 'supported',
+  strongly_corroborated: 'supported',
+  not_checkable: 'not_checkable',
+};
+
+function countOpen(claims: ScoredClaim[]): Glance['openByStatus'] {
+  const counts = new Map<string, number>(Object.keys(STATUS_GROUPS).map((status) => [status, 0]));
+  for (const { status } of claims) counts.set(status, (counts.get(status) ?? 0) + 1);
+  return Array.from(counts, ([status, count]) => ({ status, count })).filter(
+    ({ status, count }) => count > 0 && (STATUS_GROUPS[status as ClaimStatus] ?? 'open') === 'open',
+  );
+}
 
 export function isForecast(claim: ScoredClaim): boolean {
   return claim.verifiability === 'not_checkable_future';
@@ -52,10 +71,9 @@ export function orderClaims(claims: ScoredClaim[]): NumberedClaim[] {
 export function summarize(briefing: DocumentBriefing): Glance {
   const claims = briefing.scored_claims;
   const { total_articles: articles, independent_evidence_streams: independentSources, warnings } = briefing.independence_summary;
-  const openByStatus = OPEN_STATUSES.map((status) => ({
-    status,
-    count: claims.filter((claim) => claim.status === status).length,
-  })).filter((item) => item.count > 0);
+  const openByStatus = countOpen(claims);
+  const notCheckable = claims.filter((claim) => claim.status === 'not_checkable').length;
+  const openQuestions = briefing.unresolved_questions.length;
   return {
     claims: claims.length,
     articles,
@@ -66,7 +84,9 @@ export function summarize(briefing: DocumentBriefing): Glance {
     forecastsMayDiffer: claims.filter(forecastMayDiffer).length,
     checkersDisagree: claims.filter((claim) => (claim.disputed_quotes?.length ?? 0) > 0).length,
     openByStatus,
-    notCheckable: claims.filter((claim) => claim.status === 'not_checkable').length,
+    notCheckable,
+    openQuestions,
+    nothingOpen: openByStatus.length + notCheckable + openQuestions === 0,
     searchNotes: warnings.length,
   };
 }

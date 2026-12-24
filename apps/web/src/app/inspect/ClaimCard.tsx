@@ -163,15 +163,13 @@ export function ClaimCard({
     <li>
       <details className={`${styles.claimRow} ${differs ? styles.claimDiffers : ''}`}>
         <summary className={styles.claimSummary}>
-          <span className={styles.claimSummaryBody}>
-            <span className={styles.claimMeta}>
-              {number}. <strong className={styles.statusLabel}>{status.label}</strong>
-              {' · '}
-              <RowReason claim={claim} compared={compared} />
-            </span>
-            <h3 className={styles.claimRowText}>{claim.text}</h3>
-            {cautions.length > 0 ? <span className={styles.differsLabel}>{`Caution: ${cautions.join('; ')}`}</span> : null}
+          <span className={styles.claimMeta}>
+            {number}. <strong className={styles.statusLabel}>{status.label}</strong>
+            {' · '}
+            <RowReason claim={claim} compared={compared} />
           </span>
+          <h3 className={styles.claimRowText}>{claim.text}</h3>
+          {cautions.length > 0 ? <span className={styles.differsLabel}>{`Caution: ${cautions.join('; ')}`}</span> : null}
         </summary>
         <div className={styles.claimBody}>
           <p className={styles.kindRow}>

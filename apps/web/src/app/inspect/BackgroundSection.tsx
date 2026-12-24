@@ -43,10 +43,8 @@ function Topic({ topic, context }: { topic: BackgroundTopic; context: Background
     <li className={styles.topic}>
       <details className={styles.claimRow}>
         <summary className={styles.claimSummary}>
-          <span className={styles.claimSummaryBody}>
-            <h3 className={styles.claimRowText}>{topic.title}</h3>
-            <span className={styles.claimMeta}>{topic.description ?? KINDS[topic.kind]}</span>
-          </span>
+          <h3 className={styles.claimRowText}>{topic.title}</h3>
+          <span className={styles.claimMeta}>{topic.description ?? KINDS[topic.kind]}</span>
         </summary>
         <div className={styles.claimBody}>
           <p className={styles.metaLabel}>{KINDS[topic.kind]}</p>
