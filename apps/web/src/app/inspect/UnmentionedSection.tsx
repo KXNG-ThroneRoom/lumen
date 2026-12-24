@@ -76,7 +76,7 @@ export function UnmentionedSection({ found }: { found: UnmentionedDetails }) {
           <div className={styles.panelBody}>
             {rest.length > 0 ? <DetailList details={rest} label="More details from other reports" /> : null}
             <p className={styles.muted}>
-              {`Compared ${countOf(found.sentences_compared, 'sentence', 'sentences')} from ${countOf(found.reports_compared, 'other report', 'other reports')}. `}
+              {`The model was offered ${countOf(found.sentences_compared, 'sentence', 'sentences')} from ${countOf(found.reports_compared, 'other report', 'other reports')}. `}
               {found.model
                 ? `A language model (${found.model}) picked sentence numbers. Fixed rules chose which sentences it saw and the order shown.`
                 : ''}

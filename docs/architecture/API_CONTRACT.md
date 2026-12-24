@@ -657,7 +657,7 @@ Returns `analysis_label` (`"analysis, not fact"`), `latest`, `run_count` and `li
 
 ### POST /documents/{document_id}/analyze
 
-Runs the stages in order and returns a `DocumentBriefing`: claims, coverage, evidence, a comparison with details in other reports, scoring under `lumen.rules.v0.3`, then the briefing. The body is optional.
+Runs the stages and returns a `DocumentBriefing`: claims, coverage, then evidence and a comparison with details in other reports side by side, then scoring under `lumen.rules.v0.3`, then the briefing. The body is optional.
 
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -713,25 +713,25 @@ It uses the newest claim list, the newest evidence run made for that list, and t
 | --- | --- |
 | `status` | `compared` or `not_compared`. |
 | `reason` | Null when compared. Otherwise `no_model`, `model_failed`, `no_other_reports`, `unclear_event` (no other report clearly covers the same event) or `nothing_stood_out` (no sentence passed the fixed rules, so no model was asked). |
-| `summary` | A fixed sentence to show with the result. |
-| `details[]` | At most 6. Each has `detail_id`, `independent_sources`, `source_note` ("From one source only." or "Reported by N independent sources.") and `quotes[]`. |
+| `summary` | Fixed sentences to show with the result. It says when the model did not see the whole article. |
+| `details[]` | At most 6. Each has `detail_id`, `independent_sources`, `source_note` ("From one source only." or "Reported by N independent sources.", followed by how many are quoted if not all are) and `quotes[]`. |
 | `quotes[]` | At most 3, one per independent stream: `document_id`, `outlet`, `url` (null for pasted text), `published_at`, exact `quote` with `quote_start` and `quote_end`, `cluster_id` and `wire_services`. |
 | `details_not_listed` | Details found beyond the first 6. |
-| `reports_compared`, `sentences_compared` | Other reports read, and sentences the model was offered. |
-| `instruction_like_skipped` | Sentences withheld from the model because they read like instructions to one, in the other reports or in this article. |
+| `reports_compared`, `sentences_compared` | Sentences the model was offered, and the reports they came from. A report that added no offered sentence is not counted. |
+| `instruction_like_skipped` | Sentences withheld from the model because they read like instructions to one or direct a reader to select or skip sentences, in the other reports or in this article. |
 | `run_id`, `model`, `prompt_id`, `prompt_version`, `model_latency_ms`, `model_cost_usd` | The stored run and its model call. Null when there was none. The cost is an estimate, and null if unknown. |
 | `rule_version`, `limitations` | Shown with the details. |
 
 How it works:
 
 1. Streams that contain the article, and reports that do not clearly share its event, are left out.
-2. Fixed rules keep sentences that share a word with the article and add a name or figure it lacks, or have little wording in common with any one of its sentences. They drop sentences that the article already states, that repeat eight or more of its words in a row, that read like instructions to a model, that are quoted speech with no speaker, a report's opening sentence if at least 40% of its key words are in the article, and page furniture such as bylines. A calendar date or a dateline alone does not count as new. This happens before the model call, so the model cannot bring a dropped sentence back.
-3. Up to 36 sentences, at most 12 per stream, go to the model with up to 20,000 characters of the article. Wire reports take the first turn.
+2. Fixed rules keep sentences that share a word with the article and add a name or figure it lacks, or have little wording in common with any one of its sentences. They drop sentences that the article already states, that repeat eight or more of its words in a row, that read like instructions to a model or direct a reader to select or skip sentences, that are quoted speech with no speaker, a report's opening sentence, or a headline above it, if at least 40% of its key words are in the article, and page furniture such as bylines. A calendar date or a dateline alone does not count as new. This happens before the model call, so the model cannot bring a dropped sentence back.
+3. Up to 36 sentences, at most 12 per stream, go to the model with up to 20,000 characters of the article. The model is told whether that text is complete. Wire reports take the first turn.
 4. The model returns groups of sentence numbers and nothing else. Unknown and repeated numbers are dropped and counted in the stored run and the ledger.
 5. Code splits a group unless its sentences share a new word and do not differ in figures or contradict each other. Nearly identical sentences count as one source.
 6. Details from more independent streams come first, then those from streams that credit a wire service.
 
-Each run is stored as an `unmentioned_details` record with an `other_reports_compared` ledger event. A matching run is reused without a new call. A model failure adds `other_reports_comparison_failed`, and the next analysis tries again. With `deterministic_only`, nothing is stored and `reason` is `no_model`, or `no_other_reports` if there is no other independent report. `GET /documents/{document_id}/briefing` shows the newest finished run for the coverage report in use, if the evidence run was model-assisted.
+Each run is stored as an `unmentioned_details` record with an `other_reports_compared` ledger event. A matching run is reused without a new call. A model failure adds `other_reports_comparison_failed`, naming the model and prompt tried, and the next analysis tries again. If a matching run is reused after a failure, one more `other_reports_compared` event marks it as current. With `deterministic_only`, nothing is stored and `reason` is `no_model`, or `no_other_reports` if there is no other independent report. `GET /documents/{document_id}/briefing` shows the outcome of the newest attempt for the coverage report in use, including a failure, if the evidence run was model-assisted. It never falls back to an older list.
 
 **Scored claim.** Repeats the claim's text, quote, offsets, kind, verifiability and speaker, then adds:
 
