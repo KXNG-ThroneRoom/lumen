@@ -187,8 +187,14 @@ def _chunks(paragraphs: list[tuple[int, str]], limit: int = CHUNK_WORDS) -> list
     return chunks
 
 
-def _user_content(chunk: list[tuple[int, str]], context: tuple[int, str] | None) -> str:
-    parts: list[str] = []
+HEADLINE_ONLY_NOTE = (
+    "NOTE FROM LUMEN: a picture shows only this headline and no article text. Here the headline is the text to read: "
+    "extract its checkable claims by the same rules, and say in ambiguity_note what the headline leaves out.\n"
+)
+
+
+def _user_content(chunk: list[tuple[int, str]], context: tuple[int, str] | None, headline_only: bool = False) -> str:
+    parts: list[str] = [HEADLINE_ONLY_NOTE] if headline_only else []
     if context is not None:
         parts.append(
             "CONTEXT ONLY (the article's opening paragraph, already processed; "
@@ -368,6 +374,7 @@ def extract_claims(
     effort: Effort = "medium",
     prompt: PromptSpec | None = None,
     store: Any | None = None,
+    headline_only: bool = False,
 ) -> ExtractionRun:
     """Propose claims with the model, accept only those whose quote is in `text`.
 
@@ -395,7 +402,7 @@ def extract_claims(
         context = first if chunk[0][0] != first[0] else None
         output, record = llm.structured(
             prompt=prompt,
-            user_content=_user_content(chunk, context),
+            user_content=_user_content(chunk, context, headline_only),
             schema=ClaimProposals,
             model=model,
             effort=effort,

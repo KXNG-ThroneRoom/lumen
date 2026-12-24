@@ -88,8 +88,10 @@ from .screenshots import (
     ScreenshotError,
     ScreenshotIngestRequest,
     ScreenshotIngestResponse,
+    default_ocr_extractor,
     ingest_screenshot_request,
     lookup_provenance,
+    shows_only_a_headline,
 )
 from .source_graph import build_source_graph
 from .storage import LedgerEvent, Store, StoredDocument, default_data_dir
@@ -357,7 +359,7 @@ def ingest_screenshot_route(
     request: ScreenshotIngestRequest, store: Store = Depends(get_store)
 ) -> ScreenshotIngestResponse:
     try:
-        return ingest_screenshot_request(request, store)
+        return ingest_screenshot_request(request, store, ocr_extractor=default_ocr_extractor())
     except ScreenshotError as exc:
         raise HTTPException(
             status_code=422, detail={"code": exc.code, "stage": "validate", "message": exc.message}
@@ -428,7 +430,9 @@ def extract_document_claims(
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "No such document."})
     text = store.get_blob(document.text_sha256).decode("utf-8")
     try:
-        return extract_article_claims(text, document_id=document_id, llm=llm, store=store)
+        return extract_article_claims(
+            text, document_id=document_id, llm=llm, store=store, headline_only=shows_only_a_headline(document)
+        )
     except LLMError as exc:
         store.append_event(
             operation="claims_extraction_failed",

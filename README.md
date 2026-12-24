@@ -36,7 +36,7 @@ Two paths exist side by side. The real pipeline is partly built, per `docs/PLAN.
 
 **Real articles (the `/inspect` page).** Works today, on your own machine:
 
-- Give it a public article link, pasted text, or a screenshot together with the words in it. For a link, Lumen fetches the page behind a safety guard, honors robots.txt, extracts the text, and stores the original page unmodified.
+- Give it a public article link, pasted text, or a screenshot. Words in a screenshot are read on your machine if Tesseract is installed. For a link, Lumen fetches the page behind a safety guard, honors robots.txt, extracts the text, and stores the original page unmodified.
 - A language model proposes claims. Code accepts a claim only if its quote is found in the text, and rejected proposals are kept and counted.
 - The page then shows each claim with its status, confidence band, passages for and against, and reasons; how many sources are independent (reprints of one wire story count as one); and the recorded steps with a ledger check.
 - Image or source details, headline and wording analysis, and challenges are on the same page.
@@ -45,7 +45,7 @@ Two paths exist side by side. The real pipeline is partly built, per `docs/PLAN.
 Know before you try it:
 
 - Claims are compared only with other accounts. The page searches GDELT, Google News and, if you set one up, your own search server, unless you clear the checkbox. In both live runs without a search server the search returned no usable article, so evidence appeared only for articles added by hand. Expect to add links or text yourself.
-- A screenshot without its words yields no claims. Lumen does not read text from images yet.
+- Words read from a screenshot can contain mistakes. Check them on the page and correct them if needed. Without Tesseract installed, you need to type them.
 - An analysis sends the text to Anthropic by default and may cost money. You can use a signed-in Claude Code or a model on your own machine instead; see `apps/api/README.md`. Local model quality has not been measured. Fetching and reading an article needs no model.
 
 **Controlled demo (the home page).** Local, deterministic, no network or model calls:
