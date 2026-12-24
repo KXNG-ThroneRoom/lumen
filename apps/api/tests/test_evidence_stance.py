@@ -528,6 +528,40 @@ def test_partly_worded_support_the_model_left_out_is_listed_but_neither_counted_
     assert [item["quote"] for item in scored.related_quotes] == [quote]
 
 
+ACTIONS = [
+    ("blast", "killed", "injured", "people"), ("clinic", "treated", "evacuated", "patients"),
+    ("company", "hired", "fired", "workers"), ("council", "approved", "rejected", "permits"),
+    ("Pentagon", "trained", "dismissed", "officers"), ("city", "sold", "bought", "buses"),
+]
+FIGURE_OF_THE_OTHER_ACTION = [
+    "The {who} {other} 27 and {same} 31 {what}.", "The {who} {other} 27 {what} and {same} 31.",
+    "The {who} {other} 27 {what} and {same} 31 {what}.", "The {who} {same} 31 and {other} 27 {what}.",
+    "The {who} {same} 31 {what} and {other} 27.", "The {who} {same} 31 {what}, and {other} 27 {what}.",
+    "The {who} that {other} 27 {what} {same} 31 {what}.", "The {who} {other} 27 {what} while it {same} 31.",
+    "At the {who} 27 {what} were {other} and 31 {same}.", "The {who} {same} 31 {what} while 27 were {other}.",
+    "The {who} {same} several {what} and {other} 27.", "The {who} {other} 27 {what} and {same} others.",
+    "The {who} {same} {what} and 27 {what} watched.", "The {who} {same} or {other} 27 {what}.",
+]
+FIGURE_OF_THE_SAME_ACTION = [
+    "The {who} {same} 27 and {other} 31 {what}.", "The {who} {same} 27 {what} and {other} 31.",
+    "The {who} {other} 31 {what} and {same} 27.", "At the {who} 27 {what} were {same} and 31 {other}.",
+    "The {who} {other} 31 {what} while 27 were {same}.",
+]
+
+
+@pytest.mark.parametrize(("who", "first", "second", "what"), ACTIONS, ids=lambda value: value)
+def test_a_figure_counts_only_for_its_own_action(who, first, second, what):
+    for same, other in ((first, second), (second, first)):
+        claim = f"The {who} {same} 27 {what}."
+        words = {"who": who, "same": same, "other": other, "what": what}
+        for pattern in FIGURE_OF_THE_OTHER_ACTION:
+            passage = pattern.format(**words)
+            assert check_stance_deterministic(claim, passage) is not SUPPORTED, passage
+        for pattern in FIGURE_OF_THE_SAME_ACTION:
+            passage = pattern.format(**words)
+            assert check_stance_deterministic(claim, passage) is not CONTRADICTED, passage
+
+
 def test_a_long_opening_sentence_is_compared_up_to_the_new_word_limit():
     opening = "PIER " + "one " * 58 + "ferry."
     assert len(opening.split()) == 60 and quote_size_problem(opening) is None

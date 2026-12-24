@@ -17,6 +17,7 @@ from .language import (
     Term,
     is_past_form,
     read,
+    stem,
 )
 from .types import EvidenceStance
 
@@ -29,6 +30,7 @@ CONVERSION_TOLERANCE = 0.03
 DEGREE_TOLERANCE = 1.0
 EXTENTS = frozenset("tall wide long deep high thick".split())
 CALLED_FALSE = "one of the two calls the statement false"
+OPPOSITE_ACTION = "the passage describes the opposite action or direction"
 HALF_A_YEAR = 6
 MONTH_ORDER = "january february march april may june july august september october november december".split()
 OPPOSITES = frozenset({EvidenceStance.SUPPORTED, EvidenceStance.CONTRADICTED})
@@ -49,6 +51,7 @@ class _Signals:
     unclear: list[str] = field(default_factory=list)
     differing_figure: str | None = None
     differing_date: str | None = None
+    figures_confirmed: bool = False
     set_aside: bool = False
 
 
@@ -59,11 +62,14 @@ def _insufficient(reason: str) -> RuleReading:
 def _resolve_refusals(reading: Reading, other: Reading) -> tuple[Reading, dict[int, str]]:
     axes, negators, kinds = list(reading.axes), list(reading.negators), {}
     other_decides = bool(other.refusals) or any(item.axis == "approval" for item in other.axes)
+    known = reading.action_keys | other.action_keys
+    counted = {key for item in reading.quantities for key in reading.governing_actions(item, known)}
     for at in reading.refusals:
         followed = any(item.axis == "approval" and item.index > at for item in reading.axes)
-        if other_decides and not followed:
+        counts_things = stem(reading.pieces[at].raw) in counted
+        if other_decides and (counts_things or not followed):
             axes.append(AxisWord("approval", -1, at, reading.pieces[at].clause))
-        else:
+        elif not counts_things:
             negators.append(at)
             kinds[at] = "refusal"
     resolved = replace(reading, axes=sorted(axes, key=lambda item: item.index), negators=sorted(negators), refusals=[])
@@ -186,7 +192,7 @@ def _compare_axes(claim: Reading, evidence: Reading, negated: tuple[set[int], se
         if any(item.sign != scored[0][1].sign and not _has_other_subject(claim, evidence, item) for item in elsewhere):
             verdicts.add("unclear")
         if verdicts == {"opposed"}:
-            signals.opposed.append("the passage describes the opposite action or direction")
+            signals.opposed.append(OPPOSITE_ACTION)
         elif verdicts != {"aligned"}:
             signals.unclear.append("the passage describes the action in more than one way")
     return matched, clauses
@@ -294,8 +300,8 @@ def _comparable(claim: Reading, wanted: Quantity, evidence: Reading, item: Quant
 
 
 def _counts_something_else(claim: Reading, wanted: Quantity, evidence: Reading, item: Quantity) -> bool:
-    theirs = evidence.actions_in(item.clause)
-    return bool(theirs) and not theirs & claim.actions_in(wanted.clause)
+    known = claim.action_keys | evidence.action_keys
+    return claim.governing_actions(wanted, known) != evidence.governing_actions(item, known)
 
 
 def _figure_result(wanted: Quantity, item: Quantity) -> str:
@@ -338,7 +344,7 @@ def _rounds_to(wanted: Quantity, item: Quantity) -> bool:
 
 
 def _compare_figures(claim: Reading, evidence: Reading, signals: _Signals) -> int:
-    compared = 0
+    compared, confirmed = 0, 0
     for wanted in claim.quantities:
         results: dict[str, Quantity] = {}
         skipped = False
@@ -346,18 +352,20 @@ def _compare_figures(claim: Reading, evidence: Reading, signals: _Signals) -> in
             if not _comparable(claim, left, evidence, right):
                 continue
             result = _figure_result(left, right)
-            if result == "different" and _counts_something_else(claim, left, evidence, right):
+            if _counts_something_else(claim, left, evidence, right):
                 skipped = True
                 continue
             results[result] = right
         signals.set_aside |= skipped and not results
         compared += bool(results)
         if "same" in results:
+            confirmed += bool(claim.governing_actions(wanted, claim.action_keys))
             continue
         if "different" in results and "loose" not in results:
             signals.differing_figure = f"{wanted.shown} in the claim, {results['different'].shown} in the passage"
         else:
             signals.unclear.append(f"the passage does not clearly give the claim's figure {wanted.shown}")
+    signals.figures_confirmed = bool(confirmed) and confirmed == len(claim.quantities)
     return compared
 
 
@@ -460,6 +468,9 @@ def compare_readings(first: Reading, second: Reading) -> RuleReading:
     signals = _Signals()
     axis_matches, axis_clauses = _compare_axes(claim, evidence, negated, signals)
     figures = _compare_figures(claim, evidence, signals)
+    if OPPOSITE_ACTION in signals.opposed and signals.figures_confirmed and not (claim.negators or evidence.negators):
+        signals.opposed.remove(OPPOSITE_ACTION)
+        signals.unclear.append("the passage gives the claim's figure for the same action, beside an opposite one")
     units = list(_units(claim, evidence))
     matched, total = sum(units) + axis_matches, len(units) + len(claim.axes)
     if not matched or matched + figures < MIN_MATCHED_UNITS or matched < MIN_ALIGNMENT * total or axis_matches < len(claim.axes):
