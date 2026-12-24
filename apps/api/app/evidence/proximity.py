@@ -7,6 +7,7 @@ from typing import Any
 from ..coverage.documents import CoverageDocument, url_host
 from ..coverage.origin import WIRE_SERVICES, detect_origins
 from ..coverage.types import DependencySignal
+from ..screenshots import PROVENANCE_LABEL
 from ..storage import StoredDocument
 from .types import SourceProximity
 
@@ -139,16 +140,17 @@ def _classify(details: Mapping[str, Any], text: str, signals: list[tuple[str, st
     kinds = {kind for kind, _ in signals}
     if details.get("content_kind") == "social_post" or any(_on_host(item, _SOCIAL_HOSTS) for item in addresses):
         return SourceProximity.SOCIAL_POST
-    if _is_primary(details, addresses, text):
+    from_picture = details.get("provenance") == PROVENANCE_LABEL
+    if not from_picture and _is_primary(details, addresses, text):
         return SourceProximity.PRIMARY_DOCUMENT
     if "wire_credit" in kinds:
         return SourceProximity.WIRE_COPY
-    if _is_official(addresses, text, signals):
+    if not from_picture and _is_official(addresses, text, signals):
         return SourceProximity.OFFICIAL_STATEMENT
     dependent = {"syndication_notice", "single_social_origin", "citation_link", "circular_reference", "press_release_origin"}
     if kinds & dependent or _CITES_OUTLET.search(text):
         return SourceProximity.SECONDHAND
-    if _has_named_byline(details, text):
+    if not from_picture and _has_named_byline(details, text):
         return SourceProximity.DIRECT_REPORTING
     return SourceProximity.UNKNOWN
 

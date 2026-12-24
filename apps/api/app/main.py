@@ -15,6 +15,18 @@ from .audit import append_audit_event, create_genesis_event, verify_audit_chain
 
 from .briefing import generate_briefing
 from .briefing_v1 import BriefingError, DocumentBriefing, build_document_briefing
+from .challenges import (
+    CHALLENGE_LIMITATIONS,
+    ChallengeError,
+    ChallengeList,
+    ChallengeRecord,
+    ChallengeResolution,
+    ChallengeSubmission,
+    ResolutionRequest,
+    list_challenges,
+    resolve_challenge,
+    submit_challenge,
+)
 from .claim_extraction import extract_claims
 from .claims import EXTRACTION_LIMITATIONS, extract_claims as extract_article_claims
 from .claims.types import ExtractionRun
@@ -71,6 +83,14 @@ from .pipeline import AnalysisError, AnalyzeRequest, analyze_document
 from .rhetoric import FRAMING_LIMITATIONS, FramingError, FramingLookup, FramingRequest, FramingRun, analyze_framing, load_framing_run
 from .rhetoric import RECORD_KIND as FRAMING_RECORD_KIND
 from .scoring import apply_scoring
+from .screenshots import (
+    ProvenanceLookup,
+    ScreenshotError,
+    ScreenshotIngestRequest,
+    ScreenshotIngestResponse,
+    ingest_screenshot_request,
+    lookup_provenance,
+)
 from .source_graph import build_source_graph
 from .storage import LedgerEvent, Store, StoredDocument, default_data_dir
 
@@ -310,9 +330,12 @@ def ingest_url_route(request: UrlIngestRequest, store: Store = Depends(get_store
         ) from exc
 
 
+_PRIVATE_INPUT_PATHS = ("/ingest/text", "/ingest/screenshot", "/challenges")
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_error_without_submitted_text(request: Request, exc: RequestValidationError) -> Response:
-    if request.url.path != "/ingest/text":
+    if not request.url.path.startswith(_PRIVATE_INPUT_PATHS):
         return await request_validation_exception_handler(request, exc)
     issues = [{"type": item["type"], "loc": list(item["loc"]), "msg": item["msg"]} for item in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": issues})
@@ -327,6 +350,25 @@ def ingest_text_route(request: TextIngestRequest, store: Store = Depends(get_sto
             status_code=422,
             detail={"code": exc.code, "stage": exc.stage, "message": exc.message},
         ) from exc
+
+
+@app.post("/ingest/screenshot", response_model=ScreenshotIngestResponse)
+def ingest_screenshot_route(
+    request: ScreenshotIngestRequest, store: Store = Depends(get_store)
+) -> ScreenshotIngestResponse:
+    try:
+        return ingest_screenshot_request(request, store)
+    except ScreenshotError as exc:
+        raise HTTPException(
+            status_code=422, detail={"code": exc.code, "stage": "validate", "message": exc.message}
+        ) from exc
+
+
+@app.get("/documents/{document_id}/provenance", response_model=ProvenanceLookup)
+def get_document_provenance(document_id: str, store: Store = Depends(get_store)) -> ProvenanceLookup:
+    if store.get_document(document_id) is None:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "No such document."})
+    return lookup_provenance(store, document_id)
 
 
 @app.get("/documents/{document_id}")
@@ -564,4 +606,33 @@ def get_document_briefing(document_id: str, store: Store = Depends(get_store)) -
     except BriefingError as exc:
         raise HTTPException(
             status_code=404 if exc.code == "not_found" else 409, detail={"code": exc.code, "message": exc.message}
+        ) from exc
+
+
+@app.post("/challenges", response_model=ChallengeRecord)
+def submit_challenge_route(request: ChallengeSubmission, store: Store = Depends(get_store)) -> ChallengeRecord:
+    try:
+        return submit_challenge(request, store)
+    except ChallengeError as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code, "message": exc.message}) from exc
+
+
+@app.get("/challenges", response_model=ChallengeList)
+def list_challenges_route(
+    document_id: str | None = None, target_id: str | None = None, store: Store = Depends(get_store)
+) -> ChallengeList:
+    found = list_challenges(store, subject_document_id=document_id, target_id=target_id)
+    return ChallengeList(challenges=found, total=len(found), limitations=CHALLENGE_LIMITATIONS)
+
+
+@app.post("/challenges/{challenge_id}/resolve", response_model=ChallengeResolution)
+def resolve_challenge_route(
+    challenge_id: str, request: ResolutionRequest, store: Store = Depends(get_store)
+) -> ChallengeResolution:
+    try:
+        return resolve_challenge(challenge_id, request, store)
+    except ChallengeError as exc:
+        raise HTTPException(
+            status_code=409 if exc.code == "idempotency_key_reused" else 404,
+            detail={"code": exc.code, "message": exc.message},
         ) from exc

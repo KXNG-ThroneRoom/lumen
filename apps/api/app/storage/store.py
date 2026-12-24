@@ -186,6 +186,11 @@ def manual_text_document_id(raw: bytes) -> str:
     return "doc-" + sha256(b"manual_text\x00" + raw).hexdigest()[:16]
 
 
+def screenshot_document_id(image_sha256: str, text_sha256: str | None) -> str:
+    identity = f"screenshot\x00{image_sha256}{text_sha256 or ''}"
+    return "doc-" + sha256(identity.encode("ascii")).hexdigest()[:16]
+
+
 class StoredDocument(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -481,7 +486,10 @@ class Store:
             raise StorageError("raw_sha256 must be 64 lowercase hex characters")
         if doc.text_sha256 is not None and not _HEX64.match(doc.text_sha256):
             raise StorageError("text_sha256 must be 64 lowercase hex characters")
-        if doc.input_method == "manual_text":
+        if doc.input_method == "manual_text" and (doc.raw_content_type or "").startswith("image/"):
+            self.get_blob(doc.raw_sha256)
+            expected_id = screenshot_document_id(doc.raw_sha256, doc.text_sha256)
+        elif doc.input_method == "manual_text":
             expected_id = manual_text_document_id(self.get_blob(doc.raw_sha256))
         else:
             expected_id = "doc-" + doc.raw_sha256[:16]
@@ -567,6 +575,71 @@ class Store:
         except BaseException:
             conn.execute("ROLLBACK")
             raise
+
+    def put_record_with_event(
+        self,
+        kind: str,
+        record_id: str,
+        body: dict[str, Any],
+        *,
+        subject_id: str | None,
+        operation: str,
+        reason: str,
+        event_subject_id: str,
+        details: dict[str, Any],
+        actor_type: str = "system",
+        actor_id: str = "lumen.pipeline",
+    ) -> dict[str, Any]:
+        if not all(isinstance(value, str) and value for value in (kind, record_id, operation, event_subject_id)):
+            raise StorageError("record kind, record_id, operation and event_subject_id must be non-empty strings")
+        if not isinstance(body, dict):
+            raise StorageError("record body must be a dict")
+        body_json = _canonical(body, "record body")
+
+        conn = self._connect()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = conn.execute(
+                "SELECT body_json, subject_id FROM records WHERE kind = ? AND record_id = ?", (kind, record_id)
+            ).fetchone()
+            if row is None:
+                conn.execute(
+                    "INSERT INTO records (kind, record_id, subject_id, created_at, body_json)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (kind, record_id, subject_id, format_timestamp(datetime.now(timezone.utc)), body_json),
+                )
+            elif row["subject_id"] != subject_id:
+                raise StorageError(f"record {kind}/{record_id} already exists for another subject")
+            else:
+                body_json = row["body_json"]
+            logged = conn.execute(
+                "SELECT metadata_json FROM ledger_events WHERE subject_id = ? AND operation = ?",
+                (event_subject_id, operation),
+            ).fetchall()
+            if not any(json.loads(item["metadata_json"]).get("entry_id") == record_id for item in logged):
+                digest = sha256(body_json.encode("utf-8")).hexdigest()
+                self._insert_event(
+                    conn,
+                    operation=operation,
+                    reason=reason,
+                    input_payload={"entry_id": record_id},
+                    output_payload=json.loads(body_json),
+                    subject_id=event_subject_id,
+                    metadata={
+                        **details,
+                        "entry_id": record_id,
+                        "record_refs": [{"kind": kind, "record_id": record_id, "sha256": digest}],
+                    },
+                    actor_type=actor_type,
+                    actor_id=actor_id,
+                    model_version="none",
+                    prompt_hash="none",
+                )
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        return json.loads(body_json)
 
     def record_sha256(self, kind: str, record_id: str) -> str | None:
         """sha256 hex of the stored canonical body, or None if the record does not exist."""

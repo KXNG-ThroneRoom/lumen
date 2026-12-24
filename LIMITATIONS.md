@@ -6,7 +6,7 @@ Lumen is a tool for inspecting claims, evidence, uncertainty, provenance, and au
 
 This file has two parts:
 
-- **Part A — True today.** Limits of the code that exists now: the v0.6 controlled demo, and the real-article path (fetching, pasted text, claim extraction, source independence, evidence comparison, the scored briefing and framing analysis).
+- **Part A — True today.** Limits of the code that exists now: the v0.6 controlled demo, and the real-article path (fetching, pasted text, screenshots, claim extraction, source independence, evidence comparison, the scored briefing and framing analysis).
 - **Part B — Will apply once the rest of the pipeline ships.** Limits of the stages still being built per `docs/PLAN.md`. These do not describe current behavior.
 
 Some limits apply in both cases and are listed under "Applies in both".
@@ -99,12 +99,35 @@ Related references:
 - **A very short text can be quoted in full.** Quotes are capped, but a one-sentence post can fit inside the cap.
 - **Text may leave your machine.** Unless `deterministic_only` is set or a local model is used, the article text goes to the model provider.
 
+### Screenshots (`POST /ingest/screenshot`)
+
+- **Lumen never says whether an image shows what it appears to show.** It lists signals read from the file, each with its own limitation.
+- **The source is unverified.** A screenshot shows what the user captured. The interface around a post can be edited or cropped, and a file made to look ordinary will look ordinary here.
+- **Missing Content Credentials (C2PA) mean nothing.** Most images have none. When a marker is found, its signature is not checked.
+- **A visible handle is not an identity.** It is always labeled "handle shown in image: @X (unverified)".
+- **Lumen does not read the image itself.** The text comes from the caller's OCR tool or vision model and is not compared with the pixels.
+- **Two readings can share a mistake.** The comparison catches different wording, negations and handles, and figures that differ in value, sign, scale or unit or appear in only one reading. A bare number alone on a line is taken for an interface count, such as likes, so a model reading that drops one is not flagged. It can miss other small changes, such as one name in a long post, and can warn about harmless differences. The 0.70 threshold is a judgment call and has not been calibrated.
+- **The picture type and missing context are guesses from the text.** The rules are English only and have no measured error rate. An empty list does not mean the image is complete.
+- **The fingerprint may cover only the file's bytes.** Without Pillow the picture is not decoded, so a re-saved copy will not match.
+- **Screenshots are never treated as primary documents,** even when they show one. This can understate good evidence.
+- **Short text can appear in full.** Ingest and provenance responses shorten text only above 500 characters, so a short post or message is returned whole to anyone who can reach the API.
+- **The original image is kept,** including any location or device details inside the file.
+
+### Challenges (`POST /challenges`)
+
+- **Labels are self-described.** Lumen has no accounts, so anyone who can reach the API can file a challenge as a publisher or resolve one.
+- **Filing or resolving a challenge changes no result.** An accepted correction needs a separate, versioned change.
+- **Entries are permanent.** There is no way to edit or remove one, including personal details entered by mistake.
+- **The list is not paginated.** `GET /challenges` returns every matching entry in one response. Pagination and authentication are needed before public exposure.
+- **Retries need a key.** Without an `idempotency_key`, a decision sent again after a different one counts as a new decision and takes effect.
+- **"Public" means visible to anyone who can reach this API.** No hosted ledger exists yet.
+
 ### Controlled demo (v0.6)
 
 - The home page shows one controlled, fixture-backed claim story with four tabs: Story, Evidence, Why uncertain, and Audit.
 - No URL fetching, crawling, scraping, RSS polling, or network enrichment happens in the default demo path.
 - No model calls happen in the default demo path.
-- No screenshot input, phone app, user accounts, or hosted service exists yet.
+- The demo has no screenshot input. No phone app, user accounts, or hosted service exists yet.
 - Manual input is controlled local text only. Submitted text, source labels, `source_url`, and URL-looking strings are user assertions and metadata. They are not fetched, authenticated, archived, or verified.
 - Manual input is a container of claims, not evidence that the claims are true.
 - Fixture data and manual submissions do not reflect the complexity of live news.
@@ -131,7 +154,7 @@ Lumen does not bypass paywalls, logins, or bot blocking. Sites that block automa
 
 ### Screenshot inputs
 
-A screenshot shows what the user captured. Lumen cannot confirm where it came from, whether it was edited, or whether it is complete. The source of a screenshot is user-supplied and unverified, and outputs will say so. Reading text from images can also introduce errors.
+The API already accepts screenshots with text read elsewhere; see Part A. Still to come are reading text from the image, searching for the published original, and an upload page. Reading text from images will introduce errors of its own.
 
 ### Hosted-budget caps
 

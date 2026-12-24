@@ -17,6 +17,7 @@ from .coverage.matrix import CoverageMatrix, build_coverage_matrix
 from .evidence import RECORD_KIND as EVIDENCE_RECORD_KIND
 from .evidence import EvidenceRun
 from .ingest import TEXT_PROVENANCE_NOTICE
+from .screenshots import OCR_MODEL_DISAGREEMENT_WARNING, PROVENANCE_LABEL, SCREENSHOT_NOTICE, lookup_provenance
 from .scoring_v3 import RULE_VERSION_V3, ScoredClaim, score_real_claims
 from .storage import StorageError, Store, StoredDocument
 
@@ -178,8 +179,21 @@ def _load_stages(
     return _Stages(claims, evidence, coverage, [NEWER_COVERAGE] if outdated else [])
 
 
+def _is_screenshot(document: StoredDocument) -> bool:
+    return document.metadata.get("provenance") == PROVENANCE_LABEL
+
+
+def _screenshot_limitations(store: Store, document: StoredDocument) -> list[str]:
+    if not _is_screenshot(document):
+        return []
+    found = lookup_provenance(store, document.document_id)
+    warning = [OCR_MODEL_DISAGREEMENT_WARNING] if found.any_ocr_model_disagreement else []
+    return list(dict.fromkeys([*warning, *found.limitations]))
+
+
 def _provenance(document: StoredDocument) -> ProvenanceReceipt:
     fetched = document.input_method == "url"
+    supplied_notice = SCREENSHOT_NOTICE if _is_screenshot(document) else TEXT_PROVENANCE_NOTICE
     return ProvenanceReceipt(
         document_id=document.document_id,
         input_method=document.input_method,
@@ -188,7 +202,7 @@ def _provenance(document: StoredDocument) -> ProvenanceReceipt:
         fetched_at=document.fetched_at,
         url=document.final_url if fetched else document.metadata.get("unverified_user_supplied_url"),
         url_was_fetched=fetched,
-        notice=URL_PROVENANCE_NOTICE if fetched else TEXT_PROVENANCE_NOTICE,
+        notice=URL_PROVENANCE_NOTICE if fetched else supplied_notice,
     )
 
 
@@ -337,7 +351,7 @@ def build_document_briefing(
         unresolved_questions=unresolved_questions(scored),
         model_assisted="model_assisted" in {run.method for run in (stages.claims, stages.evidence) if run is not None},
         model_disclosures=_model_disclosures(stages),
-        limitations=[*_limitations(stages, matrix), *problems],
+        limitations=[*_screenshot_limitations(store, document), *_limitations(stages, matrix), *problems],
         audit_refs=_audit_refs(store, document_id, stages),
         ledger_verified=store.verify_ledger().valid,
         created_at=datetime.now(timezone.utc),
