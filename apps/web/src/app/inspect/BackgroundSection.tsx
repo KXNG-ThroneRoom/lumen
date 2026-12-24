@@ -112,8 +112,7 @@ export function BackgroundSection({ context }: { context: BackgroundContext }) {
               {rest.length > 0 ? <TopicList topics={rest} context={context} label="More background topics" /> : null}
               <p className={styles.muted}>
                 {context.model ? `A language model (${context.model}) named topics from the article. ` : ''}
-                Fixed rules checked that each topic is in the article and that the page is about the same subject. Only the
-                topic names were sent to Wikipedia. The extracts are Wikipedia&apos;s own words.
+                Fixed rules compared each topic and each page with the article. The extracts are Wikipedia&apos;s own words.
               </p>
               <ul className={styles.limits} aria-label="Limits of this background">
                 {context.limitations
@@ -125,6 +124,20 @@ export function BackgroundSection({ context }: { context: BackgroundContext }) {
             </div>
           </details>
         </>
+      ) : null}
+      {context.sent_titles.length > 0 ? (
+        <details>
+          <summary className={styles.techSummary}>Words sent to Wikipedia</summary>
+          <p className={styles.muted}>
+            These are search words, not findings. A language model suggested them, and a topic can be listed here even if no
+            page was shown for it. Nothing else from the article was sent to Wikipedia.
+          </p>
+          <ul className={styles.plainList} aria-label="Words sent to Wikipedia">
+            {context.sent_titles.map((title) => (
+              <li key={title}>{title}</li>
+            ))}
+          </ul>
+        </details>
       ) : null}
     </section>
   );

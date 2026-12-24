@@ -14,7 +14,7 @@ from .background import (
     background_enabled,
     latest_background,
     look_up_background,
-    record_failed_model,
+    record_failed_background,
     reusable_background,
 )
 from .briefing_v1 import DocumentBriefing, build_document_briefing, latest_claims
@@ -311,24 +311,47 @@ def _background_stage(
     model: str | None,
     effort: Effort | None,
     client: httpx.Client | None,
-) -> BackgroundRun | None:
+) -> BackgroundRun:
     found = reusable_background(store, document_id, model or default_model, effort)
     if found is not None:
         return found
     try:
         llm = open_model()
     except Exception:
-        return latest_background(store, document_id)
+        found = reusable_background(store, document_id, None, effort, any_model=True) if model is None else None
+        return found or record_failed_background(
+            store, document_id, "model_failed", "model_unavailable", model=model or default_model, effort=effort
+        )
     served_by_default = getattr(llm, "default_model", None)
     if model is None and served_by_default != default_model:
         found = reusable_background(store, document_id, served_by_default, effort)
         if found is not None:
             return found
     try:
-        look_up_background(document_id, store, llm, model=model, effort=effort, client=client)
+        return look_up_background(document_id, store, llm, model=model, effort=effort, client=client)
     except LLMError as exc:
-        record_failed_model(document_id, store, exc.code)
-    return latest_background(store, document_id)
+        reuse = model is None and exc.code == "no_credentials"
+        found = reusable_background(store, document_id, None, effort, any_model=True) if reuse else None
+        return found or record_failed_background(
+            store, document_id, "model_failed", exc.code, model=model or served_by_default, effort=effort
+        )
+
+
+def _safe_background_stage(
+    document_id: str,
+    store: Store,
+    open_model: OpenModel,
+    default_model: str | None,
+    model: str | None,
+    effort: Effort | None,
+    client: httpx.Client | None,
+) -> BackgroundRun:
+    try:
+        return _background_stage(document_id, store, open_model, default_model, model, effort, client)
+    except Exception:
+        return record_failed_background(
+            store, document_id, "unfinished", "unexpected_error", model=model or default_model, effort=effort
+        )
 
 
 def analyze_document(
@@ -358,7 +381,7 @@ def analyze_document(
     background = None
     if discover and open_model is not None and background_enabled():
         background = _background_pool.submit(
-            _background_stage, document_id, store, open_model, default_model, model, effort, discovery_client
+            _safe_background_stage, document_id, store, open_model, default_model, model, effort, discovery_client
         )
     comparing = None
     try:

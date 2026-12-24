@@ -6,11 +6,12 @@ import re
 import time
 import unicodedata
 from collections.abc import Iterable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-from typing import Any, Literal
+from threading import Lock
+from typing import Any, Literal, TypeVar
 from urllib.parse import quote
 
 import httpx
@@ -35,7 +36,7 @@ RECORD_KIND = "background_context"
 EVENT_OPERATION = "background_looked_up"
 FAILED_OPERATION = "background_lookup_failed"
 PROMPT_ID = "background_topics"
-RULE_VERSION = "lumen.background.v0.1"
+RULE_VERSION = "lumen.background.v0.2"
 DEFAULT_EFFORT: Effort = "low"
 
 WIKIPEDIA_HOST = "en.wikipedia.org"
@@ -72,12 +73,14 @@ MAX_LOOKUPS_AT_ONCE = 3
 
 Kind = Literal["person", "organisation", "issue"]
 Status = Literal["looked_up", "not_looked_up"]
-Reason = Literal["model_failed", "wikipedia_failed", "no_topics", "no_pages"]
+Reason = Literal["model_failed", "wikipedia_failed", "unfinished", "no_topics", "no_pages"]
 
 FOUND = "What Wikipedia says about the people and issues in this article, in its own words."
+PARTIAL = "Wikipedia did not answer every request, so a topic or a detail may be missing."
 EXPLANATIONS: dict[str, str] = {
+    "unfinished": "Background was not looked up because the step did not finish.",
     "model_failed": "Background was not looked up. The language model that names the topics did not return a usable answer.",
-    "wikipedia_failed": "Background was not looked up. Wikipedia could not be reached or did not send a usable answer.",
+    "wikipedia_failed": "Background was not looked up. Wikipedia did not answer every request in a usable way.",
     "no_topics": "No background is shown. Lumen found no topic in this article that was clear enough to look up.",
     "no_pages": "No background is shown. Lumen found no Wikipedia page that was clearly about the same subject.",
 }
@@ -90,8 +93,9 @@ LIMITATIONS: list[str] = [
     "Fixed rules match a page to the article by shared words. They can still pick the wrong page, such as one about someone "
     "with the same name.",
     "At most four topics are shown, so a person or side that matters can be missing.",
-    "The count of government sites covers links to outside sites, including a few that are not references. It goes by web "
-    "address and a short list of state news agencies and broadcasters, so it can miss some.",
+    "The count of government sites covers all links from a page to outside sites, not only its references. Links to "
+    "libraries, to Wikipedia's own sites and to archive copies that do not show the original address are left out of both numbers.",
+    "Government sites are recognized by web address and a short list of state news agencies and broadcasters, so some are missed.",
     "Publicly funded outlets with their own editors, such as the BBC, DW, RFE/RL and Al Jazeera, are not counted as "
     "government sites.",
     "The count shows where a page's links go. It does not show whether the page is balanced.",
@@ -130,6 +134,8 @@ _REPEATS = re.compile(
 )
 _QUALIFIER = re.compile(r"\s*\([^()]*\)\Z")
 _POSSESSIVE = re.compile(r"(?<=\w)['\u2019]s\b")
+_persist_lock = Lock()
+_T = TypeVar("_T")
 _lookup_pool = ThreadPoolExecutor(MAX_LOOKUPS_AT_ONCE, thread_name_prefix="lumen-background")
 
 
@@ -182,6 +188,7 @@ class BackgroundContext(_Strict):
     run_id: str | None = None
     status: Status
     reason: Reason | None = None
+    incomplete: bool = False
     summary: str
     topics: list[BackgroundTopic] = Field(default_factory=list, max_length=MAX_TOPICS)
     source: str = SOURCE
@@ -202,7 +209,7 @@ class BackgroundContext(_Strict):
 
 class RejectedTopic(_Strict):
     title: str
-    reason: Literal["not_in_article", "no_matching_page", "repeated", "over_limit"]
+    reason: Literal["not_in_article", "no_matching_page", "lookup_failed", "repeated", "over_limit"]
 
 
 class BackgroundRun(_Strict):
@@ -238,6 +245,14 @@ class _Page:
 class _Lookup:
     client: httpx.Client
     sent: list[str] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+    def answer(self, pending: Future[_T]) -> _T | None:
+        try:
+            return pending.result()
+        except WikipediaError as exc:
+            self.problems.append(str(exc))
+            return None
 
 
 def background_enabled() -> bool:
@@ -481,10 +496,7 @@ def _title_closeness(topic: ProposedTopic, page: _Page) -> float:
 
 
 def _search_match(lookup: _Lookup, topic: ProposedTopic, article: _Article) -> tuple[_Page, list[str]] | None:
-    try:
-        pages = _pages_by_search(lookup, topic.title)
-    except WikipediaError:
-        return None
+    pages = _pages_by_search(lookup, topic.title)
     closeness = {page.page_id: _title_closeness(topic, page) for page in pages}
     for page in sorted(pages, key=lambda item: -closeness[item.page_id]):
         if closeness[page.page_id]:
@@ -495,10 +507,7 @@ def _search_match(lookup: _Lookup, topic: ProposedTopic, article: _Article) -> t
 
 
 def _references(client: httpx.Client, page: _Page) -> ReferenceCount | None:
-    try:
-        parsed = _ask(client, action="parse", pageid=str(page.page_id), prop="externallinks").get("parse")
-    except WikipediaError:
-        return None
+    parsed = _ask(client, action="parse", pageid=str(page.page_id), prop="externallinks").get("parse")
     links = parsed.get("externallinks") if isinstance(parsed, dict) else None
     return count_references(links) if isinstance(links, list) else None
 
@@ -518,8 +527,8 @@ def _history(client: httpx.Client, page: _Page) -> tuple[str, str] | None:
         )
         raw = found["pages"][0]
         text = _clean(raw["extract"]) if raw["revisions"][0]["revid"] == page.revision_id else ""
-    except (WikipediaError, KeyError, IndexError, TypeError, AttributeError):
-        return None
+    except (KeyError, IndexError, TypeError, AttributeError):
+        raise WikipediaError("unexpected response") from None
     heading, lines = None, []
     for line in text.split("\n"):
         mark = _HEADING.match(line)
@@ -578,19 +587,19 @@ def _short_summary(sentences: list[_Sentence]) -> tuple[str, int]:
 
 def reference_wording(count: ReferenceCount | None) -> tuple[str, str | None]:
     if count is None:
-        return "Lumen could not count this page's references.", None
+        return "Lumen could not count this page's links to outside sites.", None
     if not count.total:
-        return "Lumen found no references to outside sites on this page.", None
+        return "Lumen found no links to outside sites to count on this page.", None
     if not count.government:
-        return f"0 of {count.total} references on this page are government sites that Lumen recognizes.", None
+        return f"Of {count.total} outside links counted on this page, 0 go to government sites that Lumen recognizes.", None
     named = ", ".join(f"{country} {number}" for country, number in count.by_country[:3])
     others = sum(number for _, number in count.by_country[3:])
     listed = f"{named}, others {others}" if others else named
-    note = f"{count.government} of {count.total} references on this page are government sites ({listed})."
+    note = f"Of {count.total} outside links counted on this page, {count.government} go to government sites ({listed})."
     country, most = count.by_country[0]
     if most <= GOVERNMENT_SHARE * count.total:
         return note, None
-    return note, f"More than a third of this page's references are government sites of one country: {country}. Read it with that in mind."
+    return note, f"More than a third of the outside links counted go to government sites of one country: {country}. Read it with that in mind."
 
 
 def _topic(
@@ -645,13 +654,19 @@ def _choose(
         words = _same_subject(topic, page, article) if page else None
         matches[topic.title] = (page, words) if page and words is not None else None
     missing = [topic for topic in topics if matches[topic.title] is None]
-    for topic, found in zip(missing, _lookup_pool.map(lambda item: _search_match(lookup, item, article), missing), strict=True):
-        matches[topic.title] = found
+    searches = [_lookup_pool.submit(_search_match, lookup, topic, article) for topic in missing]
+    unanswered = set()
+    for topic, pending in zip(missing, searches, strict=True):
+        known = len(lookup.problems)
+        matches[topic.title] = lookup.answer(pending)
+        if len(lookup.problems) > known:
+            unanswered.add(topic.title)
     chosen: list[tuple[Kind, _Page, list[str]]] = []
     for topic in topics:
         match = matches[topic.title]
         if match is None:
-            rejected.append(RejectedTopic(title=topic.title, reason="no_matching_page"))
+            reason = "lookup_failed" if topic.title in unanswered else "no_matching_page"
+            rejected.append(RejectedTopic(title=topic.title, reason=reason))
         elif any(page.page_id == match[0].page_id for _, page, _ in chosen):
             rejected.append(RejectedTopic(title=topic.title, reason="repeated"))
         elif len(chosen) >= MAX_TOPICS:
@@ -691,7 +706,6 @@ def look_up_background(
     lookup = _Lookup(client or owned)
     topics: list[BackgroundTopic] = []
     reason: Reason | None = None if wanted else "no_topics"
-    problem: str | None = None
     started = time.monotonic()
     try:
         if wanted:
@@ -699,18 +713,20 @@ def look_up_background(
             counts = [_lookup_pool.submit(_references, lookup.client, page) for _, page, _ in chosen]
             histories = [_lookup_pool.submit(_history, lookup.client, page) for _, page, _ in chosen]
             for (kind, page, words), count, history in zip(chosen, counts, histories, strict=True):
-                found = _topic(kind, page, words, count.result(), history.result())
+                found = _topic(kind, page, words, lookup.answer(count), lookup.answer(history))
                 topics.extend([found] if found else [])
-            reason = None if topics else "no_pages"
+            reason = None if topics else "wikipedia_failed" if lookup.problems else "no_pages"
     except WikipediaError as exc:
-        reason, problem = "wikipedia_failed", str(exc)
+        lookup.problems.append(str(exc))
+        reason = "wikipedia_failed"
     finally:
         if owned is not None:
             owned.close()
     result = BackgroundContext(
         status="looked_up" if topics else "not_looked_up",
         reason=reason,
-        summary=EXPLANATIONS[reason] if reason else FOUND,
+        incomplete=bool(lookup.problems),
+        summary=EXPLANATIONS[reason] if reason else f"{FOUND} {PARTIAL}" if lookup.problems else FOUND,
         topics=topics,
         sent_titles=lookup.sent,
         looked_up_at=datetime.now(timezone.utc),
@@ -721,17 +737,31 @@ def look_up_background(
         model_cost_usd=call.cost_usd,
         lookup_ms=int((time.monotonic() - started) * 1000) if wanted else None,
     )
+    problem = "; ".join(dict.fromkeys(lookup.problems)) or None
     return _persist(store, document_id, result, rejected, [call], prompt.sha256, problem)
 
 
-def record_failed_model(document_id: str, store: Store, code: str) -> BackgroundRun:
+def record_failed_background(
+    store: Store,
+    document_id: str,
+    reason: Reason,
+    code: str,
+    *,
+    model: str | None = None,
+    effort: Effort | None = None,
+) -> BackgroundRun:
+    prompt = load_prompt(PROMPT_ID)
     result = BackgroundContext(
         status="not_looked_up",
-        reason="model_failed",
-        summary=EXPLANATIONS["model_failed"],
+        reason=reason,
+        incomplete=True,
+        summary=EXPLANATIONS[reason],
         looked_up_at=datetime.now(timezone.utc),
+        prompt_id=prompt.prompt_id,
+        prompt_version=prompt.version,
     )
-    return _persist(store, document_id, result, [], [], "none", code)
+    tried = {"requested_model": model, "effort": effort or DEFAULT_EFFORT}
+    return _persist(store, document_id, result, [], [], prompt.sha256, code, tried)
 
 
 def _persist(
@@ -742,6 +772,7 @@ def _persist(
     calls: list[LLMCallRecord],
     prompt_sha256: str,
     problem: str | None,
+    tried: dict[str, str | None] | None = None,
 ) -> BackgroundRun:
     run = BackgroundRun(
         run_id="pending",
@@ -766,7 +797,7 @@ def _persist(
         reason=(
             "Looked up background on the article's people and issues in Wikipedia and kept its exact words."
             if problem is None
-            else "The lookup of background in Wikipedia did not complete."
+            else "The lookup of background did not complete."
         ),
         input_payload={"document_id": document_id, "sent_titles": result.sent_titles},
         output_payload={"run_id": run_id, "status": result.status, **counts},
@@ -778,6 +809,7 @@ def _persist(
             "background_rule_version": result.rule_version,
             **counts,
             **({"code": problem} if problem else {}),
+            **(tried or {}),
             "contacted_host": WIKIPEDIA_HOST if result.sent_titles else None,
             "sent_titles": result.sent_titles,
             "pages": [{"title": topic.title, "revision_id": topic.revision_id} for topic in result.topics],
@@ -800,27 +832,58 @@ def _persist(
 
 
 def _finished(run: BackgroundRun) -> bool:
-    return run.result.reason not in ("model_failed", "wikipedia_failed")
+    return not run.result.incomplete and run.result.reason in (None, "no_topics", "no_pages")
+
+
+def _stored_runs(store: Store, document_id: str) -> dict[str, BackgroundRun]:
+    runs = (BackgroundRun.model_validate(item) for item in store.list_records(RECORD_KIND, subject_id=document_id))
+    return {run.run_id: run for run in runs}
 
 
 def latest_background(store: Store, document_id: str) -> BackgroundRun | None:
-    runs = [BackgroundRun.model_validate(item) for item in store.list_records(RECORD_KIND, subject_id=document_id)]
-    return next((run for run in reversed(runs) if _finished(run)), runs[-1] if runs else None)
+    runs = _stored_runs(store, document_id)
+    for event in reversed(store.events(subject_id=document_id) if runs else []):
+        if event.operation in (EVENT_OPERATION, FAILED_OPERATION) and event.metadata.get("run_id") in runs:
+            return runs[event.metadata["run_id"]]
+    return next(reversed(runs.values()), None)
 
 
 def reusable_background(
-    store: Store, document_id: str, model: str | None, effort: Effort | None
+    store: Store, document_id: str, model: str | None, effort: Effort | None, any_model: bool = False
 ) -> BackgroundRun | None:
-    run = latest_background(store, document_id)
-    if run is None or not _finished(run) or run.result.rule_version != RULE_VERSION:
-        return None
-    if datetime.now(timezone.utc) - run.created_at > REUSE_FOR:
-        return None
     prompt_sha256 = load_prompt(PROMPT_ID).sha256
-    matches = all(
-        call.requested_model == model
-        and call.params.get("effort") == (effort or DEFAULT_EFFORT)
-        and call.prompt_sha256 == prompt_sha256
-        for call in run.llm_calls
-    )
-    return run if matches else None
+    now = datetime.now(timezone.utc)
+    for run in reversed(_stored_runs(store, document_id).values()):
+        if not _finished(run) or run.result.rule_version != RULE_VERSION or now - run.created_at > REUSE_FOR:
+            continue
+        if all(
+            (any_model or call.requested_model == model)
+            and call.params.get("effort") == (effort or DEFAULT_EFFORT)
+            and call.prompt_sha256 == prompt_sha256
+            for call in run.llm_calls
+        ):
+            return _keep_current(store, run)
+    return None
+
+
+def _keep_current(store: Store, run: BackgroundRun) -> BackgroundRun:
+    with _persist_lock:
+        current = latest_background(store, run.subject_document_id)
+        if current is None or current.run_id != run.run_id:
+            store.append_event(
+                operation=EVENT_OPERATION,
+                reason="Reused a stored background lookup, which makes it the current one.",
+                input_payload={"document_id": run.subject_document_id},
+                output_payload={"run_id": run.run_id},
+                subject_id=run.subject_document_id,
+                metadata={
+                    "run_id": run.run_id,
+                    "status": run.result.status,
+                    "background_rule_version": run.result.rule_version,
+                    "reused": True,
+                    "record_refs": [store.record_ref(RECORD_KIND, run.run_id)],
+                },
+                model_version=run.result.model or "none",
+                prompt_hash=run.llm_calls[0].prompt_sha256 if run.llm_calls else "none",
+            )
+    return run

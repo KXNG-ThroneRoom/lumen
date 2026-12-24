@@ -27,6 +27,7 @@ from app.background import (
     MAX_RESPONSE_BYTES,
     MAX_SUMMARY_CHARS,
     MAX_TOPICS,
+    PARTIAL,
     WIKIPEDIA_HOST,
     background_enabled,
     look_up_background,
@@ -38,7 +39,7 @@ from app.evidence.claimreview import INDEX_ENV_VAR
 from app.government_sites import ReferenceCount, count_references, government_of
 from app.ingest import ingest_text
 from app.llm import FakeLLM, LLMError
-from app.pipeline import analyze_document
+from app.pipeline import _safe_background_stage, analyze_document
 from app.rhetoric.neutral import require_no_intent_words
 from app.storage import Store
 
@@ -439,12 +440,31 @@ def test_references_are_unwrapped_and_counted_once():
     assert count.total == 3 and count.by_country == [("Russia", 1), ("United States", 1)] and count.government == 2
 
 
+LIBRARIES = [
+    "www.loc.gov", "id.loc.gov", "lccn.loc.gov", "catalog.loc.gov", "catalog.nlm.nih.gov", "catalogue.nla.gov.au", "natlib.govt.nz",
+    "www.bac-lac.gc.ca", "library-archives.canada.ca", "id.ndl.go.jp", "www.nl.go.kr", "www.nlc.cn", "catalogue.nlb.gov.sg",
+    "catalogue.bnf.fr", "d-nb.info", "nb.admin.ch", "www.nbuv.gov.ua", "rsl.ru", "nli.org.il", "bn.gov.br", "bibliotecanacional.gov.co",
+    "nationallibrary.gov.in", "mkutup.gov.tr", "library.gov.example.ng", "library.gov.mt",
+]
+
+
+@pytest.mark.parametrize("host", LIBRARIES)
+def test_library_sites_of_every_country_are_left_out_alike(host):
+    links = [*(f"https://{host}/item/{number}" for number in range(5)), "https://apnews.com/a", "https://reuters.com/b"]
+    assert count_references(links) == ReferenceCount(2, [])
+
+
+def test_other_government_sites_beside_a_library_still_count():
+    links = ["https://www.loc.gov/item/1", "https://www.congress.gov/bill/1", "https://www.nih.gov/a", "https://apnews.com/a"]
+    assert count_references(links) == ReferenceCount(3, [("United States", 2)])
+
+
 def test_a_warning_needs_more_than_a_third_from_one_country(store, wiki):
     third = ReferenceCount(6, [("Ohio", 2), ("Utah", 2)])
-    assert reference_wording(third) == ("4 of 6 references on this page are government sites (Ohio 2, Utah 2).", None)
+    assert reference_wording(third) == ("Of 6 outside links counted on this page, 4 go to government sites (Ohio 2, Utah 2).", None)
     note, warning = reference_wording(ReferenceCount(5, [("Japan", 2)]))
-    assert note == "2 of 5 references on this page are government sites (Japan 2)." and "Japan" in warning
-    assert reference_wording(ReferenceCount(4, []))[0].startswith("0 of 4") and reference_wording(ReferenceCount(0, []))[1] is None
+    assert note == "Of 5 outside links counted on this page, 2 go to government sites (Japan 2)." and "Japan" in warning
+    assert "0 go to government sites" in reference_wording(ReferenceCount(4, []))[0] and reference_wording(ReferenceCount(0, []))[1] is None
 
     wiki.links[2] = ["https://www.meti.go.jp/a", "https://www.mofa.go.jp/b", "https://apnews.com/c"]
     (topic,) = look_up(store, wiki, deal()).result.topics
@@ -526,13 +546,88 @@ def test_a_model_failure_keeps_the_briefing_and_is_tried_again(store, wiki, swit
     assert store.verify_ledger().valid
 
 
-def test_a_later_network_failure_keeps_the_earlier_background(store, wiki, switched_on, monkeypatch):
+def test_a_later_failure_is_shown_and_tried_again(store, wiki, switched_on, monkeypatch):
     subject, llm = add(store), naming(person())
     first = analyze(store, wiki, llm, subject)
     monkeypatch.setattr(background, "REUSE_FOR", timedelta(0))
     wiki.failing = {"titles"}
     again = analyze(store, wiki, llm, subject)
+    assert first.background.topics and again.background.reason == "wikipedia_failed"
+    assert build_document_briefing(subject, store) == again
+    wiki.failing = set()
+    assert analyze(store, wiki, llm, subject).background.status == "looked_up"
+
+
+def test_a_search_failure_is_a_failed_lookup_and_is_tried_again(store, wiki, switched_on):
+    page = wiki.pages.pop("John Carver")
+    wiki.failing = {"search"}
+    subject, llm = add(store), naming(person(), store=store)
+    briefing = analyze(store, wiki, llm, subject)
+    assert (briefing.background.status, briefing.background.reason) == ("not_looked_up", "wikipedia_failed")
+    assert briefing.background.incomplete and briefing.background.sent_titles == ["John Carver"]
+    assert [item.operation for item in store.events() if item.operation.startswith("background_")] == ["background_lookup_failed"]
+    (stored,) = store.list_records("background_context", subject_id=subject)
+    assert [item["reason"] for item in stored["rejected"]] == ["lookup_failed"]
+    assert build_document_briefing(subject, store) == briefing
+
+    wiki.failing = set()
+    wiki.pages["John Carver"] = page
+    again = analyze(store, wiki, llm, subject)
+    assert [topic.title for topic in again.background.topics] == ["John Carver"] and not again.background.incomplete
+
+
+@pytest.mark.parametrize("broken", ["search", "links", "history"])
+def test_a_partly_answered_lookup_says_so_and_is_not_reused(store, wiki, switched_on, broken):
+    wiki.failing = {broken}
+    subject, llm = add(store), naming(deal(), deal("Lorain mill dispute", "Lorain mill"))
+    first = analyze(store, wiki, llm, subject).background
+    assert first.topics and first.incomplete and first.summary == f"{FOUND} {PARTIAL}"
+    assert [item.operation for item in store.events() if item.operation.startswith("background_")] == ["background_lookup_failed"]
+    wiki.failing = set()
+    second = analyze(store, wiki, llm, subject).background
+    assert second.run_id != first.run_id and not second.incomplete and second.summary == FOUND
+
+
+def test_an_empty_search_answer_is_not_a_failure(store, wiki, switched_on):
+    del wiki.pages["John Carver"]
+    subject, llm = add(store), naming(person())
+    first = analyze(store, wiki, llm, subject).background
+    assert (first.reason, first.incomplete) == ("no_pages", False)
+    assert analyze(store, wiki, llm, subject).background == first
+
+
+def test_an_unexpected_error_never_fails_the_analysis(store, wiki, switched_on, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr("app.pipeline.look_up_background", broken)
+    subject = add(store)
+    briefing = analyze(store, wiki, naming(person()), subject)
+    assert briefing.scored_claims and briefing.background.reason == "unfinished"
+    (event,) = [item for item in store.events() if item.operation == "background_lookup_failed"]
+    assert event.metadata["code"] == "unexpected_error" and "secret" not in event.model_dump_json()
+    assert build_document_briefing(subject, store) == briefing
+
+
+def test_a_model_that_cannot_be_opened_is_recorded_as_a_failure(store, switched_on):
+    def closed():
+        raise HTTPException(status_code=503)
+
+    run = _safe_background_stage(add(store), store, closed, "fake-model", None, None, None)
+    assert run.result.reason == "model_failed" and run.result.topics == []
+    (event,) = [item for item in store.events() if item.operation == "background_lookup_failed"]
+    assert (event.metadata["code"], event.metadata["requested_model"]) == ("model_unavailable", "fake-model")
+
+
+def test_reusing_an_earlier_lookup_makes_it_the_current_one(store, wiki, switched_on):
+    subject, llm = add(store), naming(person())
+    first = analyze(store, wiki, llm, subject)
+    other = analyze(store, wiki, llm, subject, model="another-model")
+    assert other.background.run_id != first.background.run_id
+    asked = len(wikipedia_requests(wiki))
+    again = analyze(store, wiki, llm, subject)
     assert again.background == first.background == build_document_briefing(subject, store).background
+    assert len(wikipedia_requests(wiki)) == asked and store.verify_ledger().valid
 
 
 def test_background_never_changes_a_score(store, wiki, switched_on, monkeypatch):
@@ -593,7 +688,7 @@ def test_routes_return_the_same_background(store, wiki, switched_on, monkeypatch
 
 def test_every_fixed_sentence_is_neutral():
     warning = reference_wording(ReferenceCount(2, [("Japan", 1)]))
-    for text in (FOUND, *EXPLANATIONS.values(), *LIMITATIONS, *warning):
+    for text in (FOUND, PARTIAL, *EXPLANATIONS.values(), *LIMITATIONS, *warning):
         assert require_neutral(require_no_intent_words(text)) == text
 
 

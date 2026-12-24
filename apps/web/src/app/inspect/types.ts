@@ -375,6 +375,7 @@ export type BackgroundContext = {
   license: string;
   license_url: string;
   caution: string;
+  sent_titles: string[];
   model: string | null;
   limitations: string[];
 };

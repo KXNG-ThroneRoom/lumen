@@ -77,10 +77,23 @@ _SITES = {
     for site in sites.split()
 }
 _NOT_COUNTED = frozenset(
-    "wikipedia.org wikimedia.org wikidata.org wiktionary.org wikisource.org mediawiki.org worldcat.org viaf.org isni.org "
-    "id.loc.gov lccn.loc.gov d-nb.info bnf.fr ndl.go.jp idref.fr nla.gov.au nli.org.il ncbi.nlm.nih.gov semanticscholar.org "
-    "archive.org archive.today archive.is archive.ph archive.md archive.li archive.vn archive.fo webcitation.org "
-    "ghostarchive.org".split()
+    """
+    wikipedia.org wikimedia.org wikidata.org wiktionary.org wikisource.org mediawiki.org
+    archive.org archive.today archive.is archive.ph archive.md archive.li archive.vn archive.fo webcitation.org ghostarchive.org
+    worldcat.org viaf.org isni.org semanticscholar.org
+    loc.gov nlm.nih.gov nal.usda.gov bl.uk nls.uk library.wales llgc.org.uk bac-lac.gc.ca lac-bac.gc.ca collectionscanada.gc.ca
+    library-archives.canada.ca nla.gov.au sl.nsw.gov.au slq.qld.gov.au slsa.sa.gov.au slwa.wa.gov.au slv.vic.gov.au
+    natlib.govt.nz ndl.go.jp nl.go.kr nanet.go.kr nlc.cn nlc.gov.cn ncl.edu.tw nlb.gov.sg pnm.gov.my perpusnas.go.id nlp.gov.ph
+    nlt.go.th nlv.gov.vn nationallibrary.gov.in nlp.gov.pk nlb.gov.bd nlai.ir nli.org.il mkutup.gov.tr darelkotob.gov.eg kfnl.gov.sa
+    rsl.ru nlr.ru nbuv.gov.ua nlu.org.ua nlb.by bn.org.pl nkp.cz snk.sk oszk.hu nationallibrary.bg nb.rs nsk.hr nlg.gr sbn.it bne.es
+    bnportugal.gov.pt bnportugal.pt bnf.fr idref.fr sudoc.fr d-nb.info dnb.de onb.ac.at nb.admin.ch helveticat.ch kb.nl kbr.be bnl.lu
+    nli.ie kb.dk kb.se nb.no kansalliskirjasto.fi nlib.ee lnb.lv lnb.lt bn.gov.br bn.gov.ar bibliotecanacional.gob.cl
+    memoriachilena.gob.cl bibliotecanacional.gov.co bnp.gob.pe bnv.gob.ve bibna.gub.uy bnjm.cu nplg.gov.ge
+    """.split()
+)
+_LIBRARY_LABELS = frozenset(
+    "library libraries natlib nationallibrary national-library biblioteca bibliotecas bibliotecanacional bibliotheque bibliothek "
+    "biblioteka perpustakaan opac".split()
 )
 _ARCHIVED = re.compile(r"\Ahttps?://(?:web\.archive\.org/web|archive\.(?:org/web|today|is|ph|md|li|vn|fo))/[^/]+/(?P<url>.+)\Z", re.I)
 _BROKEN_SCHEME = re.compile(r"\A(https?):/+", re.I)
@@ -99,6 +112,10 @@ class ReferenceCount:
 def _within(host: str) -> list[str]:
     labels = host.split(".")
     return [".".join(labels[at:]) for at in range(len(labels) - 1)]
+
+
+def is_left_out(host: str) -> bool:
+    return any(name in _NOT_COUNTED for name in _within(host)) or not _LIBRARY_LABELS.isdisjoint(host.split("."))
 
 
 def government_of(host: str) -> str | None:
@@ -140,7 +157,7 @@ def count_references(links: Iterable[object]) -> ReferenceCount:
         except ValueError:
             continue
         host = url_host(url) if web else None
-        if host is None or "." not in host or any(name in _NOT_COUNTED for name in _within(host)):
+        if host is None or "." not in host or is_left_out(host):
             continue
         hosts.setdefault(url_key(url) or host, host)
     counts = Counter(country for country in map(government_of, hosts.values()) if country)
