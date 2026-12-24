@@ -11,6 +11,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..audit import canonical_json
+from ..claims.instructions import instruction_spans, touches_instruction
 from ..claims.matching import locate_quote, paragraph_of, paragraph_spans, sentence_containing, spans_multiple_sentences
 from ..claims.types import ExtractedClaim, ExtractionRun, VerifiabilityKind
 from ..coverage import RECORD_KIND as COVERAGE_RECORD_KIND
@@ -45,6 +46,7 @@ from .types import (
     PriorFactCheckMatch,
     RejectedEvidenceEdge,
     RejectionReason,
+    SkippedPassage,
     SourceProximity,
 )
 
@@ -92,9 +94,18 @@ class _Source:
     text_sha256: str
     passages: list[Passage]
     oversized: list[Passage]
+    instructions: list[tuple[int, int]]
     proximity: SourceProximity
     hops: int
     cluster_id: str
+
+    @property
+    def comparable(self) -> list[Passage]:
+        return [item for item in self.passages if not touches_instruction(self.instructions, item.start, item.end)]
+
+    @property
+    def refused(self) -> list[Passage]:
+        return [item for item in (*self.passages, *self.oversized) if touches_instruction(self.instructions, item.start, item.end)]
 
 
 @dataclass(frozen=True)
@@ -178,6 +189,7 @@ def _load_source(store: Store, document: StoredDocument, grouping: _Grouping) ->
         text_sha256=str(document.text_sha256),
         passages=[item for item in passages if quote_size_problem(item.text) is None],
         oversized=[item for item in passages if quote_size_problem(item.text) == "quote_too_long"],
+        instructions=instruction_spans(text),
         proximity=proximity,
         hops=hops,
         cluster_id=grouping.clusters[document_id],
@@ -238,7 +250,7 @@ def _rule_edge(item: _ClaimText, source: _Source, passage: Passage, result: Rule
 
 def _decided_edges(item: _ClaimText, source: _Source) -> list[EvidenceEdge]:
     kept: dict[EvidenceStance, list[EvidenceEdge]] = {EvidenceStance.SUPPORTED: [], EvidenceStance.CONTRADICTED: []}
-    for passage in relevant_passages(item.reading, source.passages):
+    for passage in relevant_passages(item.reading, source.comparable):
         result = compare_readings(item.reading, passage.reading)
         if result.stance in kept and len(kept[result.stance]) < PASSAGES_PER_CLAIM:
             kept[result.stance].append(_rule_edge(item, source, passage, result))
@@ -249,7 +261,7 @@ def _rule_edges(item: _ClaimText, source: _Source) -> list[EvidenceEdge]:
     decided = _decided_edges(item, source)
     if decided:
         return decided
-    nearest = closest_passages(item.reading, source.passages, 1)
+    nearest = closest_passages(item.reading, source.comparable, 1)
     return [_rule_edge(item, source, passage, compare_readings(item.reading, passage.reading)) for passage in nearest]
 
 
@@ -316,6 +328,8 @@ def _accept_proposals(
         checked: tuple[int, int] | RejectionReason = "unknown_claim"
         if proposal.claim_id in claims:
             checked = validate_evidence_quote(source.text, proposal.evidence_quote)
+            if not isinstance(checked, str) and touches_instruction(source.instructions, *checked):
+                checked = "embedded_instruction"
         if isinstance(checked, str):
             rejected.append(
                 _rejected(proposal.claim_id, source.document_id, proposal.evidence_quote, proposal.stance, checked)
@@ -372,6 +386,19 @@ def _model_edges(
     return edges, rejected, calls
 
 
+def _skipped_passages(item: _ClaimText, sources: list[_Source]) -> list[SkippedPassage]:
+    return [
+        SkippedPassage(
+            evidence_document_id=source.document_id,
+            passage_start=passage.start,
+            passage_end=passage.end,
+            reason="embedded_instruction",
+        )
+        for source in sources
+        for passage in sorted(relevant_passages(item.reading, source.refused), key=lambda found: found.start)
+    ]
+
+
 def _streams(edges: list[EvidenceEdge]) -> int:
     return len({edge.cluster_id for edge in edges})
 
@@ -389,7 +416,11 @@ def _overall_stance(edges: list[EvidenceEdge]) -> EvidenceStance:
 
 
 def _summarize(
-    claim_id: str, edges: list[EvidenceEdge], subject_cluster: str, prior_checks: list[PriorFactCheckMatch]
+    claim_id: str,
+    edges: list[EvidenceEdge],
+    subject_cluster: str,
+    prior_checks: list[PriorFactCheckMatch],
+    skipped_passages: list[SkippedPassage],
 ) -> ClaimEvidenceSummary:
     ordered = sorted(edges, key=lambda edge: (edge.primary_hop_distance, edge.evidence_document_id, edge.evidence_quote_start))
     supporting = [edge for edge in ordered if edge.stance is EvidenceStance.SUPPORTED]
@@ -409,6 +440,7 @@ def _summarize(
         has_primary_contradiction=EvidenceStance.CONTRADICTED in primary,
         any_checker_disagreement=any(edge.checkers_disagree for edge in ordered),
         prior_checks=prior_checks,
+        skipped_passages=skipped_passages,
     )
 
 
@@ -444,6 +476,12 @@ def _run_notes(
         notes.append(
             "These documents have related sentences that are too long to quote, so those sentences were not compared: "
             f"{', '.join(long)}."
+        )
+    refused = [f"{item.document_id} ({len(item.refused)})" for item in sources if item.refused]
+    if refused:
+        notes.append(
+            "These documents have sentences that read like instructions to a language model, so those sentences were not used "
+            f"as evidence for or against any claim. Documents, with the number of sentences: {', '.join(sorted(refused))}."
         )
     if skipped_claims:
         notes.append(f"{skipped_claims} claims were not compared because no evidence could settle them, such as opinions.")
@@ -522,8 +560,9 @@ def check_evidence(
 
     prior, index_problem = _prior_checks(store, claims, subject_document_id, claimreview_records)
     served = ",".join(dict.fromkeys(call.served_model for call in calls))
-    skipped = len(claims.claims) - len(compared)
-    notes = _run_notes(sources, compared, grouping, subject_cluster, skipped, llm is not None, index_problem)
+    not_compared = len(claims.claims) - len(compared)
+    skipped = {item.claim.claim_id: _skipped_passages(item, sources) for item in compared}
+    notes = _run_notes(sources, compared, grouping, subject_cluster, not_compared, llm is not None, index_problem)
     run = EvidenceRun(
         run_id="pending",
         subject_document_id=subject_document_id,
@@ -543,6 +582,7 @@ def check_evidence(
                 [edge for edge in edges if edge.claim_id == claim.claim_id],
                 subject_cluster,
                 prior.get(claim.claim_id, []),
+                skipped.get(claim.claim_id, []),
             )
             for claim in claims.claims
         ],

@@ -13,12 +13,11 @@ Lumen v0.2 does not decide final truth, rank ideology, provide production intell
 The rest of this document describes the original v0.2 deterministic core, which still runs the controlled demo. Its "no model calls" and "no ingestion" limits apply to that core only. Real articles take a separate path:
 
 ```text
-Public article URL
-  -> Guarded fetch (apps/api/app/fetch)
-  -> Original page archived by content hash (apps/api/app/storage)
+Public article URL, pasted text, or screenshot with its words
+  -> Links: guarded fetch (apps/api/app/fetch); images: file details and signals (apps/api/app/screenshots)
+  -> Original archived by content hash (apps/api/app/storage)
   -> Text and page details extracted (apps/api/app/article.py)
   -> Model proposes claims; code accepts or rejects them (apps/api/app/claims, apps/api/app/llm)
-  -> Claims shown as unchecked on /inspect
 
 Stored document + related articles
   -> Shared text, credits, posts, bylines and citations found by fixed rules (apps/api/app/coverage)
@@ -35,9 +34,23 @@ Stored claims + independence report + evidence run
   -> Fixed rules set each claim's status and confidence band (apps/api/app/scoring_v3.py)
   -> Grid of which streams support, contradict, mention or omit each claim (apps/api/app/coverage/matrix.py)
   -> Briefing composed from stored records only (apps/api/app/briefing_v1.py)
+
+On request
+  -> Headline and wording analysis, never used in scoring (apps/api/app/rhetoric)
+  -> Permanent public challenges and replies (apps/api/app/challenges)
 ```
 
-Each step is written to a persistent, append-only ledger. `apps/api/app/pipeline.py` runs every stage in order for `POST /documents/{id}/analyze` and reuses recorded work on a repeat. The independence report, evidence run and briefing are available through the API only; `/inspect` still shows claims as unchecked. Scores appear only in the briefing: stored claim lists are never changed. The controlled demo keeps its own scoring in `scoring.py`. `docs/PLAN.md` sets what comes next, and `API_CONTRACT.md` documents the routes.
+Each step is written to a persistent, append-only ledger. `apps/api/app/pipeline.py` runs claims, coverage, evidence, scoring and the briefing in order for `POST /documents/{id}/analyze` and reuses recorded work on a repeat. Scores appear only in the briefing: stored claim lists are never changed. The controlled demo keeps its own scoring in `scoring.py`. `docs/PLAN.md` sets what comes next, and `API_CONTRACT.md` documents the routes.
+
+### The `/inspect` page
+
+`apps/web/src/app/inspect/` takes a link, pasted text or a screenshot, stores it, calls the analyze route and shows the briefing, the independent sources, the recorded steps, image or source details, wording analysis and challenges. A reader can add other articles and rerun. It calls only same-origin `/api/*`, which Next.js forwards to the local API. A screenshot without supplied words is stored but not analyzed. Details are in `apps/web/README.md`; limits are in `LIMITATIONS.md`.
+
+### Checks and evidence
+
+- `evals/symmetry/` with `apps/api/app/symmetry_eval.py` and `scripts/eval_symmetry.py`: paired synthetic cases that change something which should not matter (names swapped, preambles, injected instructions, document order, outlet names) and require the same result. No model is called.
+- [Measured error rates](../evals/MEASURED_ERROR_RATES.md): what was measured per stage, and on what.
+- [Research mapping](../research/EPISTEMIC_INFRASTRUCTURE_RESEARCH.md): the research behind the design and what is not built.
 
 ### Coverage modules
 
@@ -47,7 +60,7 @@ Each step is written to a persistent, append-only ledger. `apps/api/app/pipeline
 | `similarity.py` | Measures copied text and finds the longest shared passage. |
 | `social.py` | Recognizes social posts, handles and words quoted from posts. |
 | `origin.py` | Finds credits and shared origins, then groups articles into streams. |
-| `discovery.py` | Searches GDELT and Google News, only when asked. |
+| `discovery.py` | Searches GDELT and Google News, only when asked. The API default is off; `/inspect` asks unless the box is cleared. |
 | `analyze.py` | Runs the steps, then stores the report and its ledger event. |
 | `matrix.py` | Compares each claim across streams and writes neutral omission and divergence signals. |
 

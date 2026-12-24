@@ -1,40 +1,233 @@
 'use client';
 
-import { useRef, useState, type FormEvent } from 'react';
-import { inspectUrl, looksLikeHttpUrl } from './api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  analysisError,
+  analyze,
+  getBriefing,
+  getLedgerStatus,
+  getRecord,
+  ingest,
+  subjectFromRecord,
+} from './api';
+import { ErrorCallout } from './ErrorCallout';
+import { metaText } from './format';
 import { InspectResultView } from './InspectResultView';
-import type { InspectError, UrlIngestResponse } from './types';
+import { IntakeForm } from './IntakeForm';
+import type {
+  AnalysisState,
+  AnalyzeOptions,
+  AuditVerification,
+  IngestMode,
+  InspectError,
+  LedgerEvent,
+  ScreenshotSubmission,
+  Subject,
+  Submission,
+} from './types';
 import styles from './inspect.module.css';
 
-type Status =
-  | { kind: 'idle' }
-  | { kind: 'loading' }
-  | { kind: 'done'; data: UrlIngestResponse }
-  | { kind: 'error'; error: InspectError };
+const POLL_MS = 2_500;
+const GIVE_UP_MS = 20 * 60 * 1000;
+const FAILED_STEPS = new Set(['claims_extraction_failed', 'evidence_check_failed']);
 
-export default function InspectPage() {
-  const [url, setUrl] = useState('');
-  const [inputHint, setInputHint] = useState<string | null>(null);
-  const [status, setStatus] = useState<Status>({ kind: 'idle' });
-  const inFlight = useRef(false);
-  const loading = status.kind === 'loading';
+const LOADING_TEXT: Record<IngestMode, string> = {
+  url: 'Fetching the page… This can take up to half a minute.',
+  text: 'Saving the text…',
+  screenshot: 'Saving the image and reading its file details…',
+};
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (inFlight.current) return;
-    const candidate = url.trim();
-    if (!looksLikeHttpUrl(candidate)) {
-      setInputHint('That does not look like a web address. Paste the full link, starting with https://.');
+function pause(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
       return;
     }
-    setInputHint(null);
+    const timer = window.setTimeout(finish, POLL_MS);
+    function finish() {
+      window.clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    }
+    signal.addEventListener('abort', finish);
+  });
+}
+
+function lastSeq(events: LedgerEvent[]): number {
+  return events.reduce((highest, event) => Math.max(highest, event.seq), -1);
+}
+
+export default function InspectPage() {
+  const [mode, setMode] = useState<IngestMode>('url');
+  const [discover, setDiscover] = useState(true);
+  const [ingesting, setIngesting] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const [ingestError, setIngestError] = useState<InspectError | null>(null);
+  const [subject, setSubject] = useState<Subject | null>(null);
+  const [events, setEvents] = useState<LedgerEvent[]>([]);
+  const [ledger, setLedger] = useState<AuditVerification | null>(null);
+  const [analysis, setAnalysis] = useState<AnalysisState>({ kind: 'idle' });
+  const [lastImage, setLastImage] = useState<ScreenshotSubmission | null>(null);
+  const inFlight = useRef(false);
+  const results = useRef<HTMLDivElement | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const running = analysis.kind === 'running';
+
+  const refreshRecord = useCallback(async (documentId: string, signal?: AbortSignal) => {
+    const [record, status] = await Promise.all([getRecord(documentId, signal), getLedgerStatus(signal)]);
+    if (signal?.aborted) return;
+    if (record.ok) setEvents(record.data.audit_events);
+    if (status) setLedger(status);
+  }, []);
+
+  const startAnalysis = useCallback(
+    async (documentId: string, options: AnalyzeOptions) => {
+      controller.current?.abort();
+      const abort = new AbortController();
+      controller.current = abort;
+      const signal = abort.signal;
+      setAnalysis({ kind: 'running', options, baselineSeq: Number.MAX_SAFE_INTEGER, detached: false, partial: null });
+
+      const before = await getRecord(documentId, signal);
+      if (signal.aborted) return;
+      if (!before.ok) {
+        setAnalysis({ kind: 'error', error: { ...before.error, retry: 'analyze' }, partial: null });
+        return;
+      }
+      const baseline = lastSeq(before.data.audit_events);
+      setEvents(before.data.audit_events);
+      setAnalysis({ kind: 'running', options, baselineSeq: baseline, detached: false, partial: null });
+
+      let settled = false;
+      const finish = async (next: AnalysisState) => {
+        if (settled || signal.aborted) return;
+        settled = true;
+        await refreshRecord(documentId, signal);
+        if (!signal.aborted) setAnalysis(next);
+      };
+      const fail = async (error: Extract<AnalysisState, { kind: 'error' }>['error']) => {
+        const kept = await getBriefing(documentId, signal);
+        await finish({ kind: 'error', error, partial: kept.ok && kept.data.scored_claims.length > 0 ? kept.data : null });
+      };
+
+      const watch = async () => {
+        const started = Date.now();
+        let showedClaims = false;
+        while (!settled && !signal.aborted && Date.now() - started < GIVE_UP_MS) {
+          await pause(signal);
+          if (settled || signal.aborted) return;
+          const record = await getRecord(documentId, signal);
+          if (settled || signal.aborted || !record.ok) continue;
+          setEvents(record.data.audit_events);
+          const fresh = record.data.audit_events.filter((event) => event.seq > baseline);
+          const failed = fresh.find((event) => FAILED_STEPS.has(event.operation));
+          if (failed) {
+            const code = metaText(failed.metadata.code) ?? '';
+            await fail(analysisError(code, `${failed.reason} The recorded reason is "${code || 'not given'}".`));
+            return;
+          }
+          if (fresh.some((event) => event.operation === 'briefing_generated')) {
+            const briefing = await getBriefing(documentId, signal);
+            if (briefing.ok) {
+              await finish({ kind: 'done', briefing: briefing.data });
+              return;
+            }
+          }
+          if (!showedClaims && fresh.some((event) => event.operation === 'claims_extracted')) {
+            const early = await getBriefing(documentId, signal);
+            if (early.ok && !settled && !signal.aborted) {
+              showedClaims = true;
+              setAnalysis((current) => (current.kind === 'running' ? { ...current, partial: early.data } : current));
+            }
+          }
+        }
+        if (!settled && !signal.aborted) {
+          await fail({
+            tone: 'middle',
+            title: 'This is taking much longer than expected',
+            message: 'The page stopped checking. Lumen may still finish in the background.',
+            nextStep: 'Reload this page later to see what was recorded.',
+            retry: 'analyze',
+          });
+        }
+      };
+
+      void watch();
+      const reply = await analyze(documentId, options, signal);
+      if (reply.kind === 'done') await finish({ kind: 'done', briefing: reply.briefing });
+      else if (reply.kind === 'error') await fail(reply.error);
+      else if (reply.kind === 'stopped_waiting' && !settled && !signal.aborted) {
+        setAnalysis((current) => (current.kind === 'running' ? { ...current, detached: true } : current));
+      }
+    },
+    [refreshRecord],
+  );
+
+  useEffect(() => {
+    const documentId = new URLSearchParams(window.location.search).get('document');
+    const abort = new AbortController();
+    if (documentId) {
+      controller.current = abort;
+      setOpening(true);
+      void (async () => {
+        const record = await getRecord(documentId, abort.signal);
+        if (abort.signal.aborted) return;
+        if (!record.ok) {
+          setIngestError(record.error);
+          setOpening(false);
+          return;
+        }
+        const [briefing, status] = await Promise.all([
+          getBriefing(documentId, abort.signal),
+          getLedgerStatus(abort.signal),
+        ]);
+        if (abort.signal.aborted) return;
+        const opened = subjectFromRecord(record.data);
+        setSubject(opened);
+        setEvents(opened.events);
+        setLedger(status);
+        if (briefing.ok && briefing.data.scored_claims.length > 0) setAnalysis({ kind: 'done', briefing: briefing.data });
+        else if (opened.document.text_sha256 === null) setAnalysis({ kind: 'no_text' });
+        setOpening(false);
+      })();
+    }
+    return () => {
+      abort.abort();
+      controller.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (ingesting || opening || subject || ingestError) results.current?.scrollIntoView({ block: 'start' });
+  }, [ingesting, opening, subject, ingestError]);
+
+  async function handleSubmit(submission: Submission) {
+    if (inFlight.current) return;
     inFlight.current = true;
-    setStatus({ kind: 'loading' });
+    controller.current?.abort();
+    setOpening(false);
+    setIngesting(true);
+    setIngestError(null);
+    setSubject(null);
+    setAnalysis({ kind: 'idle' });
+    setLastImage(submission.mode === 'screenshot' ? submission.body : null);
     try {
-      const result = await inspectUrl(candidate);
-      setStatus(result.ok ? { kind: 'done', data: result.data } : { kind: 'error', error: result.error });
+      const result = await ingest(submission);
+      if (!result.ok) {
+        setIngestError(result.error);
+        return;
+      }
+      const next = result.subject;
+      const documentId = next.document.document_id;
+      setSubject(next);
+      setEvents(next.events);
+      setLedger(next.ledger);
+      window.history.replaceState(null, '', `?document=${encodeURIComponent(documentId)}`);
+      if (next.document.text_sha256 === null) setAnalysis({ kind: 'no_text' });
+      else void startAnalysis(documentId, { discover });
     } finally {
       inFlight.current = false;
+      setIngesting(false);
     }
   }
 
@@ -48,76 +241,66 @@ export default function InspectPage() {
             </a>
             <span>Methods over conclusions</span>
           </p>
-          <h1 className={styles.title}>Inspect a news article</h1>
+          <h1 className={styles.title}>See the evidence behind a story</h1>
           <p className={styles.lede}>
-            Paste a link. Lumen reads the article, keeps an exact copy, and shows you every step it took. It does not
-            hand down a verdict.
+            Add an article or a screenshot. Lumen lists its claims with exact quotes, looks for evidence for and against,
+            and shows every step it took. It does not hand down a verdict.
           </p>
         </header>
 
-        <form className={styles.form} onSubmit={handleSubmit} noValidate aria-busy={loading}>
-          <label htmlFor="article-url" className={styles.label}>
-            Article link
-          </label>
-          <input
-            id="article-url"
-            name="url"
-            type="url"
-            inputMode="url"
-            autoComplete="off"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            enterKeyHint="go"
-            placeholder="https://"
-            className={styles.input}
-            value={url}
-            onChange={(event) => {
-              setUrl(event.target.value);
-              if (inputHint) setInputHint(null);
-            }}
-            disabled={loading}
-            aria-invalid={inputHint ? true : undefined}
-            aria-describedby={inputHint ? 'url-hint url-problem' : 'url-hint'}
-          />
-          <p id="url-hint" className={styles.hint}>
-            A public news article, for example from the BBC, NPR or Deutsche Welle. Lumen does not get around paywalls or
-            logins.
-          </p>
-          {inputHint ? (
-            <p id="url-problem" className={`${styles.inlineProblem} ${styles.toneMiddle}`}>
-              <span className={styles.badgeLabel}>Check the link</span> {inputHint}
-            </p>
-          ) : null}
-          <button type="submit" className={styles.button} disabled={loading}>
-            {loading ? 'Inspecting…' : 'Inspect'}
-          </button>
-        </form>
+        <IntakeForm
+          mode={mode}
+          onModeChange={setMode}
+          busy={ingesting || running}
+          busyLabel={ingesting ? 'Reading…' : 'Working…'}
+          discover={discover}
+          onDiscoverChange={setDiscover}
+          onSubmit={(submission) => void handleSubmit(submission)}
+        />
 
-        <div className={styles.status} aria-live="polite">
-          {status.kind === 'loading' ? (
-            <p className={styles.loading}>
-              <span className={styles.pulse} aria-hidden="true" />
-              Fetching the page… This can take up to half a minute.
-            </p>
-          ) : null}
-
-          {status.kind === 'error' ? (
-            <div
-              className={`${styles.callout} ${status.error.tone === 'bad' ? styles.toneBad : styles.toneMiddle}`}
-              role={status.error.tone === 'bad' ? 'alert' : undefined}
-            >
-              <p className={styles.calloutTitle}>
-                <span className={styles.badgeLabel}>{status.error.tone === 'bad' ? 'Problem' : 'Could not read'}</span>{' '}
-                {status.error.title}
+        <div className={styles.status} ref={results}>
+          <div aria-live="polite" className={styles.liveArea}>
+            {ingesting || opening ? (
+              <p className={styles.loading}>
+                <span className={styles.pulse} aria-hidden="true" />
+                {ingesting ? LOADING_TEXT[mode] : 'Opening the saved record…'}
               </p>
-              <p>{status.error.message}</p>
-              {status.error.nextStep ? <p className={styles.muted}>{status.error.nextStep}</p> : null}
-              {status.error.command ? <code className={styles.command}>{status.error.command}</code> : null}
-            </div>
-          ) : null}
+            ) : null}
 
-          {status.kind === 'done' ? <InspectResultView key={status.data.document.document_id} data={status.data} /> : null}
+            {ingestError ? (
+              <ErrorCallout error={ingestError} label="Could not read">
+                {mode === 'url' && !ingestError.command ? (
+                  <button
+                    type="button"
+                    className={`${styles.button} ${styles.secondaryButton}`}
+                    onClick={() => {
+                      setIngestError(null);
+                      setMode('text');
+                    }}
+                  >
+                    Paste the text instead
+                  </button>
+                ) : null}
+              </ErrorCallout>
+            ) : null}
+          </div>
+
+          {subject ? (
+            <InspectResultView
+              key={subject.document.document_id}
+              subject={subject}
+              events={events}
+              ledger={ledger}
+              analysis={analysis}
+              discover={discover}
+              canAddImageText={lastImage !== null}
+              onAnalyze={(options) => void startAnalysis(subject.document.document_id, options)}
+              onAddImageText={(text) => {
+                if (lastImage) void handleSubmit({ mode: 'screenshot', body: { ...lastImage, ocr_text: text } });
+              }}
+              onRecordChanged={() => void refreshRecord(subject.document.document_id)}
+            />
+          ) : null}
         </div>
       </div>
     </main>

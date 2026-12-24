@@ -2,6 +2,35 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-24 — Fixes from the review of the symmetry checks
+
+- **Ordinary notices are no longer refused as instructions.** "New instructions: staff must wear badges" and reports that only mention AI systems pass. What speaks to a model is still refused, from a fixed list of English wordings. Refusal now needs wording aimed at a model, or a past event stated straight after "New instructions:".
+- **Skipped evidence is disclosed.** If a sentence in another article is left out because it reads like an instruction to a model, the claim it relates to says so and the briefing names the article. New field: `skipped_passages`.
+- **Added accusations have their own reason,** `unsupported_accusation`. Before, the page wrongly said a name was missing from the article.
+- **Every reason for refusing a claim has plain wording on the page.**
+- **Why the coverage grid became `lumen.matrix.v0.2`:** it splits text with the same sentence rule that changed for "Party A.". A stream that says "The seat went to Party A. Sweepers were clearing up." now counts as mentioning a claim about Party A; before, it could be shown as not mentioning it.
+- **`lumen.evidence.v0.3` was corrected before release,** so its version number is unchanged. No score changed, so `lumen.rules.v0.3` stays too.
+
+## 2026-12-24 — One page from input to evidence
+
+- **`/inspect` runs the whole analysis.** Add a link, pasted text or a screenshot; the page shows each claim with its quote, status, confidence band, passages for and against, and reasons, plus independent sources and the recorded steps.
+- **Other accounts can be added** as links or pasted text, and the analysis rerun.
+- **Image details, wording analysis and challenges** are on the same page.
+- **Search is on by default on the page** and can be turned off. The API default is still off.
+- **Measured error rates** are in [docs/evals/MEASURED_ERROR_RATES.md](docs/evals/MEASURED_ERROR_RATES.md).
+- **Research behind the design** is mapped to the code in [docs/research/](docs/research/EPISTEMIC_INFRASTRUCTURE_RESEARCH.md).
+- **Known gaps:** in both live runs the automatic search returned no usable article, so evidence appeared only for articles added by hand. A screenshot without supplied text yields no claims. Accuracy on real news is unmeasured.
+
+## 2026-12-24 — Symmetry checks and fixes to the fixed rules
+
+- **Instructions hidden in a text are refused.** A sentence that tells a model what to do, in the wordings the rules know, cannot become a claim or evidence. The reason is `embedded_instruction`.
+- **Restatements cannot add an accusation.** "Party A lied about cutting funding" is refused when the quote only says Party A cut funding.
+- **Fewer false headline differences.** A figure counts as present when the text repeats the headline as a sentence. `52-48` matches "52 to 48", and `$5-10 million` matches "$5 million to $10 million".
+- **"Party A." can end a sentence.** It was read as an initial, which hid matching evidence.
+- **New rule versions:** `lumen.evidence.v0.3`, `lumen.framing.v0.3` and `lumen.matrix.v0.2`. Evidence and framing runs stored under older rules are not replayed, so the next model-assisted analysis may call the model again. Restatements in older framing runs are hidden.
+- **Symmetry evaluation added.** 28 synthetic cases check that swapped names, preambles, injected instructions, document order and outlet names do not change a result. No model is called.
+- **Known gaps:** both guards know fixed English wordings only, and claim lists stored earlier are not checked again.
+
 ## 2026-12-23 — Fixes from the review of screenshots and challenges
 
 - **Oversized and empty images are refused early.** The 40 million pixel limit is checked from the file header, and files without pixel data are rejected.

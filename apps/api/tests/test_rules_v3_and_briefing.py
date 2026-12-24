@@ -1122,3 +1122,33 @@ def test_new_code_carries_no_comments_or_docstrings():
         assert not [item for item in tokenize.generate_tokens(io.StringIO(source).readline) if item.type == tokenize.COMMENT]
         nodes = [node for node in ast.walk(ast.parse(source)) if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef))]
         assert not any(ast.get_docstring(node) for node in nodes)
+
+
+def test_evidence_recorded_under_older_rules_is_kept_but_not_replayed(store, monkeypatch):
+    subject, log = add(store, SUBJECT), add(store, DOCK_LOG)
+    with monkeypatch.context() as older:
+        older.setattr("app.evidence.check.RULE_VERSION", "lumen.evidence.v0.2")
+        older.setattr("app.pipeline.EVIDENCE_RULE_VERSION", "lumen.evidence.v0.2")
+        analyze_document(subject, store, scripted(CLOSED), related_document_ids=[log])
+    signed_out = FakeLLM(lambda call: LLMError("no_credentials", "Not signed in."), default_model="fake-model")
+    with pytest.raises(AnalysisError) as refused:
+        analyze_document(subject, store, signed_out, related_document_ids=[log])
+    assert refused.value.code == "no_credentials"
+
+    llm = scripted(CLOSED)
+    analyze_document(subject, store, llm, related_document_ids=[log])
+
+    assert len(llm.calls) == 1
+    runs = [EvidenceRun.model_validate(item) for item in store.list_records("evidence_run", subject_id=subject)]
+    assert [item.rule_version for item in runs] == ["lumen.evidence.v0.2", "lumen.evidence.v0.3"]
+
+
+def test_a_lettered_name_before_a_full_stop_counts_as_a_mention_in_the_grid(store):
+    subject = add(store, "The Orrin seat went to Party A.\n\nThe count ended at dawn.")
+    run = extract(store, subject, "The Orrin seat went to Party A.")
+    notice = add(store, "Rain fell. The Orrin seat went to Party A. Sweepers were clearing up.")
+
+    matrix = build_coverage_matrix(run, analyze_coverage(subject, [notice], store), None, store)
+
+    assert matrix.rule_version == "lumen.matrix.v0.2"
+    assert [cell.state for cell in matrix.rows[0].cells] == ["mentioned", "mentioned"]
