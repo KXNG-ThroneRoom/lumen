@@ -5,7 +5,7 @@ from typing import Any
 
 import httpx
 
-from .anthropic_client import MODEL_ENV_VAR, AnthropicLLM
+from .anthropic_client import DEFAULT_MODEL, MODEL_ENV_VAR, AnthropicLLM
 from .claude_cli_client import ClaudeCLILLM, Runner
 from .openai_compat_client import (
     DEFAULT_LOCAL_BASE_URL,
@@ -28,6 +28,12 @@ PROVIDERS = ("anthropic", LOCAL_PROVIDER, OPENAI_COMPAT_PROVIDER, "claude_cli")
 def _setting(value: str | None, env_var: str) -> str | None:
     chosen = value if value is not None else os.environ.get(env_var)
     return (chosen or "").strip() or None
+
+
+def configured_model() -> str | None:
+    provider = _setting(None, PROVIDER_ENV_VAR) or DEFAULT_PROVIDER
+    fallback = None if provider in (LOCAL_PROVIDER, OPENAI_COMPAT_PROVIDER) else DEFAULT_MODEL
+    return _setting(None, MODEL_ENV_VAR) or fallback
 
 
 def create_llm_client(

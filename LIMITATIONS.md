@@ -6,7 +6,7 @@ Lumen is a tool for inspecting claims, evidence, uncertainty, provenance, and au
 
 This file has two parts:
 
-- **Part A — True today.** Limits of the code that exists now: the v0.6 controlled demo, and the real-article path (fetching, pasted text, claim extraction, source independence and evidence comparison).
+- **Part A — True today.** Limits of the code that exists now: the v0.6 controlled demo, and the real-article path (fetching, pasted text, claim extraction, source independence, evidence comparison and the scored briefing).
 - **Part B — Will apply once the rest of the pipeline ships.** Limits of the stages still being built per `docs/PLAN.md`. These do not describe current behavior.
 
 Some limits apply in both cases and are listed under "Applies in both".
@@ -20,9 +20,9 @@ Related references:
 
 ## Part A — True today
 
-### Real articles (`/inspect`, `POST /ingest/url`, `POST /ingest/text`, `POST /documents/{id}/claims`, `POST /documents/{id}/coverage`, `POST /documents/{id}/evidence`)
+### Real articles (`/inspect`, `POST /ingest/url`, `POST /ingest/text`, `POST /documents/{id}/claims`, `POST /documents/{id}/coverage`, `POST /documents/{id}/evidence`, `POST /documents/{id}/analyze`)
 
-- **No confidence band exists for real articles yet.** Claims stay listed as "unchecked", including on `/inspect`. The API can compare them with other stored documents, but there is no evidence search and no score. The source-independence check counts common origins; it does not check whether a claim is true.
+- **Confidence bands exist only in the API briefing.** `/inspect` still lists every claim as "unchecked" with no band. The briefing scores claims only against documents that were added or found by the optional coverage search.
 - **Claims are proposed by a language model.** It can miss claims, split or merge them badly, misread who is making a claim, or misstate its type. Code rejects any claim whose quote is not in the article, which blocks invented quotes but not every misreading. It also rejects a restatement that uses a number, name or acronym the article never uses. That check looks only for whether the name appears somewhere in the article, so it does not catch a real name attached to the wrong action or an invented name written in lowercase. The "who says so" field is checked the same way, including lowercase words, and a name is hidden when the sentence credits an unnamed group instead. It can still be wrong when it names a different person or organization from the article, or combines parts of two names. It can also reject a fair paraphrase. A restatement can still distort the quote it comes from, and this is not measured yet.
 - **Error rates are not published yet.** An early evaluation set exists in `evals/claims/`. It is eight short synthetic articles labeled by one person, so it is a development signal, not a measure of accuracy on real news.
 - **Extraction is not deterministic.** A fresh run on the same article can give a slightly different list. Recorded model calls replay exactly.
@@ -55,7 +55,7 @@ Related references:
 - **Error rates on real news are unknown.** The set in `evals/evidence/` is small and synthetic, written by the same author as the rules. No real model has been scored on this step.
 - **The fixed-rule checker is narrow.** It compares English names, actions, figures, dates, negation and common ways of calling a statement false, one sentence at a time. It misses paraphrase, sarcasm, pronouns and context from nearby sentences. When unsure it answers `insufficient`, so it misses real support and real contradictions. It can still be wrong when it does answer.
 - **A model can miss or misread evidence.** Code confirms that every quote is really in the document, not that it was read correctly. The second checker reads every related sentence, including ones the model skipped, but catches only what its rules recognize. If it cannot tell, the model's stance stands with `second_checker_stance: "insufficient"`.
-- **Disagreement is flagged, not resolved.** When the checkers read a passage in opposite ways, the claim shows `conflicting`. No confidence band exists yet to widen.
+- **Disagreement is flagged, not resolved.** When the checkers read a passage in opposite ways, the claim shows `conflicting`, and the briefing widens its band.
 - **Reported speech counts as a passage.** "The owner said the mine is safe" can support "The mine is safe". The source type and quote are shown so you can judge it.
 - **Long sentences are skipped.** Sentences over 50 words or 360 characters are not compared, with or without a model. The model sees only the three closest sentences per claim and document. Text without spaces, such as Chinese or Japanese, is often too long to quote because it is not split into sentences.
 - **Units are converted only for common measures.** Length, area, volume, weight, speed, time and temperature are compared across units with a 3% margin (1 °C for temperature). Currencies are never converted, and tons, gallons and a bare "m" are not recognized as units.
@@ -64,6 +64,23 @@ Related references:
 - **A rebuttal can be left out of the count.** An article that cites or links to the one being checked can be grouped with it. Its passages are listed, but they count for neither side and do not affect the overall stance.
 - **Prior fact-checks are matched by word overlap.** A match may concern a slightly different claim. They come from a file on this machine that you choose, and Lumen does not check it.
 - **Text may leave your machine.** Unless `deterministic_only` is set or a local model is used, claims and selected sentences go to the model provider.
+
+### Scored briefing on real articles (`POST /documents/{id}/analyze`, `GET /documents/{id}/briefing`)
+
+- **A band is not a probability.** It shows what fixed rules found in the documents compared. The points, caps and widths are judgment calls and have not been calibrated against real news.
+- **It is only as good as the earlier stages.** A missed claim, a misread passage or an undetected reprint carries through to the band. Every band shows its quotes and rules so you can check them.
+- **Low does not mean false.** A true claim with no related documents added stays `unchecked` or `unknown`.
+- **Every supporting stream counts the same.** A careful local report and a careless one add the same points. Only primary documents get extra weight, and that label is inferred.
+- **The primary-document label can be wrong.** Pasted text that looks like a court filing earns the extra points.
+- **Unnamed sources and missing comparison bases come from English word rules,** so a cap can be missed or applied wrongly.
+- **"Not present in other streams" can be wrong.** It is decided by shared words, so a paraphrase can be missed. A stream about a different event also counts as not mentioning the claim.
+- **An omission signal says nothing about motive,** and it works one way: the briefing does not list what others report and this article leaves out.
+- **Emphasis is approximate.** "Headline" is the stored title and "lede" is the first paragraph of the extracted text.
+- **Reading a briefing leaves no trace.** Only `POST /documents/{id}/analyze` stores a briefing and records it in the ledger. A briefing read after a stage changes, but before the next analysis, is not on the record.
+- **A cautious second checker can hold back real support.** If the fixed-rule checker wrongly reads a supporting passage as contradicting, that stream earns no points. The band's upper end still allows for it, and both readings are shown.
+- **Claims about the future show no band,** even when the checkers disagree about a passage. The disagreement is stated in words.
+- **The coverage grid needs every stored text.** If one is missing or damaged, the briefing is returned without the grid and says so.
+- **Without a working model provider, an analysis can reuse a run made by a different model.** This happens only if you did not name a model. The briefing says which model was used.
 
 ### Controlled demo (v0.6)
 

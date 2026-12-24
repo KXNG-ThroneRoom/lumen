@@ -138,6 +138,7 @@ class EvidenceRun(_Strict):
     subject_document_id: str
     claims_run_id: str
     coverage_report_id: str | None
+    subject_cluster_id: str | None = None
     evidence_document_ids: list[str]
     method: RunMethod
     deterministic: bool

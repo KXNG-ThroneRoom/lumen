@@ -400,6 +400,7 @@ Response: an `EvidenceRun`. Each evidence quote is one passage of at most 50 wor
 | --- | --- |
 | `run_id` | `evid-` plus 16 hex characters, a fingerprint of the content, the texts compared, the prompt and each call's settings and output. |
 | `claims_run_id`, `coverage_report_id` | The stored claim list and independence report that were used. `coverage_report_id` is null when no report covered the article and every evidence document, so streams were grouped again for this run. |
+| `subject_cluster_id` | The article's own stream in this run. Passages from it are never counted. Null on runs stored before this field existed. |
 | `method`, `deterministic` | `model_assisted` and `false`, or `deterministic_rule` and `true`. |
 | `model`, `prompt_id`, `prompt_version` | Null when no model was used. |
 | `rule_version` | `lumen.evidence.v0.2`. |
@@ -407,7 +408,7 @@ Response: an `EvidenceRun`. Each evidence quote is one passage of at most 50 wor
 | `rejected_edges[]` | Proposals code refused: `claim_id`, `evidence_document_id`, `proposed_quote` (cut to 300 characters), `proposed_stance`, `reason`. |
 | `llm_calls`, `limitations`, `created_at` | As for claim extraction. `limitations` ends with notes specific to the run. |
 
-**Stances.** `supported`, `contradicted`, `conflicting` and `insufficient`. They describe how a passage relates to a claim, not whether the claim is true. No confidence or claim status is set here, and stored claims keep `status: "unchecked"`.
+**Stances.** `supported`, `contradicted`, `conflicting` and `insufficient`. They describe how a passage relates to a claim, not whether the claim is true. No confidence or claim status is set here, and stored claims keep `status: "unchecked"`. The briefing below sets both.
 
 **Claim summary.**
 
@@ -417,7 +418,7 @@ Response: an `EvidenceRun`. Each evidence quote is one passage of at most 50 wor
 | `supporting_edges`, `contradicting_edges`, `context_edges` | The passages. `context_edges` holds `conflicting` and `insufficient` ones. |
 | `supporting_independent_streams`, `contradicting_independent_streams` | Distinct streams, never article counts. The article's own stream is always left out, so a reprint of the article adds 0 to either side. |
 | `has_primary_support`, `has_primary_contradiction` | A passage on that side comes from a `primary_document` outside the article's own stream. |
-| `any_checker_disagreement` | At least one passage has `checkers_disagree` set. Any later confidence step must widen its band and show "checkers disagree". |
+| `any_checker_disagreement` | At least one passage has `checkers_disagree` set. The briefing widens the claim's band and says so. |
 | `prior_checks` | Earlier examinations, shown as context. |
 
 **Evidence edge.** `evidence_quote` is an exact slice of the evidence document at `evidence_quote_start` to `evidence_quote_end`, computed by code. `rationale` is at most 280 characters. A model rationale that is empty or uses verdict words is replaced.
@@ -466,6 +467,121 @@ Failures return `detail` with `code`, `stage: "evidence"` and `message`: 404 for
 ### GET /documents/{document_id}/evidence
 
 Returns `latest`, `run_count` and `limitations`. `latest` is null and `run_count` is 0 if no check has run. 404 if the document is unknown. `latest` is the run stored most recently. Repeating an older, already stored run does not make it the latest.
+
+### POST /documents/{document_id}/analyze
+
+Runs the stages in order and returns a `DocumentBriefing`: claims, coverage, evidence, scoring under `lumen.rules.v0.3`, then the briefing. The body is optional.
+
+| Field | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `related_document_ids` | list of strings | `[]` | Up to 30 stored documents to compare. |
+| `related_urls` | list of strings | `[]` | Up to 10 articles to fetch and compare. |
+| `discover`, `max_candidates` | boolean, integer | `false`, 5 | As for the coverage route. |
+| `deterministic_only` | boolean | `false` | Never calls a model. Claims must already have been extracted. |
+| `model`, `effort` | string or null | `null` | Passed to the model provider. |
+
+| Stage | What happens |
+| --- | --- |
+| Claims | The latest stored claim list is reused, whatever model made it. If there is none, a model extracts one. To get a new list, call the claims route first. |
+| Coverage | Runs only if related documents, links or `discover` are given. Otherwise the latest stored report is used, if there is one. |
+| Evidence | Compares the claims with every other document in that report. With no other documents, no model is called. |
+| Scoring and briefing | Fixed rules over the records above. No network and no model. |
+
+**Replay.** Repeating an analysis with the same inputs returns the same stored briefing, makes no new model call and adds no analysis event to the ledger. `related_urls` and `discover` do contact the network again, so their inputs can change. If a matching earlier claim has since been stored, or the local fact-check index has changed, the evidence record is rebuilt from the recorded model calls.
+
+**When a model is needed.** The model client is opened only when claims must be extracted, or when no recorded evidence run fits the request. `deterministic_only` and replays therefore work with no provider configured. If `model` is not given and the client cannot be opened or has no credentials, the newest recorded run for the same claims, documents and effort is reused, whichever model made it, and `model_disclosures` names that model. If there is none, the request fails with 503.
+
+Failures return `detail` with `code`, `stage` and `message`: 404 for an unknown document or `not_extracted`, 422 for `related_document_not_found` or a malformed request, and the same model errors as claim extraction. Model errors are recorded in the ledger, and no briefing is stored.
+
+### GET /documents/{document_id}/briefing
+
+Returns the briefing for the newest stored stages. This route is read-only: it never stores a record or adds a ledger event. If `POST /documents/{document_id}/analyze` has already stored the same briefing, that one is returned. Otherwise it is built for this response only, so `created_at` changes on each read while `briefing_id` stays the same. Makes no network or model calls. 404 if the document is unknown. A document with no claims yet returns an empty `scored_claims` and says so in `limitations`.
+
+It uses the newest claim list, the newest evidence run made for that list, and the independence report that run used. Repeating an older analysis does not make it the newest. If a newer independence report exists that the scores do not use, `limitations` says so. If the stored text of a compared document is missing or damaged, `coverage_matrix` is null and `limitations` says why.
+
+**Briefing (`lumen.briefing.v1`).**
+
+| Field | Meaning |
+| --- | --- |
+| `briefing_id` | `brief-` plus 16 hex characters, a fingerprint of everything except `created_at` and `ledger_verified`. |
+| `notice`, `limitations`, `limitations_ref` | Shown before the results. `limitations` combines those of every stage used. |
+| `document` | Stored details only, never the full text. |
+| `provenance_receipt` | How the document arrived: `input_method`, `raw_sha256`, `text_sha256`, `fetched_at`, `url`, `url_was_fetched`, `notice`. For pasted text, `url` is the user's unverified link. |
+| `independence_summary` | `report_id`, `total_articles`, `independent_evidence_streams`, `warnings`. The stream total is null when no stored report covers every evidence document. |
+| `scored_claims[]` | Described below. There is no article-level status or score. |
+| `coverage_matrix` | Described below. Null when there is nothing to compare, no covering report, or a stored text that cannot be read. |
+| `unresolved_questions[]` | Built by code from contested, contradicted, unknown and unchecked claims, unnamed sources, missing comparison bases and checker disagreements. Claims are named by their position in `scored_claims`, starting at 1. |
+| `model_assisted`, `model_disclosures` | Which steps used a model, and which model and prompt. |
+| `rule_version` | `lumen.rules.v0.3`. |
+| `audit_refs` | Stored records as `<kind>/<id>`, and event hashes as `ledger_event/<hash>`. |
+| `ledger_verified` | Whether the whole ledger verified when this response was made. |
+
+`POST /documents/{document_id}/analyze` stores the briefing as a `briefing_v1` record with a `briefing_generated` ledger event that references every record it used. Reading a briefing stores nothing.
+
+**Scored claim.** Repeats the claim's text, quote, offsets, kind, verifiability and speaker, then adds:
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `unchecked`, `unknown`, `unresolved`, `contested`, `plausible`, `probable`, `strongly_corroborated` or `not_checkable`. |
+| `confidence_band` | `low`, `high`, `point`, `width`, all from 0 to 1. |
+| `evidence_state_vector[]` | Chips with `rule_id`, `dimension`, `state`, `label` and `effect`. At least one for each of the eight dimensions. `not_checkable` claims show only verifiability and attribution, plus checker agreement if the checkers disagreed. |
+| `confidence_reasons`, `applied_caps`, `what_would_change_this` | Plain-language reasons, caps in force, and what evidence would move the band. A cap is listed even when the point was already below it. |
+| `supporting_independent_streams`, `contradicting_independent_streams`, `conflicting_independent_streams` | Distinct streams with a passage of each kind, without the article's own stream. |
+| `undisputed_supporting_streams`, `disputed_supporting_streams` | The supporting streams split in two. A stream is disputed if the second checker read any of its supporting passages as `contradicted` or `conflicting`. Only undisputed streams earn points. |
+| `supporting_quotes`, `contradicting_quotes`, `conflicting_quotes` | Exact passages with document, offsets, source type and checker details, including `second_checker_stance`. `conflicting_quotes` holds passages that point both ways. `same_stream_as_article` marks passages that are listed but never counted. |
+| `prior_checks` | Earlier examinations as context. They never affect the band. |
+
+**Scoring rules (`lumen.rules.v0.3`).** Code in `apps/api/app/scoring_v3.py`. A checkable claim starts at point 0.20 with 0.12 on each side. "Widens" adds to each side.
+
+| Rule | When | Effect |
+| --- | --- | --- |
+| `R3_PRIMARY_SUPPORT` | A primary document outside the article's own stream supports it, and its stream is not disputed | +0.25 |
+| `R3_INDEPENDENT_STREAMS` | Undisputed independent streams support it | +0.18 for the first, +0.12 for each further one, at most +0.36 |
+| `R3_CONTRADICTION` | Independent streams contradict it | Cap 0.50, then -0.12 per stream, never below 0.10. Widens 0.08 per stream, for at most 8 streams |
+| `R3_CONFLICTING_EVIDENCE` | An independent stream has a passage that points both ways | Cap 0.50. Widens 0.08 per stream, for at most 3 streams. The claim is `contested` |
+| `R3_ANONYMOUS_CAP` | The source is not named | Cap 0.45 unless an undisputed primary document supports it. Widens 0.06 either way |
+| `R3_MISSING_DENOMINATOR_CAP` | A figure has no comparison base | Cap 0.40. Widens 0.06 |
+| `R3_MISSING_CONTEXT` | Other context is missing | Widens 0.06. Not added on top of the missing comparison base |
+| `R3_CHECKER_DISAGREEMENT` | Two checkers disagree on a passage, as defined under "Two checkers" | Cap 0.60. Widens 0.12 |
+| `R3_INSUFFICIENT_EVIDENCE` | No independent stream on either side, and no conflicting passage | Cap 0.25 |
+| `R3_UNCHECKED` | No other document has been compared | Fixed band 0.00 to 0.50, point 0.20 |
+| `R3_NOT_CHECKABLE` | Opinion, future event or unfalsifiable | Zero band as a placeholder, not a low score |
+| `R3_ATTRIBUTION`, `R3_VERIFIABILITY` | Always | Shown for context, no effect |
+
+**Disputed support.** A disputed stream earns no stream or primary points, so `point` and `low` leave it out. `high` is still measured from the point the claim would have if that support held. The band therefore covers both readings and is always wider than if the checkers had agreed. The reasons and chips name the second checker's reading, and the briefing never says that no stream contradicts the claim.
+
+Contradictions stop widening after 8 streams, and contradictions and conflicting passages together also stop at 8, so that a checker disagreement always makes the band strictly wider.
+
+**Exception for claims that cannot be checked.** `not_checkable` claims keep a band of width zero even if the checkers disagreed, because no confidence is given and there is nothing to widen. This can happen for claims about the future, which are still compared with evidence. The disagreement is disclosed by an `R3_CHECKER_DISAGREEMENT` chip and a reason. An evidence run that read no documents counts as `R3_UNCHECKED`.
+
+Status, first match wins:
+
+| Status | Condition |
+| --- | --- |
+| `contested` | Independent streams on both sides, or an independent passage that points both ways |
+| `unresolved` | Contradicted with no support |
+| `strongly_corroborated` | Point at least 0.80, two or more supporting streams, no checker disagreement |
+| `probable` | Point at least 0.65 |
+| `plausible` | Point at least 0.45 |
+| `unresolved` | Point at least 0.26, or only the second checker read an independent passage as `contradicted` or `conflicting` |
+| `unknown` | Anything lower |
+
+**Coverage matrix.** Rows are this article's claims and columns are the independence report's streams. `contains_subject` marks the article's own stream, whose cells are always `mentioned`.
+
+| Cell field | Meaning |
+| --- | --- |
+| `state` | `supported`, `contradicted`, `mentioned` or `not_mentioned`. `mentioned` also covers a stream with passages on both sides or with a `conflicting` passage; the passage counts show it. An `insufficient` passage alone does not count as a mention. |
+| `emphasis` | Strongest place found: `headline` (stored title), `lede` (first paragraph), `body` or `absent`. |
+| `supporting_passages`, `contradicting_passages`, `conflicting_passages`, `checkers_disagree`, `mentioned_in_document_ids` | What the cell is based on. |
+
+A claim counts as mentioned when a title, a sentence, or two sentences in a row share at least half of its names, topic words and actions, at least two of them, and at least one name if it has any. Labels such as "Party A" must match exactly.
+
+Each row may carry two signals, always in these words:
+
+- `omission`, when there are at least two other streams and at least half do not mention the claim: "Mentioned in this account; not present in k of M other independent streams."
+- `divergence`, when at least two different streams fall on opposing sides: "Independent streams diverge on this claim (S supporting, C contradicting)." If both sides come from a single stream, the text is instead "One independent stream contains both supporting and contradicting passages on this claim."
+
+Code refuses any signal that uses words suggesting intent, such as "hid", "concealed", "omitted", "suppressed", "ignored" or "downplayed".
 
 ### GET /ledger/verify
 

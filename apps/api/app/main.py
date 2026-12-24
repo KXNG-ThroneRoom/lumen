@@ -7,13 +7,14 @@ from typing import cast
 
 from functools import lru_cache
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from .audit import append_audit_event, create_genesis_event, verify_audit_chain
 
 from .briefing import generate_briefing
+from .briefing_v1 import BriefingError, DocumentBriefing, build_document_briefing
 from .claim_extraction import extract_claims
 from .claims import EXTRACTION_LIMITATIONS, extract_claims as extract_article_claims
 from .claims.types import ExtractionRun
@@ -66,6 +67,7 @@ from .models import (
     Source,
 )
 
+from .pipeline import AnalysisError, AnalyzeRequest, analyze_document
 from .scoring import apply_scoring
 from .source_graph import build_source_graph
 from .storage import LedgerEvent, Store, StoredDocument, default_data_dir
@@ -361,6 +363,12 @@ def get_llm() -> LLMClient:
 
 
 _LLM_STATUS = {"no_credentials": 503, "rate_limited": 503, "overloaded": 503, "refused": 422}
+_ANALYSIS_STATUS = {
+    "not_found": 404,
+    "not_extracted": 404,
+    "related_document_not_found": 422,
+    "evidence_document_not_found": 422,
+}
 
 
 @app.post("/documents/{document_id}/claims", response_model=ExtractionRun)
@@ -487,3 +495,32 @@ def get_document_evidence(document_id: str, store: Store = Depends(get_store)) -
         run_count=len(runs),
         limitations=EVIDENCE_LIMITATIONS,
     )
+
+
+@app.post("/documents/{document_id}/analyze", response_model=DocumentBriefing)
+def analyze_stored_document(
+    document_id: str,
+    request: AnalyzeRequest = Body(default_factory=AnalyzeRequest),
+    store: Store = Depends(get_store),
+) -> DocumentBriefing:
+    if store.get_document(document_id) is None:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "No such document."})
+    try:
+        return analyze_document(
+            document_id, store, llm_factory=app.dependency_overrides.get(get_llm, get_llm), **request.model_dump()
+        )
+    except AnalysisError as exc:
+        raise HTTPException(
+            status_code={**_LLM_STATUS, **_ANALYSIS_STATUS}.get(exc.code, 502),
+            detail={"code": exc.code, "stage": exc.stage, "message": exc.message},
+        ) from exc
+
+
+@app.get("/documents/{document_id}/briefing", response_model=DocumentBriefing)
+def get_document_briefing(document_id: str, store: Store = Depends(get_store)) -> DocumentBriefing:
+    try:
+        return build_document_briefing(document_id, store)
+    except BriefingError as exc:
+        raise HTTPException(
+            status_code=404 if exc.code == "not_found" else 409, detail={"code": exc.code, "message": exc.message}
+        ) from exc

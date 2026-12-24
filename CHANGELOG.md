@@ -2,6 +2,26 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-23 — Fixes from the review of scored briefings
+
+- **Reading a briefing never writes anything.** Only `POST /documents/{id}/analyze` stores a briefing and its ledger event. A missing or damaged stored text now gives a briefing without the coverage grid instead of an error.
+- **Passages that point both ways are shown.** They make a claim "contested", widen its band and appear in `conflicting_quotes`. Before, they were ignored and the briefing could say nothing was found.
+- **Disputed support earns no points.** If the second checker reads a supporting passage as contradicting or conflicting, that stream and any primary-document bonus from it are left out. The band covers both readings.
+- **Fewer false signals in the coverage grid.** A stream with a conflicting passage counts as mentioning the claim. One stream holding both sides is no longer described as streams diverging. More words that suggest motive are blocked.
+- **Checker disagreement on claims about the future is disclosed.** They still show no band.
+- **Repeating an analysis needs no model provider.** The model client is opened only when a step has to run.
+- **`lumen.rules.v0.3` was corrected before release,** so its version number is unchanged.
+
+## 2026-12-23 — Scored briefings for real articles
+
+- **Real articles now get a briefing.** `POST /documents/{id}/analyze` runs every stage and returns a status, a confidence band and reasons for each claim. `GET /documents/{id}/briefing` returns it later without a model or network call. Nothing rates the article as a whole.
+- **New scoring rules, `lumen.rules.v0.3`.** Fixed rules set every band; models never do. Support counts independent streams, so five copies of one wire story score the same as one. Unnamed sources, missing comparison bases and contradictions are capped. Each claim shows which rules fired and what would change the result.
+- **Checker disagreement always widens the band,** as Article XVII requires.
+- **Coverage grid.** Shows which independent streams support, contradict, mention or leave out each claim, and how prominently. The wording is fixed and never suggests motive.
+- **Repeating an analysis is free.** The same inputs return the same briefing with no new model calls.
+- **The controlled demo is unchanged.** It keeps its earlier rules.
+- **Known gaps:** point values are not calibrated against real news, the grid does not list what this article leaves out, and the inspect page does not show the briefing yet.
+
 ## 2026-12-23 — Fixes from the review of evidence comparison
 
 - **Reprints of the article never count as support.** They add 0 streams on either side. Documents missing from the coverage report are now grouped by the same rules before anything is counted.

@@ -529,6 +529,7 @@ def check_evidence(
         subject_document_id=subject_document_id,
         claims_run_id=claims.run_id,
         coverage_report_id=grouping.report_id,
+        subject_cluster_id=subject_cluster,
         evidence_document_ids=[item.document_id for item in sources],
         method="deterministic_rule" if llm is None else "model_assisted",
         deterministic=llm is None,
