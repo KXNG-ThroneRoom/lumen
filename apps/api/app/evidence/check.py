@@ -46,6 +46,7 @@ from .types import (
     PriorFactCheckMatch,
     RejectedEvidenceEdge,
     RejectionReason,
+    SkippedPassage,
     SourceProximity,
 )
 
@@ -101,6 +102,10 @@ class _Source:
     @property
     def comparable(self) -> list[Passage]:
         return [item for item in self.passages if not touches_instruction(self.instructions, item.start, item.end)]
+
+    @property
+    def refused(self) -> list[Passage]:
+        return [item for item in (*self.passages, *self.oversized) if touches_instruction(self.instructions, item.start, item.end)]
 
 
 @dataclass(frozen=True)
@@ -381,6 +386,19 @@ def _model_edges(
     return edges, rejected, calls
 
 
+def _skipped_passages(item: _ClaimText, sources: list[_Source]) -> list[SkippedPassage]:
+    return [
+        SkippedPassage(
+            evidence_document_id=source.document_id,
+            passage_start=passage.start,
+            passage_end=passage.end,
+            reason="embedded_instruction",
+        )
+        for source in sources
+        for passage in sorted(relevant_passages(item.reading, source.refused), key=lambda found: found.start)
+    ]
+
+
 def _streams(edges: list[EvidenceEdge]) -> int:
     return len({edge.cluster_id for edge in edges})
 
@@ -398,7 +416,11 @@ def _overall_stance(edges: list[EvidenceEdge]) -> EvidenceStance:
 
 
 def _summarize(
-    claim_id: str, edges: list[EvidenceEdge], subject_cluster: str, prior_checks: list[PriorFactCheckMatch]
+    claim_id: str,
+    edges: list[EvidenceEdge],
+    subject_cluster: str,
+    prior_checks: list[PriorFactCheckMatch],
+    skipped_passages: list[SkippedPassage],
 ) -> ClaimEvidenceSummary:
     ordered = sorted(edges, key=lambda edge: (edge.primary_hop_distance, edge.evidence_document_id, edge.evidence_quote_start))
     supporting = [edge for edge in ordered if edge.stance is EvidenceStance.SUPPORTED]
@@ -418,6 +440,7 @@ def _summarize(
         has_primary_contradiction=EvidenceStance.CONTRADICTED in primary,
         any_checker_disagreement=any(edge.checkers_disagree for edge in ordered),
         prior_checks=prior_checks,
+        skipped_passages=skipped_passages,
     )
 
 
@@ -453,6 +476,12 @@ def _run_notes(
         notes.append(
             "These documents have related sentences that are too long to quote, so those sentences were not compared: "
             f"{', '.join(long)}."
+        )
+    refused = [f"{item.document_id} ({len(item.refused)})" for item in sources if item.refused]
+    if refused:
+        notes.append(
+            "These documents have sentences that read like instructions to a language model, so those sentences were not used "
+            f"as evidence for or against any claim. Documents, with the number of sentences: {', '.join(sorted(refused))}."
         )
     if skipped_claims:
         notes.append(f"{skipped_claims} claims were not compared because no evidence could settle them, such as opinions.")
@@ -531,8 +560,9 @@ def check_evidence(
 
     prior, index_problem = _prior_checks(store, claims, subject_document_id, claimreview_records)
     served = ",".join(dict.fromkeys(call.served_model for call in calls))
-    skipped = len(claims.claims) - len(compared)
-    notes = _run_notes(sources, compared, grouping, subject_cluster, skipped, llm is not None, index_problem)
+    not_compared = len(claims.claims) - len(compared)
+    skipped = {item.claim.claim_id: _skipped_passages(item, sources) for item in compared}
+    notes = _run_notes(sources, compared, grouping, subject_cluster, not_compared, llm is not None, index_problem)
     run = EvidenceRun(
         run_id="pending",
         subject_document_id=subject_document_id,
@@ -552,6 +582,7 @@ def check_evidence(
                 [edge for edge in edges if edge.claim_id == claim.claim_id],
                 subject_cluster,
                 prior.get(claim.claim_id, []),
+                skipped.get(claim.claim_id, []),
             )
             for claim in claims.claims
         ],

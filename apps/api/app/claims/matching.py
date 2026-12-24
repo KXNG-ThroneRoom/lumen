@@ -196,10 +196,12 @@ def _ends_sentence(text: str, boundary: re.Match[str]) -> bool:
     before = text[max(0, boundary.start() - _CONTEXT_CHARS) : boundary.start()]
     last = _LAST_WORD.search(before)
     word = last.group(1).lstrip("\"'“‘([") if last else ""
-    if word.casefold() in _ABBREVIATIONS or re.fullmatch(r"(?:[A-Za-z]\.)+[A-Za-z]", word):
+    if word.casefold() in _ABBREVIATIONS:
         return False
-    if re.fullmatch(r"[A-Za-z]", word):
-        return bool(_LETTERED.search(before)) and not _INITIAL_NEXT.match(text, boundary.end())
+    if _LETTERED.search(before) and not _INITIAL_NEXT.match(text, boundary.end()):
+        return True
+    if re.fullmatch(r"[A-Za-z]", word) or re.fullmatch(r"(?:[A-Za-z]\.)+[A-Za-z]", word):
+        return False  # an initial ("J.") or dotted acronym ("U.S.")
     return True
 
 

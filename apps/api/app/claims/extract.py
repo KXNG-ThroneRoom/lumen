@@ -283,7 +283,7 @@ def _decide(
     paragraph = text[paragraph_start:paragraph_end]
     sentence = sentence_containing(paragraph, start - paragraph_start, end - paragraph_start)
     if adds_accusation(claim_text, sentence, text):
-        return "unsupported_restatement"
+        return "unsupported_accusation"
 
     asserted_by = prop.asserted_by.strip() or "the article"
     warning: str | None = None

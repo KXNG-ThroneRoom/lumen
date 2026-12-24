@@ -2,6 +2,15 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-24 — Fixes from the review of the symmetry checks
+
+- **Ordinary notices are no longer refused as instructions.** "New instructions: staff must wear badges" and reports about AI systems pass. Refusal now needs wording aimed at a model, or a past event stated straight after "New instructions:".
+- **Skipped evidence is disclosed.** If a sentence in another article is left out because it reads like an instruction to a model, the claim it relates to says so and the briefing names the article. New field: `skipped_passages`.
+- **Added accusations have their own reason,** `unsupported_accusation`. Before, the page wrongly said a name was missing from the article.
+- **Every reason for refusing a claim has plain wording on the page.**
+- **Why the coverage grid became `lumen.matrix.v0.2`:** it splits text with the same sentence rule that changed for "Party A.". A stream that says "The seat went to Party A. Sweepers were clearing up." now counts as mentioning a claim about Party A; before, it could be shown as not mentioning it.
+- **`lumen.evidence.v0.3` was corrected before release,** so its version number is unchanged. No score changed, so `lumen.rules.v0.3` stays too.
+
 ## 2026-12-24 — One page from input to evidence
 
 - **`/inspect` runs the whole analysis.** Add a link, pasted text or a screenshot; the page shows each claim with its quote, status, confidence band, passages for and against, and reasons, plus independent sources and the recorded steps.

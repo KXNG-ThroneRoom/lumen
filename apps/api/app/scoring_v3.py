@@ -13,6 +13,7 @@ from .evidence.types import (
     EvidenceRun,
     EvidenceStance,
     PriorFactCheckMatch,
+    SkippedPassage,
     SourceProximity,
 )
 
@@ -142,6 +143,7 @@ class ScoredClaim(_Strict):
     supporting_quotes: list[dict[str, Any]]
     contradicting_quotes: list[dict[str, Any]]
     conflicting_quotes: list[dict[str, Any]] = Field(default_factory=list)
+    skipped_passages: list[SkippedPassage] = Field(default_factory=list)
     audit_refs: list[str]
 
 
@@ -637,6 +639,7 @@ def score_real_claims(
                 supporting_quotes=_quoted(summary.supporting_edges, own_stream, own_cluster) if summary else [],
                 contradicting_quotes=_quoted(summary.contradicting_edges, own_stream, own_cluster) if summary else [],
                 conflicting_quotes=_quoted(conflicting_edges, own_stream, own_cluster),
+                skipped_passages=summary.skipped_passages if summary else [],
                 audit_refs=refs,
             )
         )

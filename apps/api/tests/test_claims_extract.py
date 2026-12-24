@@ -1018,12 +1018,12 @@ FUNDING = "Party A cut transit funding by 12% in 2024."
 )
 def test_a_restatement_cannot_add_an_accusation(claim, party):
     text, claim = (value.replace("Party A", party) for value in (FUNDING, claim))
-    assert _reason(text, claim, quote=text.rstrip(".")) == "unsupported_restatement"
+    assert _reason(text, claim, quote=text.rstrip(".")) == "unsupported_accusation"
 
 
 def test_an_accusation_elsewhere_in_the_article_does_not_support_the_restatement():
     text = f"{FUNDING} Critics said Party A lied about the cut."
-    assert _reason(text, "Party A lied about cutting transit funding by 12% in 2024.", quote=FUNDING) == "unsupported_restatement"
+    assert _reason(text, "Party A lied about cutting transit funding by 12% in 2024.", quote=FUNDING) == "unsupported_accusation"
 
 
 @pytest.mark.parametrize(
@@ -1038,3 +1038,15 @@ def test_an_accusation_elsewhere_in_the_article_does_not_support_the_restatement
 )
 def test_faithful_restatements_pass_the_accusation_check(text, quote, claim):
     assert _only(text, quote=quote, claim=claim).text == claim
+
+
+def test_every_rejection_reason_has_plain_wording_on_the_page():
+    root = Path(__file__).resolve().parents[3]
+    source = Path(extract_module.__file__).read_text(encoding="utf-8")
+    used = set(re.findall(r'return "([a-z_]+)"', source[source.index("def _decide") : source.index("def _without_default")])) | {"duplicate"}
+    page = (root / "apps/web/src/app/inspect/format.ts").read_text(encoding="utf-8")
+    listed = page[page.index("REJECTION_REASONS") : page.index("export function rejectionReason")]
+    contract = (root / "docs/architecture/API_CONTRACT.md").read_text(encoding="utf-8")
+    assert {"embedded_instruction", "unsupported_accusation", "quote_not_found"} <= used
+    assert used == set(re.findall(r"^  ([a-z_]+): '", listed, re.M))
+    assert all(f"`{reason}`" in contract for reason in used)

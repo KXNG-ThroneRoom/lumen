@@ -311,6 +311,7 @@ export type ScoredClaim = {
   supporting_quotes: EvidenceQuote[];
   contradicting_quotes: EvidenceQuote[];
   conflicting_quotes: EvidenceQuote[];
+  skipped_passages?: Array<{ evidence_document_id: string; passage_start: number; passage_end: number; reason: string }>;
 };
 
 export type CoverageMatrixRow = {

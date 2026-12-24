@@ -114,6 +114,10 @@ export function ClaimCard({
   const chips = claim.evidence_state_vector.filter((chip) => chip.state !== 'not_applicable' && chip.state !== 'absent');
   const attributionWarning = detail?.attribution_warning?.trim();
   const note = detail?.ambiguity_note?.trim();
+  const skipped = new Map<string, number>();
+  for (const item of claim.skipped_passages ?? []) {
+    skipped.set(item.evidence_document_id, (skipped.get(item.evidence_document_id) ?? 0) + 1);
+  }
   const quoteCount = claim.supporting_quotes.length + claim.contradicting_quotes.length + claim.conflicting_quotes.length;
 
   return (
@@ -172,6 +176,14 @@ export function ClaimCard({
           />
         </div>
       ) : null}
+      {Array.from(skipped, ([documentId, count]) => (
+        <p key={documentId} className={`${styles.inlineProblem} ${styles.toneMiddle}`}>
+          <span className={styles.badgeLabel}>Left out:</span> {countOf(count, 'related sentence', 'related sentences')} in{' '}
+          <SourceLink document={related[documentId]} documentId={documentId} />, because{' '}
+          {count === 1 ? 'it reads' : 'they read'} like an instruction to a language model. Lumen did not count{' '}
+          {count === 1 ? 'it' : 'them'} for or against this claim.
+        </p>
+      ))}
       {!compared && checkable ? (
         <p className={styles.muted}>No other article has been compared with this claim, so there is no evidence for or against it here.</p>
       ) : null}

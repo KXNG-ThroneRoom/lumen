@@ -76,6 +76,8 @@ const REJECTION_REASONS: Record<string, string> = {
   unsupported_restatement: 'It, or the speaker given for it, named someone or something the article does not mention',
   attribution_lost: 'It stated as fact something the article only reported someone as saying',
   quote_multi_sentence: 'Its quote ran over more than one sentence',
+  embedded_instruction: 'Its quote reads like an instruction to a language model, not a statement about the world',
+  unsupported_accusation: 'It accused someone of something, such as lying, that the quoted words do not say',
 };
 
 export function rejectionReason(reason: string): string {

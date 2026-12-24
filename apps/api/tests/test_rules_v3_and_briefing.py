@@ -1141,3 +1141,14 @@ def test_evidence_recorded_under_older_rules_is_kept_but_not_replayed(store, mon
     assert len(llm.calls) == 1
     runs = [EvidenceRun.model_validate(item) for item in store.list_records("evidence_run", subject_id=subject)]
     assert [item.rule_version for item in runs] == ["lumen.evidence.v0.2", "lumen.evidence.v0.3"]
+
+
+def test_a_lettered_name_before_a_full_stop_counts_as_a_mention_in_the_grid(store):
+    subject = add(store, "The Orrin seat went to Party A.\n\nThe count ended at dawn.")
+    run = extract(store, subject, "The Orrin seat went to Party A.")
+    notice = add(store, "Rain fell. The Orrin seat went to Party A. Sweepers were clearing up.")
+
+    matrix = build_coverage_matrix(run, analyze_coverage(subject, [notice], store), None, store)
+
+    assert matrix.rule_version == "lumen.matrix.v0.2"
+    assert [cell.state for cell in matrix.rows[0].cells] == ["mentioned", "mentioned"]

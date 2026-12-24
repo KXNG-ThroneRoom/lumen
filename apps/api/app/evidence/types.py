@@ -120,6 +120,13 @@ class PriorFactCheckMatch(_Strict):
         return self
 
 
+class SkippedPassage(_Strict):
+    evidence_document_id: str
+    passage_start: int = Field(ge=0)
+    passage_end: int = Field(ge=1)
+    reason: Literal["embedded_instruction"]
+
+
 class ClaimEvidenceSummary(_Strict):
     claim_id: str
     overall_stance: EvidenceStance = EvidenceStance.INSUFFICIENT
@@ -132,6 +139,7 @@ class ClaimEvidenceSummary(_Strict):
     has_primary_contradiction: bool
     any_checker_disagreement: bool
     prior_checks: list[PriorFactCheckMatch]
+    skipped_passages: list[SkippedPassage] = Field(default_factory=list)
 
 
 class EvidenceRun(_Strict):

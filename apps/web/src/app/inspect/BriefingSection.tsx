@@ -11,7 +11,8 @@ const CLAIMS_ALWAYS_SHOWN = 5;
 const QUESTIONS_SHOWN = 5;
 
 function hasPassages(claim: ScoredClaim): boolean {
-  return claim.supporting_quotes.length + claim.contradicting_quotes.length + claim.conflicting_quotes.length > 0;
+  const quoted = claim.supporting_quotes.length + claim.contradicting_quotes.length + claim.conflicting_quotes.length;
+  return quoted + (claim.skipped_passages?.length ?? 0) > 0;
 }
 
 function statusCounts(briefing: DocumentBriefing): string {
@@ -132,7 +133,7 @@ export function BriefingSection({
         >
           {showAll
             ? 'Show fewer claims'
-            : `Show ${countOf(folded, 'more claim', 'more claims')} with no passage for or against`}
+            : `Show ${countOf(folded, 'more claim', 'more claims')} with no passage to show`}
         </button>
       ) : null}
 
