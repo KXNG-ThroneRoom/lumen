@@ -2,6 +2,10 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-24 — Faster evidence comparison
+
+- **Up to four articles are compared at once** instead of one after another. Results, their order and the run ID are unchanged. Ledger events for the model calls can now be recorded in a different order.
+
 ## 2026-12-24 — Related coverage without a search server
 
 - **Public news feeds are searched by default.** Lumen reads the RSS feeds of 45 publisher sections, matches headlines and summaries on your machine, and needs no key and no install. No search words are sent to those publishers.

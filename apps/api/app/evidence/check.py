@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -54,6 +55,7 @@ RECORD_KIND = "evidence_run"
 EVENT_OPERATION = "evidence_checked"
 PROMPT_ID = "evidence_stance"
 CLAIMS_PER_CALL = 20
+SOURCES_AT_ONCE = 4
 DEFAULT_EFFORT: Effort = "medium"
 NOT_COMPARED = frozenset({VerifiabilityKind.NOT_CHECKABLE_OPINION, VerifiabilityKind.NOT_CHECKABLE_UNFALSIFIABLE})
 
@@ -63,6 +65,7 @@ _VERDICT_WORDS = re.compile(
     re.I,
 )
 _persist_lock = Lock()
+_pool = ThreadPoolExecutor(SOURCES_AT_ONCE, thread_name_prefix="lumen-evidence")
 
 
 class EvidenceError(Exception):
@@ -359,6 +362,19 @@ def _accept_proposals(
     return edges, rejected
 
 
+class _OneOfEachAtATime:
+    def __init__(self, llm: LLMClient) -> None:
+        self._llm = llm
+        self._guard = Lock()
+        self._locks: dict[str, Lock] = {}
+
+    def structured(self, *, user_content: str, **details: Any) -> Any:
+        with self._guard:
+            lock = self._locks.setdefault(user_content, Lock())
+        with lock:
+            return self._llm.structured(user_content=user_content, **details)
+
+
 def _model_edges(
     claims: list[_ClaimText], source: _Source, llm: LLMClient, prompt: PromptSpec, model: str | None, effort: Effort
 ) -> tuple[list[EvidenceEdge], list[RejectedEvidenceEdge], list[LLMCallRecord]]:
@@ -549,14 +565,23 @@ def check_evidence(
             _rejected(item.claim.claim_id, own_id, item.claim.quote, EvidenceStance.SUPPORTED, "self_reference")
             for item in compared
         )
-    for source in sources:
-        if llm is None or prompt is None:
-            edges.extend(edge for item in compared for edge in _rule_edges(item, source))
-            continue
-        accepted, refused, made = _model_edges(compared, source, llm, prompt, model, effort or DEFAULT_EFFORT)
-        edges.extend(accepted)
-        rejected.extend(refused)
-        calls.extend(made)
+    if llm is None or prompt is None:
+        edges.extend(edge for source in sources for item in compared for edge in _rule_edges(item, source))
+    else:
+        shared = _OneOfEachAtATime(llm)
+        running = [
+            _pool.submit(_model_edges, compared, source, shared, prompt, model, effort or DEFAULT_EFFORT)
+            for source in sources
+        ]
+        try:
+            for accepted, refused, made in (item.result() for item in running):
+                edges.extend(accepted)
+                rejected.extend(refused)
+                calls.extend(made)
+        finally:
+            for item in running:
+                item.cancel()
+            wait(running)
 
     prior, index_problem = _prior_checks(store, claims, subject_document_id, claimreview_records)
     served = ",".join(dict.fromkeys(call.served_model for call in calls))

@@ -454,7 +454,7 @@ Compares a document's extracted claims with passages quoted from other stored do
 | `deterministic_only` | boolean | `false` | Uses fixed rules only. Needs no model and no key. |
 | `model`, `effort` | string or null | `null` | Passed to the model provider. |
 
-Unless `deterministic_only` is true, the claims and the closest sentences from each document are sent to the selected model provider, one call per document for every 20 claims. This may cost money. Identical calls already recorded are replayed.
+Unless `deterministic_only` is true, the claims and the closest sentences from each document are sent to the selected model provider, one call per document for every 20 claims, with up to four documents compared at once. If one call fails, the run fails, and up to three calls already under way still finish, are recorded and may be billed. This may cost money. Identical calls already recorded are replayed.
 
 Response: an `EvidenceRun`. Each evidence quote is one passage of at most 50 words and 360 characters, and full article text is never included.
 
