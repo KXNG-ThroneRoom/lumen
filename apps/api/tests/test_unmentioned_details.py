@@ -163,16 +163,19 @@ TRUCE = (
     "relaxing its curbs on critical mineral exports and pledging to buy more U.S. agricultural products under the deal. "
     "The administration may extend its suspension of a rule on Chinese companies."
 )
-TRUCE_REPEATED = (
+TRUCE_WITH_A_FIGURE = (
     "As well as agreeing to buy more US agricultural goods under the deal, Beijing promised to suspend export restrictions on "
-    "rare earths, which are essential for most technology manufacturing."
+    "rare earths, which are essential for most technology manufacturing and of which China refines 90% of global supplies."
 )
-TRUCE_WITH_A_FIGURE = TRUCE_REPEATED.replace("manufacturing.", "manufacturing and of which China refines 90% of global supplies.")
 BLAST = (
     "A suicide bomber killed 27 people at a funeral in Pakistan's Khyber Pakhtunkhwa province on Thursday, officials said.\n\n"
     "Police referred to a term the government uses for the Pakistani Taliban, or TTP, and other militant organizations.\n\n"
     "The TTP has denied any involvement in the attack.\n\n"
     "Pakistan accuses the Taliban government in Afghanistan of harboring militants, and Islamabad condemned the bombing."
+)
+SPELLED_OUT_DENIAL = (
+    "The Pakistani Taliban, or Tehreek-e-Taliban Pakistan (TTP), the militant group that Islamabad has accused Afghanistan of "
+    "harbouring, denied in a statement any involvement in the blast."
 )
 DENIAL_REPEATED = (
     "However, the Tehreek-e-Taliban Pakistan (TTP) and Tehreek-e-Lashkar-e-Islam have separately denied any involvement in the incident."
@@ -186,9 +189,15 @@ def offered_for(store: Store, subject: str, sentence: str) -> bool:
     return not unmentioned._already_stated(passage, article, unmentioned._marked(sentence, article))
 
 
-@pytest.mark.parametrize(("subject", "sentence"), [(TRUCE, TRUCE_REPEATED), (BLAST, DENIAL_REPEATED)])
-def test_sentences_from_real_reports_that_repeat_the_article_are_not_offered(store, subject, sentence):
-    assert not offered_for(store, subject, sentence)
+@pytest.mark.parametrize("sentence", [DENIAL_REPEATED, SPELLED_OUT_DENIAL])
+def test_a_denial_the_article_already_reports_is_not_offered(store, sentence):
+    article = f"{BLAST} No group has claimed the blast, the ministry said in a statement."
+    assert not offered_for(store, article, sentence)
+
+
+def test_a_consequence_in_a_closing_clause_is_still_offered(store):
+    article = "Acme said the plant would close. Regulators opened an inquiry into the firm."
+    assert offered_for(store, article, "Acme said the plant would close, which is why foreign investors left the country.")
 
 
 @pytest.mark.parametrize(

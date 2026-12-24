@@ -252,6 +252,10 @@ REMOVALS = (
     "Nearly 11,000 Indians face removal proceedings in Canada this year\n\n"
     "The removals come as Canada has been cracking down on immigration to curb the housing crisis."
 )
+EXPULSION = (
+    "Canada expels Indian diplomat over Sikh activist killing\n\n"
+    "Canada expelled an Indian diplomat on Monday. The government said the immigration minister would review the case."
+)
 IMMIGRATION_LEAD = "According to the 2021 census, 8.3 million residents, almost one in four, were or had ever been landed immigrants."
 SECURITY_LAW = (
     "A Hong Kong court on Monday jailed six activists under the national security law that Beijing imposed in 2020. The Security "
@@ -329,27 +333,18 @@ def test_a_short_name_alone_does_not_let_a_page_through(store, wiki, title, lead
     assert (titles(run), reasons(run)) == ([], ["no_matching_page"])
 
 
-def test_a_plain_subject_in_a_named_country_is_found_from_a_short_screenshot(store, wiki):
+@pytest.mark.parametrize("text", [EXPULSION, REMOVALS])
+def test_an_issue_page_that_shares_only_its_title_with_the_article_is_refused(store, wiki, text):
     wiki.add("Immigration to Canada", IMMIGRATION_LEAD)
-    wiki.add("Indian Canadians", "Indian Canadians are citizens of Indian descent.", "Community of Canadians of Indian descent")
-    wiki.found = ["Indian Canadians"]
-    asked = [deal("Immigration to Canada", "Canada has been cracking down on immigration"), deal("Indians in Canada", "Indians")]
-    run = look_up(store, wiki, *asked, text=REMOVALS)
-    assert titles(run) == ["Immigration to Canada"] and run.result.topics[0].matched_words == ["immigration", "canada"]
+    run = look_up(store, wiki, deal("Immigration to Canada", "Canada"), text=text)
+    assert (titles(run), reasons(run)) == ([], ["no_matching_page"])
 
 
-def test_an_issue_with_every_title_word_in_the_article_survives_a_miscopied_mention(store, wiki):
-    wiki.add("Immigration to Canada", IMMIGRATION_LEAD)
-    assert titles(look_up(store, wiki, deal("Immigration to Canada", "crackdown on immigration"), text=REMOVALS)) == ["Immigration to Canada"]
-    assert reasons(look_up(store, wiki, deal("Immigration to Australia", "crackdown on immigration"), text=REMOVALS)) == ["not_in_article"]
-
-
-@pytest.mark.parametrize("title", ["Immigration to Australia", "Politics of Canada", "History of immigration to Canada"])
-def test_another_country_or_a_broad_subject_is_not_let_through(store, wiki, title):
-    wiki.add(title, IMMIGRATION_LEAD)
-    wiki.found = [title]
-    run = look_up(store, wiki, deal("Immigration to Canada", "immigration"), deal(title, "Canada"), text=REMOVALS)
-    assert titles(run) == []
+def test_an_issue_page_that_also_shares_its_content_is_found(store, wiki):
+    text = f"{EXPULSION} The Refugee Board in Toronto will hear the asylum claims."
+    lead = "Immigration to Canada is overseen by a federal minister. The Refugee Board in Toronto hears asylum claims."
+    wiki.add("Immigration to Canada", lead)
+    assert titles(look_up(store, wiki, deal("Immigration to Canada", "Canada"), text=text)) == ["Immigration to Canada"]
 
 
 @pytest.mark.parametrize(

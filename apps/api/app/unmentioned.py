@@ -110,19 +110,9 @@ _MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|a
 _CALENDAR_DAY = re.compile(rf"\b(?:{_MONTH}\.?\s+\d{{1,2}}(?:,\s*\d{{4}})?|\d{{1,2}}\s+{_MONTH}(?:\s+\d{{4}})?)\b", re.I)
 _DATELINE = re.compile(r"\A[A-Z][A-Z .'/-]+(?:,\s*[\w. ]{2,30})?(?:\s*\([A-Za-z]+\))?\s*(?:-{1,2}|–|—)\s+")
 _SENTENCE_END = re.compile(r"[.!?][\"'\u201d\u2019)\]]*\Z")
-_DOTTED_INITIALS = re.compile(r"\b(?:[A-Z]\.){2,}")
+_DOTTED_INITIALS = re.compile(r"\b(?:U\.S\.(?:A\.)?|U\.K\.|U\.N\.|E\.U\.)")
 _SHORT_FORM = re.compile(r"\s\(([A-Z]{2,8})\)")
 _LETTERS = re.compile(r"[^\W\d_]+")
-_DESCRIPTIVE_ASIDE = re.compile(r",\s+(?:which|who)\s+(?:is|are)\s+([^,;:]+)\Z")
-_NEWS_IN_ASIDE = re.compile(
-    r"\A\W*\d|\b(?:was|were|has|had|have|will|would|could|may|might|must|said|now|set|due|to|likely|unlikely|under|about|not|no|"
-    r"still|also|already|\w+ed|\w+en)\b|\A\W*\w+ing\b",
-    re.I,
-)
-_FIGURE_IN_ASIDE = re.compile(
-    r"\d|\b(?:half|halves|thirds?|quarters?|dozens?|hundreds?|thousands?|millions?|billions?|trillions?|double|twice|triple|one|per\s?cent)\b", re.I
-)
-_AS_WELL_AS = re.compile(r"\bas\s+well\s+as\b", re.I)
 _EVENT_WORDS = frozenset(stem(word) for word in "incident attack bombing blast explosion shooting strike event assault".split())
 _DENIALS = frozenset("deny denies denied denying".split())
 _YEAR = re.compile(r"\b(?:1[5-9]|20)\d\d\b")
@@ -294,15 +284,6 @@ def _marked(text: str, article: _Article) -> frozenset[str]:
     return names | (_figures(undated) - article.figures)
 
 
-def _main_part(text: str, article: _Article) -> str:
-    aside = _DESCRIPTIVE_ASIDE.search(text)
-    if aside and not _NEWS_IN_ASIDE.search(aside[1]) and not _FIGURE_IN_ASIDE.search(aside[1]):
-        described = read(aside[1])
-        if not described.quantities and not described.name_keys - article.keys:
-            text = text[: aside.start()]
-    return _AS_WELL_AS.sub("and", text)
-
-
 def _denied_by_and_what(reading: Reading) -> tuple[frozenset[str], frozenset[str]] | None:
     at = [index for index in reading.refusals if reading.pieces[index].lower in _DENIALS]
     if len(at) != 1 or len(reading.refusals) != 1 or reading.negators or reading.quantities:
@@ -341,9 +322,6 @@ def _read_article(subject: CoverageDocument) -> _Article:
 
 def _already_stated(passage: Passage, article: _Article, marked: frozenset[str]) -> bool:
     if article.runs & _word_runs(passage.text) or _repeats_a_denial(passage, article):
-        return True
-    main = _main_part(passage.text, article)
-    if main != passage.text and _already_stated(Passage(main, 0, len(main)), article, _marked(main, article)):
         return True
     keys = passage.reading.keys
     closest = closest_passages(passage.reading, article.passages)

@@ -129,13 +129,6 @@ _DEMONYMS = frozenset(
     """.split()
 )
 _COUNTRY_WORDS = frozenset(word.value for name in COUNTRIES.values() for word in split_words(name) if len(word.value) > 3)
-_BROAD_WORDS = frozenset(
-    stem(word)
-    for word in """
-    law laws legal politics political government economy economic history culture society security defence defense policy
-    relations foreign education health crime police bureau ministry department court courts constitution media sport sports
-    """.split()
-)
 _ROLES_ANY_COMPANY_HAS = frozenset(
     stem(word)
     for word in """
@@ -263,7 +256,6 @@ class _Article:
     stems: frozenset[str]
     names: frozenset[str]
     years: frozenset[str]
-    lowered: frozenset[str]
     headline: tuple[str, ...]
     opening: frozenset[str]
 
@@ -324,7 +316,6 @@ def _read_article(document: CoverageDocument) -> _Article:
             stem(word.value) for word in words if text[word.start].isupper() and word.value not in lowered | FUNCTION_WORDS
         ),
         years=frozenset(_YEAR.findall(f"{text} {document.published.moment or ''}")),
-        lowered=frozenset(map(stem, lowered)),
         headline=tuple(_key_words(_spelled_out(document.title or ""))),
         opening=frozenset(stem(word) for word in _key_words(_spelled_out(text[: len(document.title or "") + OPENING_CHARS]))),
     )
@@ -389,10 +380,7 @@ def _is_grounded(topic: ProposedTopic, article: _Article) -> bool:
     copied = _POSSESSIVE.sub("", topic.mention)
     title_words, mention_words = _key_words(title), _key_words(copied)
     mention = " ".join(word.value for word in split_words(copied))
-    if not title_words or not mention_words:
-        return False
-    whole_title_used = topic.kind == "issue" and _share(title_words, article.words) == 1
-    if f" {mention} " not in f" {article.folded} " and not whole_title_used:
+    if not title_words or not mention_words or f" {mention} " not in f" {article.folded} ":
         return False
     if not any(stem(word) in article.names for word in (*mention_words, *title_words)):
         return False
@@ -434,7 +422,7 @@ def _same_subject(topic: ProposedTopic, page: _Page, article: _Article) -> list[
     needed = MIN_MATCHES_EXACT_NAME if exact else MIN_MATCHES
     if len(matched) >= needed and strong:
         return list(matched.values())
-    return _central_subject(topic, page, article)
+    return _company_described_alike(topic, page, article)
 
 
 def _nations(words: Iterable[str]) -> set[str]:
@@ -472,24 +460,14 @@ def _described_alike(names: list[str], titled: list[str], page: _Page, article: 
     return None
 
 
-def _central_subject(topic: ProposedTopic, page: _Page, article: _Article) -> list[str] | None:
-    if topic.title.casefold() != page.title.casefold():
+def _company_described_alike(topic: ProposedTopic, page: _Page, article: _Article) -> list[str] | None:
+    if topic.kind != "organisation" or topic.title.casefold() != page.title.casefold():
         return None
     titled = _key_words(page.title)
-    if topic.kind == "organisation":
-        named = [word for word in _key_words(_POSSESSIVE.sub("", topic.mention)) if word in titled and stem(word) in article.names]
-        spoken = article.folded.split()
-        central = [word for word in named if stem(word) in article.opening and spoken.count(word) >= MIN_MENTIONS]
-        return _described_alike(central, titled, page, article)
-    if topic.kind != "issue":
-        return None
-    places = [word for word in titled if word in _COUNTRY_WORDS]
-    subject = [stem(word) for word in titled if word not in places]
-    if not subject or not any(stem(word) in article.opening for word in places) or any(word not in article.words for word in places):
-        return None
-    if any(key not in article.lowered or key in _BROAD_WORDS | _WEAK_WORDS for key in subject):
-        return None
-    return titled
+    named = [word for word in _key_words(_POSSESSIVE.sub("", topic.mention)) if word in titled and stem(word) in article.names]
+    spoken = article.folded.split()
+    central = [word for word in named if stem(word) in article.opening and spoken.count(word) >= MIN_MENTIONS]
+    return _described_alike(central, titled, page, article)
 
 
 def _ask(client: httpx.Client, **params: str) -> dict[str, Any]:
