@@ -60,21 +60,30 @@ class CoverageCluster(_Strict):
     cluster_id: str
     root_document_id: str
     root_origin_label: str
+    wire_services: list[str] = Field(default_factory=list)
     member_document_ids: list[str] = Field(min_length=1)
     dependency_reasons: list[str]
     overlap_receipts: list[OverlapReceipt]
+
+
+class ClaimSearch(_Strict):
+    claim_id: str
+    query: str
 
 
 class DiscoveryService(_Strict):
     name: str
     host: str
     outcome: Literal["answered", "failed"]
+    sent_queries: list[str] = Field(default_factory=list)
     returned_urls: list[str]
     hidden_links: int = Field(ge=0)
 
 
 class DiscoveryRecord(_Strict):
     query: str
+    queries: list[str] = Field(default_factory=list)
+    claim_searches: list[ClaimSearch] = Field(default_factory=list)
     services: list[DiscoveryService]
     selected_urls: list[str]
 
@@ -110,7 +119,7 @@ class CoverageRequest(_Strict):
     related_document_ids: list[str] = Field(default_factory=list, max_length=30)
     related_urls: list[str] = Field(default_factory=list, max_length=10)
     discover: bool = False
-    max_candidates: int = Field(default=5, ge=1, le=10)
+    max_candidates: int = Field(default=10, ge=1, le=10)
 
 
 class CoverageResponse(IndependenceReport):

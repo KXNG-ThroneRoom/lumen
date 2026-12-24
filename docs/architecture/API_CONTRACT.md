@@ -369,8 +369,8 @@ Compares a stored document with related articles and counts how many separate ev
 | --- | --- | --- | --- |
 | `related_document_ids` | list of strings | `[]` | Up to 30 stored documents. |
 | `related_urls` | list of strings | `[]` | Up to 10. Each is fetched and stored as by `POST /ingest/url`. |
-| `discover` | boolean | `false` | Searches GDELT and Google News for related articles. |
-| `max_candidates` | integer | `5` | 1 to 10. The most search results Lumen will try to fetch. |
+| `discover` | boolean | `false` | Searches for related articles with GDELT, Google News and, if the operator set `LUMEN_SEARCH_URL`, a self-hosted Firecrawl server. |
+| `max_candidates` | integer | `10` | 1 to 10. The most search results Lumen will try to fetch. It stops earlier once six related articles that are not copies have been read. |
 
 Response: an `IndependenceReport` plus `failed_urls`. It never includes full article text.
 
@@ -379,13 +379,13 @@ Response: an `IndependenceReport` plus `failed_urls`. It never includes full art
 | `report_id` | `cov-` plus 16 hex characters, a fingerprint of the report's content without its timestamp. Warnings, failed addresses and search results are part of that content; see below. |
 | `subject_document_id`, `analyzed_document_ids`, `total_articles` | What was compared. |
 | `independent_evidence_streams` | The number of clusters. Never the article count. |
-| `clusters[]` | `cluster_id`, `root_document_id`, `root_origin_label`, `member_document_ids`, `dependency_reasons`, `overlap_receipts`. |
+| `clusters[]` | `cluster_id`, `root_document_id`, `root_origin_label`, `wire_services`, `member_document_ids`, `dependency_reasons`, `overlap_receipts`. `wire_services` names the wire services credited by articles in the stream. It is for display and does not affect scoring. A social post names a stream in `root_origin_label` only when it is what joined two or more of its articles. One quoted post leaves the outlet's name in place and is still listed in `dependency_signals`. |
 | `cross_stream_overlaps[]` | Shared passages between articles that were kept in separate streams. |
 | `dependency_signals[]` | `document_id`, `signal_kind`, `matched_text`, `origin_label`, `target_document_id`. |
 | `warnings` | What the reader needs to know about this count. When there are more articles than streams, the first states both numbers. |
 | `rule_version` | `lumen.independence.v0.1`. |
 | `limitations`, `created_at` | As elsewhere. |
-| `metadata.discovery` | Null when no search was asked for. Otherwise `query`, `selected_urls` (the results Lumen tried to fetch) and `services[]`: `name`, `host`, `outcome` (`answered` or `failed`), `returned_urls`, and `hidden_links`, the number of links that did not reveal the publisher. |
+| `metadata.discovery` | Null when no search was asked for. Otherwise `query` (the first search), `queries` (the title search and the claim searches), `claim_searches[]` (`claim_id` and the `query` made from it), `selected_urls` (the results Lumen tried to fetch) and `services[]`: `name`, `host`, `outcome` (`answered` if at least one search was answered, else `failed`), `sent_queries` (exactly what was sent to that service), `returned_urls`, and `hidden_links`, the number of links that did not reveal the publisher. |
 | `failed_urls[]` | `url`, `code`, `stage`, `message` for each entry in `related_urls` that could not be read. The rest of the analysis still runs. |
 
 **Overlap receipts.** Text is split into words, ignoring case, punctuation and invisible characters, then into runs of five words (shingles). Jaccard is shared shingles over all shingles. Containment is shared shingles over the shorter article's shingles, so a short reprint of a long story is caught. The first matching row applies:
@@ -420,7 +420,14 @@ Unless the two texts are word for word the same, the first three also need at le
 - The order of `related_document_ids` and `related_urls` does not change the result or the `report_id`.
 - Copying is measured in runs of whole words, so trimmed reprints in Chinese, Japanese, Thai and other text written without spaces can be missed. Names are not recognized in scripts without capital letters. `limitations` says so in every report.
 
-**Search.** With `discover: true`, up to six words from the document's title, or from its first usable claim if it has no usable title, are sent to `api.gdeltproject.org` and `news.google.com`. Article text is never sent. Every result is fetched through the same guard as `POST /ingest/url`. Google News links that hide the publisher's address are not opened. Results that share few names with the document are left out and listed in `warnings`. Failed searches and fetches are also listed there.
+**Search.** With `discover: true`, up to six words from the document's title, or from its strongest usable claim if it has no usable title, are sent to `api.gdeltproject.org` and `news.google.com`. If `LUMEN_SEARCH_URL` is set, `POST /v2/search` on that server receives the same words, the same words limited to `reuters.com`, `apnews.com` and `afp.com`, and up to six more searches of at most six words, one for each claim. Checkable claims that the article makes itself come first, then ambiguous and attributed ones. Claims that cannot be checked, or that mostly repeat an earlier search, are not searched. If the first search fails, that server is not asked again in the same request. Full article text is never sent, and only addresses are read from the answers.
+
+- **Order.** The best result from each wire service site, and from each site whose address marks a wire report, is read first. This changes the reading order only. Other results are ranked by their position in each list. Results of the title search and results found by several searches rank higher, and further results from one publisher, or from the document's own publisher, rank lower.
+- **Dropped before fetching:** the document's own address, repeated addresses, home pages, Wikipedia, and video and social sites. Google News links that hide the publisher's address are not opened.
+- **Fetching.** Every result is fetched through the same guard as `POST /ingest/url`. Up to six publishers are read at once, one page at a time from each. Pages are then stored in ranked order, so timing does not change the result. Lumen goes past failed, refused and unrelated results until it has six related articles that are not copies, or has tried `max_candidates`.
+- **Left out after fetching,** and listed in `warnings`: the same article under another address; articles published more than 30 days before or after the document, when both dates are known; and articles about something else. To be kept, an article must contain at least half the words of one search. It must also either share names with the document, as defined above, or share at least two names and at least 20 longer words that make up 40% of such words in the shorter article. Copies published elsewhere are kept, because they show that several outlets repeat one origin.
+
+Failed searches and fetches are also listed in `warnings`. A bad `LUMEN_SEARCH_URL` is reported there without repeating its value, and the server is not contacted.
 
 The report is stored as a `coverage_report` record with a `coverage_clustered` ledger event. Repeating an analysis with the same result returns the stored report and adds no coverage event. If an earlier attempt stored the report but stopped before writing its event, the next identical analysis adds the missing event.
 
@@ -654,7 +661,7 @@ Runs the stages in order and returns a `DocumentBriefing`: claims, coverage, evi
 | --- | --- | --- | --- |
 | `related_document_ids` | list of strings | `[]` | Up to 30 stored documents to compare. |
 | `related_urls` | list of strings | `[]` | Up to 10 articles to fetch and compare. |
-| `discover`, `max_candidates` | boolean, integer | `false`, 5 | As for the coverage route. |
+| `discover`, `max_candidates` | boolean, integer | `false`, 10 | As for the coverage route. |
 | `deterministic_only` | boolean | `false` | Never calls a model. Claims must already have been extracted. |
 | `model`, `effort` | string or null | `null` | Passed to the model provider. |
 

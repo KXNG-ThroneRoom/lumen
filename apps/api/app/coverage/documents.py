@@ -21,6 +21,9 @@ MIN_LINKED_ENTITY_OVERLAP = 0.2
 MIN_SHARED_TERMS = 5
 MIN_TERM_OVERLAP = 0.3
 MIN_LINK_BLOCK_WORDS = 5
+MIN_EVENT_ENTITIES = 2
+MIN_EVENT_TERMS = 20
+MIN_EVENT_TERM_OVERLAP = 0.4
 
 _BLOCK_TAGS = frozenset(
     "address article aside blockquote body dd div dl dt figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr "
@@ -233,6 +236,13 @@ def _overlaps(left: frozenset[str], right: frozenset[str], least: int, ratio: fl
 
 def share_entities(left: CoverageDocument, right: CoverageDocument) -> bool:
     return _overlaps(left.entities, right.entities, MIN_SHARED_ENTITIES, MIN_ENTITY_OVERLAP)
+
+
+def share_event(left: CoverageDocument, right: CoverageDocument) -> bool:
+    return share_entities(left, right) or (
+        len(left.entities & right.entities) >= MIN_EVENT_ENTITIES
+        and _overlaps(left.terms, right.terms, MIN_EVENT_TERMS, MIN_EVENT_TERM_OVERLAP)
+    )
 
 
 def share_subject(left: CoverageDocument, right: CoverageDocument) -> bool:

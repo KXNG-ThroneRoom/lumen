@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from functools import cache
+from functools import cache, partial
 from typing import Any
 
 import httpx
@@ -11,6 +11,7 @@ from .briefing_v1 import DocumentBriefing, build_document_briefing, latest_claim
 from .claims import extract_claims
 from .claims.types import ExtractionRun
 from .coverage import CoverageRequest, IndependenceReport, analyze_coverage, failure_warnings, ingest_candidates
+from .coverage.discovery import DEFAULT_MAX_CANDIDATES, read_together
 from .evidence import RECORD_KIND as EVIDENCE_RECORD_KIND
 from .evidence import (
     RULE_VERSION as EVIDENCE_RULE_VERSION,
@@ -23,7 +24,7 @@ from .evidence import (
 from .evidence.check import DEFAULT_EFFORT, PROMPT_ID
 from .evidence.claimreview import configured_claimreview_records, find_prior_checks
 from .fetch import Resolver
-from .ingest import ingest_url
+from .ingest import fetch_page, ingest_url
 from .llm import configured_model
 from .llm.prompts import load_prompt
 from .llm.types import Effort, LLMClient, LLMError
@@ -108,9 +109,8 @@ def _coverage_stage(
             raise AnalysisError(
                 "related_document_not_found", "coverage", f"No stored document with text has the ID {related_id}."
             )
-    ingested = ingest_candidates(
-        urls, lambda url: ingest_url(url, store=store, transport=fetch_transport, resolver=fetch_resolver)
-    )
+    pages = read_together(urls, partial(fetch_page, transport=fetch_transport, resolver=fetch_resolver))
+    ingested = ingest_candidates(urls, lambda url: ingest_url(url, store=store, page=pages[url]))
     return analyze_coverage(
         document_id,
         [*related, *ingested.document_ids],
@@ -222,7 +222,7 @@ def analyze_document(
     related_document_ids: Iterable[str] = (),
     related_urls: Iterable[str] = (),
     discover: bool = False,
-    max_candidates: int = 5,
+    max_candidates: int = DEFAULT_MAX_CANDIDATES,
     deterministic_only: bool = False,
     model: str | None = None,
     effort: Effort | None = None,

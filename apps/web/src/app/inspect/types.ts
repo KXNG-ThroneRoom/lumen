@@ -357,6 +357,7 @@ export type CoverageCluster = {
   cluster_id: string;
   root_document_id: string;
   root_origin_label: string;
+  wire_services: string[];
   member_document_ids: string[];
   dependency_reasons: string[];
 };
@@ -373,7 +374,14 @@ export type CoverageReport = {
   metadata: {
     discovery: {
       query: string;
-      services: Array<{ name: string; host: string; outcome: 'answered' | 'failed'; returned_urls: string[] }>;
+      claim_searches: Array<{ claim_id: string; query: string }>;
+      services: Array<{
+        name: string;
+        host: string;
+        outcome: 'answered' | 'failed';
+        sent_queries: string[];
+        returned_urls: string[];
+      }>;
       selected_urls: string[];
     } | null;
   };

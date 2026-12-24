@@ -141,6 +141,18 @@ export function SourcesSection({
   const search = coverage?.metadata.discovery ?? null;
   const known = coverage?.analyzed_document_ids ?? [];
   const alone = summary.total_articles === 1;
+  const unanswered =
+    search !== null && search.services.length > 0 && search.services.every((service) => service.outcome === 'failed');
+  const furtherSearches = (search?.services ?? [])
+    .map((service) => ({ name: service.name, queries: service.sent_queries.filter((query) => query !== search?.query) }))
+    .filter((service) => service.queries.length > 0);
+
+  function searchLabel(query: string): string {
+    const claimId = search?.claim_searches.find((item) => item.query === query)?.claim_id;
+    if (claimId === undefined) return 'Wire services';
+    const position = briefing.scored_claims.findIndex((claim) => claim.claim_id === claimId);
+    return position < 0 ? 'A claim' : `Claim ${position + 1}`;
+  }
 
   function named(text: string): string {
     return text.replace(/\bdoc-[0-9a-f]{16}\b/g, (id) =>
@@ -171,8 +183,10 @@ export function SourcesSection({
 
       {alone ? (
         <p>
-          Nothing else was compared, so there is no evidence for or against these claims yet. You can add other accounts
-          yourself below.
+          {unanswered
+            ? 'No search service answered, so nothing else was compared. Other coverage may exist.'
+            : 'Nothing else was compared, so there is no evidence for or against these claims yet.'}{' '}
+          You can add other accounts yourself below.
         </p>
       ) : null}
 
@@ -191,6 +205,9 @@ export function SourcesSection({
                   </li>
                 ))}
               </ul>
+              {cluster.wire_services.length > 0 ? (
+                <p className={styles.claimMeta}>Wire services credited: {cluster.wire_services.join(', ')}</p>
+              ) : null}
               {cluster.dependency_reasons.map((reason) => (
                 <p key={reason} className={styles.claimMeta}>
                   {named(reason)}
@@ -219,12 +236,31 @@ export function SourcesSection({
           {search.query
             ? `Words sent out: “${search.query}”. Sent to ${search.services
                 .map((service) => `${service.name} (${service.outcome === 'answered' ? 'answered' : 'failed'})`)
-                .join(' and ')}. ${countOf(search.selected_urls.length, 'result was', 'results were')} chosen to open.`
+                .join(', ')}. ${
+                unanswered
+                  ? 'No search service answered.'
+                  : `${countOf(search.selected_urls.length, 'result was', 'results were')} chosen to open.`
+              }`
             : 'A search was asked for, but there were no words to search with.'}
         </p>
       ) : (
         <p className={styles.note}>No search words were sent out for this result.</p>
       )}
+
+      {furtherSearches.map((service) => (
+        <details key={service.name} className={styles.tech}>
+          <summary className={styles.techSummary}>
+            {countOf(service.queries.length, 'more search', 'more searches')} sent to {service.name}
+          </summary>
+          <ul className={styles.plainList}>
+            {service.queries.map((query) => (
+              <li key={query}>
+                {searchLabel(query)}: “{query}”
+              </li>
+            ))}
+          </ul>
+        </details>
+      ))}
 
       {coverage ? (
         <details className={styles.tech}>
