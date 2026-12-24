@@ -11,6 +11,17 @@ All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are
 - **Public news feeds are searched by default.** Lumen reads the RSS feeds of 45 publisher sections, matches headlines and summaries on your machine, and needs no key and no install. No search words are sent to those publishers.
 - Feeds are kept for ten minutes. A feed that fails or takes too long is counted in the report's warnings. Set `LUMEN_NEWS_FEEDS=off` to turn them off.
 
+## 2026-12-24 — Lumen reads the words in a screenshot
+
+- **An image alone is enough.** Lumen reads its words with a local Tesseract program, at no charge and without sending the image anywhere, then runs the same analysis as for a link. Typing is optional.
+- **A machine reading is labeled as one.** The result names the engine and version, says that it can contain mistakes, and lists doubtful words, places where a word may be missing, and lines left out, such as status bars and menus. Each list has a maximum length.
+- **The headline and outlet in the image feed the search.** Both stay unverified. An address in the image is never opened.
+- **The words can be corrected on `/inspect`,** and the analysis reruns on the corrected version. Supplied words always win.
+- **Clear reasons when reading fails:** no words found, Tesseract missing, turned off, too slow or failed. The image is still stored.
+- **A picture of only a headline now yields claims.** The model used to skip headlines.
+- **New settings:** `LUMEN_OCR=off` and `LUMEN_TESSERACT_PATH`. New response fields: `read_text` and `provenance.text_reading`.
+- **Known gaps:** English only, and accuracy was checked only on a few made-up screenshots.
+
 ## 2026-12-24 — Better search for related articles
 
 - **An optional search server.** Set `LUMEN_SEARCH_URL` to a Firecrawl server you run and Lumen searches it as well as GDELT and Google News. It is off by default, sends no key, and takes only addresses from the answers.
