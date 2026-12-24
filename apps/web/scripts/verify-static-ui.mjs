@@ -384,7 +384,7 @@ const glanceSource = readFileSync(join(root, 'src/app/inspect/glance.ts'), 'utf8
 const glanceModule = ts.transpileModule(glanceSource, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText;
-const { orderClaims, shownFirst, summarize } = await import(`data:text/javascript;base64,${Buffer.from(glanceModule).toString('base64')}`);
+const { byImportance, differences, groupQuestions, openSummary, orderClaims, searchGaps, shortened, shownFirst, summarize } = await import(`data:text/javascript;base64,${Buffer.from(glanceModule).toString('base64')}`);
 
 function sampleClaim(status, overrides = {}) {
   return { status, supporting_quotes: [], contradicting_quotes: [], conflicting_quotes: [], ...overrides };
@@ -404,9 +404,114 @@ if (glanceOrder !== '1,2,3,4,5,6,7') {
   throw new Error(`claims are not listed in the article's order: ${glanceOrder}`);
 }
 const alwaysShown = shownFirst(orderClaims(glanceClaims), 2).map((item) => item.number).join(',');
-if (alwaysShown !== '1,2,5,6,7') {
+if (alwaysShown !== '2,3,5,6,7') {
   throw new Error(`claims where reports differ, or may differ, must show before the list is opened: ${alwaysShown}`);
 }
+const worded = [
+  ['The mayor likes tulips.', 'checkable', 'unknown'],
+  ['Oslo harbour ferry fares will rise again.', 'not_checkable_future', 'not_checkable'],
+  ['The mayor spoke at noon.', 'checkable', 'unknown'],
+  ['Harbour ferry fares rose 12% in Oslo.', 'checkable', 'unknown'],
+  ['The ferry company carried fewer riders.', 'checkable', 'unknown'],
+].map(([text, verifiability, status]) => sampleClaim(status, { text, verifiability }));
+const numbers = (items) => items.map((item) => item.number).join(',');
+const headline = 'Oslo\u2019s harbour ferry fares rise again';
+const importanceChecks = [
+  [numbers(byImportance(orderClaims(worded), headline)), '4,5,1,3,2'],
+  [numbers(shownFirst(orderClaims(worded), 2, headline)), '4,5'],
+  [numbers(shownFirst(orderClaims(worded), 2, '')), '1,3'],
+  [numbers(shownFirst(orderClaims(worded), 9, headline)), '1,2,3,4,5'],
+];
+for (const [shown, expected] of importanceChecks) {
+  if (shown !== expected) throw new Error(`the claims shown first are ${shown}, not ${expected}`);
+}
+
+const repeated = groupQuestions([
+  'Claim 1: nothing was found. Where could it be checked?',
+  'Claim 2: the source is not named. How would they know?',
+  'Claim 3: nothing was found. Where could it be checked?',
+  'Claims 4, 5 and 6: what do other sources say?',
+  'Claim 7: nothing was found. Where could it be checked?',
+  'A question with no claim number?',
+]);
+const groupedMismatch = summarizeMismatch(repeated, [
+  { ask: 'nothing was found. Where could it be checked?', claims: [1, 3, 7] },
+  { ask: 'the source is not named. How would they know?', claims: [2] },
+  { ask: 'what do other sources say?', claims: [4, 5, 6] },
+  { ask: 'A question with no claim number?', claims: [] },
+]);
+if (groupedMismatch) {
+  throw new Error(`repeated open questions are not grouped without loss: ${groupedMismatch}`);
+}
+
+const told = differences(
+  [
+    sampleClaim('unknown', { text: 'Nothing differs here.' }),
+    sampleClaim('contested', { text: 'The mayor spoke at noon.', conflicting_quotes: [{ quote: 'At noon, and also at one.', document_id: 'doc-b' }] }),
+    sampleClaim('contradicted', { text: 'Harbour ferry fares rose 12% in Oslo.', contradicting_quotes: [{ quote: 'Fares rose 8%.', document_id: 'doc-c' }] }),
+  ],
+  headline,
+  5,
+);
+const differencesMismatch = summarizeMismatch(told, [
+  { claim: 'Harbour ferry fares rose 12% in Oslo.', passage: 'Fares rose 8%.', documentId: 'doc-c', bothWays: false, sharedOrigin: false, forecast: false },
+  { claim: 'The mayor spoke at noon.', passage: 'At noon, and also at one.', documentId: 'doc-b', bothWays: true, sharedOrigin: false, forecast: false },
+]);
+if (differencesMismatch) {
+  throw new Error(`the summary does not say what differs: ${differencesMismatch}`);
+}
+
+const origins = differences(
+  [
+    sampleClaim('contested', {
+      text: 'Fares rose.',
+      contradicting_quotes: [{ quote: 'A copy says no.', document_id: 'doc-a', same_stream_as_article: true }],
+      conflicting_quotes: [{ quote: 'Another says both.', document_id: 'doc-b', same_stream_as_article: false }],
+    }),
+    sampleClaim('contested', {
+      text: 'Riders fell.',
+      contradicting_quotes: [{ quote: 'A copy says they rose.', document_id: 'doc-a', same_stream_as_article: true }],
+    }),
+  ],
+  '',
+  5,
+);
+const originsShown = origins.map((item) => `${item.documentId}:${item.bothWays}:${item.sharedOrigin}`).join(' ');
+if (originsShown !== 'doc-b:true:false doc-a:false:true') {
+  throw new Error(`a passage that shares the article's origin must be passed over or named: ${originsShown}`);
+}
+
+const openMismatch = summarizeMismatch(
+  openSummary(
+    [sampleClaim('plausible', { text: 'Harbour ferry fares rose.' }), sampleClaim('unknown', { text: 'The ferry company carried fewer riders.' })],
+    ['Claim 2: nothing was found. Where could it be checked?', 'Claim 3: nothing was found. Where?', 'Claim 4: nothing was found. Where?'],
+    headline,
+    1,
+  ),
+  { claim: 'The ferry company carried fewer riders.', reasons: [{ reason: 'nothing was found.', claims: 2 }] },
+);
+if (openMismatch) {
+  throw new Error(`the summary does not say what is still open: ${openMismatch}`);
+}
+
+const gapChecks = [
+  [
+    searchGaps([
+      'GDELT search failed: the service could not be reached. Coverage found this way is missing.',
+      'Could not read https://a.example/1 (timeout): The site took too long to respond.',
+      'Could not read https://a.example/2 (too_short): Only 5 words were found.',
+      'Two articles share a passage but were kept as separate streams.',
+    ]).join('; '),
+    'a search service did not answer; 2 pages found could not be read',
+  ],
+  [searchGaps(['5 articles analyzed across 4 independent evidence streams.']).join('; '), ''],
+  [shortened('One two three four five six', 14), 'One two three\u2026'],
+  [shortened('Short.', 14), 'Short.'],
+];
+for (const [shown, expected] of gapChecks) {
+  if (shown !== expected) throw new Error(`a reader would see "${shown}" instead of "${expected}"`);
+}
+
 const glance = summarize({
   scored_claims: glanceClaims,
   independence_summary: { total_articles: 3, independent_evidence_streams: 1, warnings: ['a', 'b'] },

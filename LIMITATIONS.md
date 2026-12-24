@@ -135,7 +135,7 @@ Related references:
 - **The count of government sites is approximate.** It goes by web address and a short fixed list of state news agencies and broadcasters. It covers all links to outside sites, not only references. Library sites, Wikipedia's own sites and archive links that hide the original address are left out of both the count and the total, so the total can be much smaller than the number of links on the page. Libraries are recognized from a fixed list and a few common words in the address, so some may still be counted. It misses state-linked companies, parties and sites not on the list.
 - **Publicly funded outlets with their own editors are not counted,** such as the BBC, DW, RFE/RL and Al Jazeera. Voice of America is counted as a United States government site. These are judgment calls, and the list is in `apps/api/app/government_sites.py`.
 - **A low count does not mean a balanced page.** News reports that repeat a government's statement are not counted, and neither are a party's own non-government sites.
-- **Text is shortened.** Lumen shows whole sentences from the start of the page and of its history section, so later events may be left out. Sentences that read like instructions to a model are left out and counted.
+- **Text is shortened.** Lumen shows the start of the page's introduction and up to three history passages picked by the words they share with the article, favouring later years. An event that matters can be left out, a shared word can be a coincidence, and a passage read alone can lose its context. The pick follows the article's own wording, so it can follow the article's framing. Sentences that read like instructions to a model are left out and counted.
 - **English only,** both for the pages and for the word rules.
 - **It needs a model and the coverage search.** Without either, `background` is null unless an earlier lookup is stored. A finished lookup is reused for 24 hours. If a later attempt fails, the briefing says so instead of showing the earlier one. Turning search off stops new lookups but still shows a stored one.
 - **Accuracy is not measured.** It has been read by hand on a few live articles, which is too few for an error rate.
@@ -181,8 +181,8 @@ Related references:
 - **A result link is open to anyone who can open this Lumen.** The address holds the document ID, and there is no login.
 - **Images are limited to 7 MB** on the page. The API accepts up to 10 MB.
 - **Claims appear before the evidence does.** Until the analysis finishes, the list is incomplete.
-- **The summary at the top is a count, not a judgment.** It repeats any mistake in the briefing under it: a misread passage is counted as a report that differs. "None found" means no differing passage was found in the reports compared, not that they agree.
-- **Closed rows leave things out.** A long claim is cut after two lines, and its confidence band, reasons and quotes show only when it is opened. The first five claims show at first, with any other where reports differ or may differ. Full limits and search notes are also closed at first.
+- **The summary at the top is counts and short quoted examples, not a judgment.** It repeats any mistake in the briefing under it: a misread passage is counted as a report that differs. "None found" means no differing passage was found in the reports compared, not that they agree.
+- **Closed rows leave things out.** A long claim is cut after two lines, and its confidence band, reasons and quotes show only when it is opened. Five claims show at first, with any other where reports differ or may differ. Claims that can be checked come before others, then those sharing more words with the headline. That is a word rule, so a claim that matters can start folded. Full limits and search notes are also closed at first.
 
 ### Same-treatment checks
 
