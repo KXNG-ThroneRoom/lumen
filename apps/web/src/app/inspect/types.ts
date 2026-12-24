@@ -314,6 +314,9 @@ export type ScoredClaim = {
   supporting_quotes: EvidenceQuote[];
   contradicting_quotes: EvidenceQuote[];
   conflicting_quotes: EvidenceQuote[];
+  disputed_quotes?: EvidenceQuote[];
+  related_quotes?: EvidenceQuote[];
+  related_quotes_total?: number;
   skipped_passages?: Array<{ evidence_document_id: string; passage_start: number; passage_end: number; reason: string }>;
 };
 

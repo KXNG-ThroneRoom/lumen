@@ -31,6 +31,22 @@ export function SourceLink({ document, documentId }: { document: StoredDocument 
   );
 }
 
+function PassageQuote({ item, related }: { item: EvidenceQuote; related: RelatedDocuments }) {
+  return (
+    <figure className={styles.quoteBlock}>
+      <blockquote className={styles.quote}>
+        <p>“{item.quote}”</p>
+      </blockquote>
+      <figcaption className={styles.claimMeta}>
+        <SourceLink document={related[item.document_id]} documentId={item.document_id} /> (
+        {proximityLabel(item.source_proximity).toLowerCase()})
+        {item.same_stream_as_article ? '. Shares an origin with this article, so it is not counted.' : ''}
+        {item.checkers_disagree ? ` ${item.disagreement_note ?? 'Two checkers read this passage differently.'}` : ''}
+      </figcaption>
+    </figure>
+  );
+}
+
 function Passages({
   title,
   tone,
@@ -50,17 +66,7 @@ function Passages({
       <h4 className={styles.sideTitle}>{title}</h4>
       {quotes.length === 0 ? <p className={styles.muted}>{empty}</p> : null}
       {quotes.map((item) => (
-        <figure key={item.edge_id} className={styles.quoteBlock}>
-          <blockquote className={styles.quote}>
-            <p>“{item.quote}”</p>
-          </blockquote>
-          <figcaption className={styles.claimMeta}>
-            <SourceLink document={related[item.document_id]} documentId={item.document_id} /> (
-            {proximityLabel(item.source_proximity).toLowerCase()})
-            {item.same_stream_as_article ? '. Shares an origin with this article, so it is not counted.' : ''}
-            {item.checkers_disagree ? ` ${item.disagreement_note ?? 'Two checkers read this passage differently.'}` : ''}
-          </figcaption>
-        </figure>
+        <PassageQuote key={item.edge_id} item={item} related={related} />
       ))}
     </div>
   );
@@ -119,6 +125,12 @@ export function ClaimCard({
   for (const item of claim.skipped_passages ?? []) {
     skipped.set(item.evidence_document_id, (skipped.get(item.evidence_document_id) ?? 0) + 1);
   }
+  const disputedQuotes = claim.disputed_quotes ?? [];
+  const relatedQuotes = claim.related_quotes ?? [];
+  const relatedTotal = Math.max(claim.related_quotes_total ?? 0, relatedQuotes.length);
+  const disputedBelow =
+    disputedQuotes.length > 0 ? ` The checkers disagree on ${countOf(disputedQuotes.length, 'passage', 'passages')}. See below.` : '';
+  const relatedBelow = relatedTotal > 0 ? ` ${countOf(relatedTotal, 'related passage', 'related passages')} did not settle it. See below.` : '';
   const quoteCount = claim.supporting_quotes.length + claim.contradicting_quotes.length + claim.conflicting_quotes.length;
 
   return (
@@ -164,14 +176,14 @@ export function ClaimCard({
             title={`${forecast ? 'Says the same' : 'For'}: ${countOf(claim.supporting_independent_streams, 'independent source', 'independent sources')}`}
             tone={forecast ? styles.toneMiddle : styles.toneGood}
             quotes={claim.supporting_quotes}
-            empty={`No ${forecast ? 'matching' : 'supporting'} passage was found in the articles compared.`}
+            empty={`No ${forecast ? 'matching' : 'supporting'} passage was found in the articles compared.${relatedBelow}`}
             related={related}
           />
           <Passages
             title={`${forecast ? 'May differ' : 'Against'}: ${countOf(claim.contradicting_independent_streams, 'independent source', 'independent sources')}`}
             tone={forecast ? styles.toneMiddle : styles.toneBad}
             quotes={claim.contradicting_quotes}
-            empty={`No ${forecast ? 'differing' : 'contradicting'} passage was found in the articles compared.`}
+            empty={`No ${forecast ? 'differing' : 'contradicting'} passage was found in the articles compared.${disputedBelow}`}
             related={related}
           />
           <Passages
@@ -182,6 +194,31 @@ export function ClaimCard({
             related={related}
           />
         </div>
+      ) : null}
+      {compared && disputedQuotes.length > 0 ? (
+        <Passages
+          title="Checkers disagree, not counted for or against"
+          tone={styles.toneMiddle}
+          quotes={disputedQuotes}
+          empty={null}
+          related={related}
+        />
+      ) : null}
+      {compared && relatedQuotes.length > 0 ? (
+        <details className={styles.tech}>
+          <summary className={styles.techSummary}>
+            {countOf(relatedTotal, 'related passage', 'related passages')} that did not settle this
+          </summary>
+          <p className={styles.muted}>
+            These are about the same subject, but were not read as clearly for or against the claim. They are not counted.
+            {relatedTotal > relatedQuotes.length ? ` Showing ${relatedQuotes.length} of ${relatedTotal}.` : ''}
+          </p>
+          <div className={styles.side}>
+            {relatedQuotes.map((item) => (
+              <PassageQuote key={item.edge_id} item={item} related={related} />
+            ))}
+          </div>
+        </details>
       ) : null}
       {Array.from(skipped, ([documentId, count]) => (
         <p key={documentId} className={`${styles.inlineProblem} ${styles.toneMiddle}`}>

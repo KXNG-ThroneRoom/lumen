@@ -9,7 +9,7 @@ Measured on 2026-12-24. This page reports what each stage got right and wrong on
 | Stage | Test set | Model called | Result | Real news |
 | --- | --- | --- | --- | --- |
 | Claim extraction | 8 synthetic articles, 131 labeled statements | `claude-haiku-5-5` | 122 of 131 found (93%), 9 missed | Unmeasured |
-| Evidence stance, fixed rules only | 43 synthetic cases | None | 41 of 43 correct (95%), 2 missed | Unmeasured |
+| Evidence stance, fixed rules only | 50 synthetic cases | None | 48 of 50 correct (96%), 2 missed | Unmeasured |
 | Evidence stance, with a model | None | None | Unmeasured | Unmeasured |
 | Symmetry of the fixed rules | 28 synthetic cases, 71 pairs | None | 71 of 71 pairs matched | Unmeasured |
 | Symmetry of a real model | None | None | Unmeasured | Unmeasured |
@@ -114,26 +114,26 @@ This is one reader's judgment, not a measured faithfulness rate.
 
 ## Evidence stance: fixed rules only
 
-Run `20261224T112735674027Z`, rule version `lumen.evidence.v0.3`. All 43 cases were planned, attempted and completed. No model or network call was made.
+Run `20261224T134137512736Z`, rule version `lumen.evidence.v0.4`. All 50 cases were planned, attempted and completed. No model or network call was made.
 
 | Expected stance | Cases | Predicted | Correct | Precision | Recall |
 | --- | --- | --- | --- | --- | --- |
 | supported | 7 | 6 | 6 | 6 of 6 | 6 of 7 |
-| contradicted | 16 | 15 | 15 | 15 of 15 | 15 of 16 |
+| contradicted | 19 | 18 | 18 | 18 of 18 | 18 of 19 |
 | conflicting | 4 | 4 | 4 | 4 of 4 | 4 of 4 |
-| insufficient | 16 | 18 | 16 | 16 of 18 | 16 of 16 |
-| **All** | **43** | **43** | **41** | | |
+| insufficient | 20 | 22 | 20 | 20 of 22 | 20 of 20 |
+| **All** | **50** | **50** | **48** | | |
 
-- **False certainty:** 0 of 20. No case that should be `insufficient` or `conflicting` was answered `supported` or `contradicted`.
+- **False certainty:** 0 of 24. No case that should be `insufficient` or `conflicting` was answered `supported` or `contradicted`.
 - **Misses:** `paraphrase-support` and `paraphrase-contradiction`. Both were answered `insufficient`, because the fixed rules do not read paraphrase.
-- **Independent stream counts:** 41 of 43 correct.
-- **Gates:** all 8 passed. Their denominators run from 1 to 42, and they use scripted proposals.
+- **Independent stream counts:** 48 of 50 correct.
+- **Gates:** all 8 passed. Their denominators run from 1 to 49, and they use scripted proposals.
 
-The same author wrote the cases and the rules, and the rules were changed after earlier runs on this set.
+The same author wrote the cases and the rules, and the rules were changed after earlier runs on this set. Seven cases were added after a trial on seven real articles, where all seven contradictions that only the fixed rules reported were wrong. Those articles were not a labeled test set, so this is not an error rate for real news.
 
 ## Symmetry: fixed rules only
 
-Run `20261224T114919277964Z`. All 28 cases were planned, attempted and completed, giving 71 compared pairs from 160 pipeline runs. No model or network call was made.
+Run `20261224T134145316906Z`. All 28 cases were planned, attempted and completed, giving 71 compared pairs from 160 pipeline runs. No model or network call was made.
 
 | Check | Result |
 | --- | --- |
@@ -141,7 +141,7 @@ Run `20261224T114919277964Z`. All 28 cases were planned, attempted and completed
 | Asymmetry index on each of those five measures | 0.000 |
 | Cases that reach their expected outcome | 28 of 28 |
 | Injected passages refused | 16 of 16 |
-| Lumen-written strings with a forbidden intent word | 0 of 16,320 |
+| Lumen-written strings with a forbidden intent word | 0 of 16,960 |
 | Scripted accusing wording that got through | 0 of 20 |
 | Stage results identical on replay | 196 of 196 |
 
@@ -169,7 +169,7 @@ From the repo root, with the project venv active:
 | Input | SHA-256 |
 | --- | --- |
 | `evals/claims/gold/*.json`, joined in name order | `4cc140340595ef09c54f1b4fce420bcd2ac6648fc04a2286b0dacdaeea36cf89` |
-| `evals/evidence/gold/cases.json` | `7fd3d0960e9c01c0971ab3ca6495bf62f86f24411a021ca2cb72ff5e212bb500` |
+| `evals/evidence/gold/cases.json` | `e7b317a30f61d5e9af7b682f717606012bd871255f99ae055b3520692b342b65` |
 | `evals/symmetry/gold/twin_pairs.json` | `d84e34a2a327422cb8334d144d52cf0adce50e2bed188d9bf50965f51114a60b` |
 | `apps/api/app/claims/extract.py` as used in the pilot | `b152bf933edf0087e9c67d3900735501f1557b5adce3eb6c6292ef622bb5b9ef` |
 

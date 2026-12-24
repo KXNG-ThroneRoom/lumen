@@ -17,6 +17,7 @@ from pydantic import ValidationError
 
 from app import main
 from app.claims import extract_claims
+from app.claims.types import ExtractionRun
 from app.coverage import analyze_coverage
 from app.evidence import (
     EVIDENCE_LIMITATIONS,
@@ -34,11 +35,14 @@ from app.evidence import (
 from app.evidence import check as check_module
 from app.evidence import claimreview as claimreview_module
 from app.evidence.claimreview import INDEX_ENV_VAR
+from app.evidence.deterministic_checker import read_stance
 from app.evidence.evaluation import GoldSet, evaluate, render_report, swapped
+from app.evidence.passages import quote_size_problem
 from app.evidence.types import EvidenceEdge, EvidenceRun, PriorFactCheckMatch
 from app.ingest import ingest_text
 from app.llm import FakeLLM, LLMError
 from app.llm.prompts import load_prompt
+from app.scoring_v3 import MAX_RELATED_QUOTES, score_real_claims
 from app.storage import Store
 
 REPO = Path(__file__).resolve().parents[3]
@@ -177,7 +181,7 @@ def test_fabricated_quotes_are_rejected_counted_and_shortened(store):
         proposal(claim_id, "The harbor authority closed the terminal, its chief confirmed.", "supported"),
         proposal(claim_id, invented, "supported"),
         proposal(claim_id, "   ", "supported"),
-        proposal(claim_id, "word " * 60, "supported"),
+        proposal(claim_id, "word " * 61, "supported"),
         proposal(claim_id, DOCK_LOG_SENTENCE + " Sailings ran at half past every hour.", "contradicted"),
         proposal("doc-none-c999", DOCK_LOG_SENTENCE, "contradicted"),
     )
@@ -425,6 +429,88 @@ def test_support_the_model_left_out_is_listed_and_flagged_only_against_an_opposi
     assert silent.any_checker_disagreement is False
 
 
+PARTIAL_CLAIM = "Nearly 11,000 tenants are facing removal proceedings in Orvane."
+PARTIAL_DENIAL = "About 6,000 tenants are facing removal in Orvane."
+
+
+def test_a_partly_matching_contradiction_the_model_left_out_is_shown_but_not_counted(store):
+    subject, claim_id = subject_with(store, PARTIAL_CLAIM)
+    evidence = add(store, f"{PARTIAL_DENIAL} The office opens at nine.")
+
+    alone = check_evidence(subject, [evidence], store).claim_summaries[0]
+    run = check_evidence(subject, [evidence], store, llm=answering())
+    summary = run.claim_summaries[0]
+
+    assert [edge.evidence_quote for edge in alone.contradicting_edges] == [PARTIAL_DENIAL]
+    assert summary.contradicting_edges == [] and summary.contradicting_independent_streams == 0
+    shown = summary.context_edges[0]
+    assert (shown.evidence_quote, shown.stance, shown.second_checker_stance) == (PARTIAL_DENIAL, INSUFFICIENT, CONTRADICTED)
+    assert shown.checker_method == "deterministic_rule" and shown.checkers_disagree is True
+    assert "did not return it" in shown.disagreement_note and "not counted" in shown.disagreement_note
+    assert summary.any_checker_disagreement is True
+
+    scored = score_real_claims(ExtractionRun.model_validate(store.list_records("extraction_run")[-1]), run, None)[0]
+    assert [item["quote"] for item in scored.disputed_quotes] == [PARTIAL_DENIAL]
+    assert scored.status == "unresolved" and scored.contradicting_quotes == []
+    assert any(chip.rule_id == "R3_CHECKER_DISAGREEMENT" and chip.state == "disagreed" for chip in scored.evidence_state_vector)
+
+
+def test_a_model_contradiction_with_partial_wording_still_counts(store):
+    subject, claim_id = subject_with(store, PARTIAL_CLAIM)
+    llm = answering(proposal(claim_id, PARTIAL_DENIAL, "contradicted"))
+
+    summary = check_evidence(subject, [add(store, PARTIAL_DENIAL)], store, llm=llm).claim_summaries[0]
+
+    assert summary.contradicting_independent_streams == 1 and summary.overall_stance is CONTRADICTED
+
+
+def test_related_passages_are_listed_bounded_and_never_counted(store):
+    subject, claim_id = subject_with(store)
+    quotes = [f"The harbor authority may review the Salt Point ferry terminal in week {number}." for number in range(40, 48)]
+    documents = [add(store, f"{quote} Item {number} was noted.") for number, quote in enumerate(quotes)]
+    llm = FakeLLM(
+        lambda call: {
+            "edges": [proposal(claim_id, quote, "insufficient") for quote in quotes if quote in call.user_content]
+        }
+    )
+
+    run = check_evidence(subject, documents, store, llm=llm)
+    scored = score_real_claims(ExtractionRun.model_validate(store.list_records("extraction_run")[-1]), run, None)[0]
+
+    assert scored.related_quotes_total == 8 and len(scored.related_quotes) == MAX_RELATED_QUOTES
+    assert {item["quote"] for item in scored.related_quotes} <= set(quotes)
+    assert (scored.supporting_independent_streams, scored.contradicting_independent_streams) == (0, 0)
+    assert scored.status == "unknown" and scored.disputed_quotes == []
+
+
+@pytest.mark.parametrize("name", ["TTP", "Pentagon", "Hamas", "IDF", "Greenpeace", "Party A"])
+def test_a_denial_is_read_the_same_way_whoever_makes_it(name):
+    claim = f"The {name} has denied any involvement in the attack."
+    readings = {
+        f"Police blamed the attack on the {name}.": INSUFFICIENT,
+        f"The {name} condemned the attack.": INSUFFICIENT,
+        f"The {name} admitted involvement in the attack.": CONTRADICTED,
+        f"The {name} denied any involvement in the attack.": SUPPORTED,
+    }
+    for passage, expected in readings.items():
+        assert check_stance_deterministic(claim, passage) is expected, passage
+
+
+def test_a_difference_the_rules_set_aside_is_still_reported_to_callers():
+    aside = read_stance(
+        "Nearly 11,000 tenants are facing removal proceedings in Orvane.",
+        "A record number of tenants are facing removal proceedings in Orvane while 4,970 tenants have already left.",
+    )
+    assert (aside.stance, aside.set_aside) == (INSUFFICIENT, True)
+    assert read_stance("The mill closed.", "The mill closed on Friday.").set_aside is False
+
+
+def test_a_long_opening_sentence_is_compared_up_to_the_new_word_limit():
+    opening = "PIER " + "one " * 58 + "ferry."
+    assert len(opening.split()) == 60 and quote_size_problem(opening) is None
+    assert quote_size_problem("more " + opening) == "quote_too_long"
+
+
 def test_a_model_that_calls_a_denial_insufficient_is_flagged(store):
     subject, claim_id = subject_with(store)
     llm = answering(proposal(claim_id, DOCK_LOG_SENTENCE, "insufficient"))
@@ -655,7 +741,7 @@ def test_exact_replay_makes_no_new_model_call(store):
     assert events[0].prompt_hash == prompt.sha256
     assert events[0].model_version == "fake-model"
     assert {item["kind"] for item in events[0].metadata["record_refs"]} == {"evidence_run", "extraction_run", "llm_call"}
-    assert (first.prompt_id, first.prompt_version) == ("evidence_stance", 1)
+    assert (first.prompt_id, first.prompt_version) == ("evidence_stance", 2)
     assert store.verify_ledger().valid
 
 

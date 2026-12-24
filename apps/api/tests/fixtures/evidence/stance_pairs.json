@@ -162,5 +162,22 @@
   {"claim": "The mine is safe.", "passage": "The owner falsely claimed the mine is safe.", "accepted": ["contradicted", "insufficient"]},
   {"claim": "The mine is safe.", "passage": "It is not true that the mine is safe.", "accepted": ["contradicted", "insufficient"]},
   {"claim": "The mine is safe.", "passage": "The mine is hardly safe.", "accepted": ["contradicted", "insufficient"]},
-  {"claim": "Officials lied about the mine.", "passage": "Critics say officials lied about the mine.", "accepted": ["supported", "insufficient"]}
+  {"claim": "Officials lied about the mine.", "passage": "Critics say officials lied about the mine.", "accepted": ["supported", "insufficient"]},
+  {"claim": "Trump said he was signing the 2026 farm bill into law.", "passage": "Trump signs first US farm Bill since 2018 as growers struggle with high costs", "accepted": ["insufficient"]},
+  {"claim": "The TTP has denied any involvement in the attack.", "passage": "Provincial police in a statement blamed the suicide attack on “Khawarij,” a word used by the government for the Pakistani Taliban, known as TTP, and other militant groups.", "accepted": ["insufficient"]},
+  {"claim": "The TTP has denied any involvement in the attack.", "passage": "In a statement, TTP condemned the attack and said its targets were security forces and their collaborators, claiming it was against targeting public places, including mosques, hospitals and funeral gatherings.", "accepted": ["insufficient"]},
+  {"claim": "The TTP has denied any involvement in the attack.", "passage": "KPK police blamed Fitna-al-Khawarij, a term the state uses for terrorists belonging to the banned Tehreek-i-Taliban Pakistan (TTP), for the attack.", "accepted": ["insufficient"]},
+  {"claim": "Nearly 11,000 Indians are facing removal proceedings in Canada in 2026, according to official data.", "passage": "This year has seen a record number of Indians facing removal procedures while 4,970 Indians have already left the country till October 31, according to monthly statistics released by the Canada Border Services Agency (CBSA).", "accepted": ["insufficient"]},
+  {"claim": "The TTP has denied any involvement in the attack.", "passage": "The TTP admitted involvement in the attack.", "accepted": ["contradicted"]},
+  {"claim": "The TTP has denied any involvement in the attack.", "passage": "Police said evidence of TTP involvement in the attack was clear.", "accepted": ["insufficient"]},
+  {"claim": "The TTP bombed the market.", "passage": "The TTP did not comment on the market.", "accepted": ["insufficient"]},
+  {"claim": "Trump signed the farm bill in 2026.", "passage": "Trump signed the farm bill in 2018.", "accepted": ["contradicted"]},
+  {"claim": "Trump signed the 2026 farm bill.", "passage": "Trump signed the 2018 farm bill.", "accepted": ["insufficient"]},
+  {"claim": "The ferry has run since 2018.", "passage": "The ferry has run since 2011.", "accepted": ["contradicted"]},
+  {"claim": "The law takes effect in 2027.", "passage": "The law takes effect after 2025.", "accepted": ["insufficient"]},
+  {"claim": "Nearly 11,000 Indians are facing removal proceedings in Canada.", "passage": "Some 4,970 Indians are facing removal proceedings in Canada, the agency said.", "accepted": ["contradicted"]},
+  {"claim": "The blast killed 27 people.", "passage": "The blast killed 31 people while 55 people were injured.", "accepted": ["contradicted"]},
+  {"claim": "The blast injured 27 people.", "passage": "The blast killed 31 people while 55 were injured.", "accepted": ["insufficient", "contradicted"]},
+  {"claim": "The council approved the budget.", "passage": "The council did not formally approve the budget.", "accepted": ["contradicted"]},
+  {"claim": "The clinic treated 40 patients.", "passage": "The clinic did not immediately treat 40 patients.", "accepted": ["contradicted"]}
 ]

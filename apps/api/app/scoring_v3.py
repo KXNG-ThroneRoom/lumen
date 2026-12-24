@@ -48,6 +48,8 @@ PROBABLE_THRESHOLD = 0.65
 PLAUSIBLE_THRESHOLD = 0.45
 UNRESOLVED_THRESHOLD = 0.26
 
+MAX_RELATED_QUOTES = 5
+
 ATTACH_COVERAGE = "Attach related coverage or primary documents to check this claim."
 
 ChipDimension = Literal[
@@ -143,6 +145,9 @@ class ScoredClaim(_Strict):
     supporting_quotes: list[dict[str, Any]]
     contradicting_quotes: list[dict[str, Any]]
     conflicting_quotes: list[dict[str, Any]] = Field(default_factory=list)
+    disputed_quotes: list[dict[str, Any]] = Field(default_factory=list)
+    related_quotes: list[dict[str, Any]] = Field(default_factory=list, max_length=MAX_RELATED_QUOTES)
+    related_quotes_total: int = Field(default=0, ge=0)
     skipped_passages: list[SkippedPassage] = Field(default_factory=list)
     audit_refs: list[str]
 
@@ -560,6 +565,16 @@ def _quoted(edges: list[EvidenceEdge], own_stream: frozenset[str], own_cluster: 
     ]
 
 
+def _one_stream_each_first(edges: list[EvidenceEdge], own_stream: frozenset[str], own_cluster: str | None) -> list[EvidenceEdge]:
+    seen: dict[str, int] = {}
+    ranked = []
+    for edge in edges:
+        turn = seen.get(_stream_key(edge), 0)
+        seen[_stream_key(edge)] = turn + 1
+        ranked.append((_in_own_stream(edge, own_stream, own_cluster), turn, edge))
+    return [edge for _, _, edge in sorted(ranked, key=lambda entry: entry[:2])]
+
+
 def _was_compared(evidence_run: EvidenceRun, summary: ClaimEvidenceSummary) -> bool:
     return bool(
         evidence_run.evidence_document_ids
@@ -613,6 +628,9 @@ def score_real_claims(
         conflicting_edges = [
             edge for edge in (summary.context_edges if summary else []) if edge.stance is EvidenceStance.CONFLICTING
         ]
+        unsettled = [edge for edge in (summary.context_edges if summary else []) if edge.stance is EvidenceStance.INSUFFICIENT]
+        disputed = [edge for edge in unsettled if edge.checkers_disagree]
+        quiet = [edge for edge in unsettled if not edge.checkers_disagree]
         scored.append(
             ScoredClaim(
                 claim_id=claim.claim_id,
@@ -639,6 +657,11 @@ def score_real_claims(
                 supporting_quotes=_quoted(summary.supporting_edges, own_stream, own_cluster) if summary else [],
                 contradicting_quotes=_quoted(summary.contradicting_edges, own_stream, own_cluster) if summary else [],
                 conflicting_quotes=_quoted(conflicting_edges, own_stream, own_cluster),
+                disputed_quotes=_quoted(disputed, own_stream, own_cluster),
+                related_quotes=_quoted(
+                    _one_stream_each_first(quiet, own_stream, own_cluster)[:MAX_RELATED_QUOTES], own_stream, own_cluster
+                ),
+                related_quotes_total=len(quiet),
                 skipped_passages=summary.skipped_passages if summary else [],
                 audit_refs=refs,
             )

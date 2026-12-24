@@ -196,7 +196,13 @@ export function InspectResultView({
       setCoverage(matching);
       const wanted = new Set(matching?.analyzed_document_ids ?? []);
       for (const claim of briefing.scored_claims) {
-        for (const item of [...claim.supporting_quotes, ...claim.contradicting_quotes, ...claim.conflicting_quotes]) {
+        for (const item of [
+          ...claim.supporting_quotes,
+          ...claim.contradicting_quotes,
+          ...claim.conflicting_quotes,
+          ...(claim.disputed_quotes ?? []),
+          ...(claim.related_quotes ?? []),
+        ]) {
           wanted.add(item.document_id);
         }
       }

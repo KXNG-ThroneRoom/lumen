@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..llm.types import Effort, LLMCallRecord
 
-RULE_VERSION = "lumen.evidence.v0.3"
+RULE_VERSION = "lumen.evidence.v0.4"
 MAX_RATIONALE_CHARS = 280
 MAX_PROPOSED_QUOTE_CHARS = 300
 MAX_PRIOR_CHECK_CHARS = 300
@@ -35,7 +35,9 @@ EVIDENCE_LIMITATIONS: list[str] = [
     "Every quote shown was found word for word in the evidence document by code. A real quote can still be read wrongly.",
     "The fixed-rule checker compares English words, names, figures, dates and negation. It misses paraphrase, sarcasm "
     "and context from other sentences, and usually answers insufficient when unsure.",
-    "Sentences longer than 50 words or 360 characters are never quoted or compared, and a model is shown only the closest "
+    "With a model, a sentence that only the fixed rules read as for or against is counted only if it carries every name and "
+    "key word of the claim. Otherwise it is shown and flagged, and adds no stream to either side.",
+    "Sentences longer than 60 words or 360 characters are never quoted or compared, and a model is shown only the closest "
     "few sentences per claim.",
     "Streams are counted by the source-independence rules. A document that shares an origin with the article being checked "
     "is listed but never counted, for or against, even if it adds reporting of its own.",

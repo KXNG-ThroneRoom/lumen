@@ -187,6 +187,7 @@ _CLAIM_NOUNS = frozenset(
     "claim claims rumor rumors rumour rumours report reports story stories allegation allegations assertion assertions "
     "statement statements post posts narrative notion idea suggestion suggestions theory theories belief news".split()
 )
+ACCUSATIONS = frozenset("accuse accuses accused accusing blame blames blamed blaming".split())
 _CONTRASTS = frozenset("but while whereas although though".split())
 _RELATIVES = frozenset("who which that".split())
 _AUXILIARIES = frozenset("has have had did does do was were is are will would can could".split())
@@ -227,6 +228,8 @@ _ROLES = {"from": "from", "to": "to", "at": "to", "by": "by"}
 _YEAR_LEADS = frozenset(
     "in since until before after during by from to of between and early late mid fiscal the year through".split()
 ) | MONTHS
+_DATE_BOUNDS = frozenset("since until before after than".split())
+_DATE_LEAD_FILLERS = MONTHS | frozenset("the early mid late".split())
 _LOWER_BOUND = frozenset("over above exceeding".split())
 _UPPER_BOUND = frozenset("under below".split())
 _APPROXIMATE = frozenset("about around roughly approximately nearly almost some".split())
@@ -316,6 +319,8 @@ class DatePart:
     value: str
     index: int
     clause: int
+    bound: str | None = None
+    labels: bool = False
 
 
 @dataclass(frozen=True)
@@ -451,6 +456,10 @@ class Reading:
 
     def forms(self, key: str) -> set[str]:
         return {self.pieces[term.index].lower for term in self.terms if term.key == key}
+
+    def actions_in(self, clause: int) -> frozenset[str]:
+        acts = {term.key for term in self.terms if term.action and term.clause == clause}
+        return frozenset(acts | {f"axis:{item.axis}" for item in self.axes if item.clause == clause})
 
     def is_passive(self) -> bool:
         return any(
@@ -888,6 +897,18 @@ def _is_year(pieces: list[Piece], index: int, value: float) -> bool:
     return previous in _YEAR_LEADS or not _following_nouns(pieces, index)
 
 
+def _date_bound(pieces: list[Piece], index: int) -> str | None:
+    at = index - 1
+    while at >= 0 and (pieces[at].lower in _DATE_LEAD_FILLERS or (pieces[at].kind == "number" and len(pieces[at].raw) <= 2)):
+        at -= 1
+    return pieces[at].lower if at >= 0 and pieces[at].lower in _DATE_BOUNDS else None
+
+
+def _names_a_thing(pieces: list[Piece], index: int) -> bool:
+    previous = pieces[index - 1].lower if index else ""
+    return (previous in _DETERMINERS or previous.endswith("'s")) and bool(_following_nouns(pieces, index))
+
+
 def _read_number(reading: Reading, index: int) -> None:
     pieces, piece = reading.pieces, reading.pieces[index]
     measure, end = _measure(pieces, index)
@@ -920,10 +941,11 @@ def _read_number(reading: Reading, index: int) -> None:
         after = pieces[index + 1].lower if index + 1 < len(pieces) else ""
         if not scale and value <= 31 and value == int(value) and (previous in MONTHS or after in MONTHS):
             month = previous if previous in MONTHS else after
-            reading.dates.append(DatePart(f"day:{month}", str(int(value)), index, piece.clause))
+            reading.dates.append(DatePart(f"day:{month}", str(int(value)), index, piece.clause, _date_bound(pieces, index)))
             return
         if not scale and _is_year(pieces, index, value):
-            reading.dates.append(DatePart("year", piece.raw, index, piece.clause))
+            labels = _names_a_thing(pieces, index)
+            reading.dates.append(DatePart("year", piece.raw, index, piece.clause, _date_bound(pieces, index), labels))
             return
         nouns = nouns or _following_nouns(pieces, index)
         money = next((sign for word, sign in _MONEY_WORDS.items() if word in nouns), None)
@@ -1034,7 +1056,7 @@ def _read_word(reading: Reading, index: int) -> None:
         return
     acronym = len(piece.raw) >= 2 and piece.raw.isupper() and not text.isupper()
     if lower in MONTHS and piece.raw[0].isupper():
-        reading.dates.append(DatePart("month", lower, index, piece.clause))
+        reading.dates.append(DatePart("month", lower, index, piece.clause, _date_bound(pieces, index)))
         return
     if lower in WEEKDAYS:
         reading.dates.append(DatePart("weekday", lower, index, piece.clause))
