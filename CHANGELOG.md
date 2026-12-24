@@ -2,6 +2,14 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-24 — Fixes found on real articles
+
+- **Linked words are no longer cut out of sentences on some sites.** A span marked with the class `link` was treated as page clutter, so "his tariffs have resulted in higher fertilizer" was read as "his tariffs have fertilizer". The words are now kept when the link sits inside a sentence and nothing about it says it is hidden.
+- **A fact is no longer marked as a forecast because its sentence goes on to one,** as in "The party does not have a majority and will need support".
+- **Some reported forecasts can be checked as what was said,** such as "Trump said both sides will avoid further escalation". It is still labeled a prediction. This needs a speaker with a name and a word for speaking such as "said", "announced" or "warned". Forecasts from groups ("officials", "lawmakers", "aides"), from stand-ins ("the Kremlin") or from a title alone ("the minister") stay not checkable.
+- **Numbers stay whole in search words.** "275,000" was searched as "275" and "000".
+- **A site's toolbar is no longer read as a screenshot's headline.**
+
 ## 2026-12-24 — History and context from Wikipedia
 
 - **The briefing gives background on up to four people, organisations, issues or deals in the article.** Each topic shows up to three sentences in Wikipedia's own words, with the page link, the date it was last edited and the license. A reader can open more of the introduction and, if the page has one, part of its history section.

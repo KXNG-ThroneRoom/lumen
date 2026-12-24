@@ -171,3 +171,15 @@ def test_a_feed_that_answers_late_is_kept_for_the_next_search(monkeypatch):
     time.sleep(0.5)
     assert feeds.load_index(read, ["late"]).read == 1
     assert reads == ["late"]
+
+
+@pytest.mark.parametrize("written", ["11,000", "11000"])
+def test_a_grouped_number_matches_however_it_is_written(written):
+    root = parse_feed(
+        f"<rss><channel><item><title>Nearly {written} Indians face removal</title>"
+        "<link>https://a.example.com/</link></item></channel></rss>".encode()
+    )
+    index = feeds.load_index(lambda url: feeds.feed_items(root), ["https://a.example.com/feed"])
+
+    assert feeds.match(index, "11000 removal", 5) == ["https://a.example.com/"]
+    assert feeds.match(index, "000 removal", 5) == []
