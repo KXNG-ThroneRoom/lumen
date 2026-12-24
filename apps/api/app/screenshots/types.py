@@ -20,12 +20,15 @@ C2PA_PRESENT_NOTE = "A Content Credentials (C2PA) marker was found. Its signatur
 OCR_MODEL_DISAGREEMENT_WARNING = (
     "OCR and vision-model text diverged; inspect original screenshot before trusting extracted quotes."
 )
+SUPPLIED_TEXT_LIMITATION = (
+    "The text was supplied with the image. It can contain reading mistakes, and Lumen did not compare it with the pixels."
+)
 SCREENSHOT_LIMITATIONS: list[str] = [
     SCREENSHOT_NOTICE,
     "This report lists signals read from the file. It does not judge whether the image shows what it appears to show.",
     "A name, handle, date or link visible in an image is text in a picture. It does not identify who posted it.",
     "File details such as software names, sizes and metadata can be changed or removed by ordinary apps.",
-    "The text was supplied with the image. It can contain reading mistakes, and Lumen did not compare it with the pixels.",
+    SUPPLIED_TEXT_LIMITATION,
     "Any link supplied with the image was kept as an unverified label and was not opened.",
 ]
 MAX_BODY_CHARS = 200_000
@@ -36,6 +39,11 @@ MAX_CUES = 20
 
 ContainerFormat = Literal["png", "jpeg", "webp"]
 MissingContext = Literal["missing_url", "missing_timestamp", "headline_only", "possible_crop", "missing_full_thread"]
+TextSource = Literal["supplied_text", "machine_read", "vision_model", "none"]
+ReadingStatus = Literal["read", "not_needed", "not_tried", "no_text", "not_installed", "turned_off", "timed_out", "failed"]
+DroppedReason = Literal[
+    "status_bar", "address_bar", "navigation", "interaction_counts", "outlet_name", "side_column", "unreadable_marks"
+]
 
 HANDLE_PATTERN = r"[A-Za-z0-9_](?:[A-Za-z0-9_.\-]{0,62}[A-Za-z0-9_])?(?:@[A-Za-z0-9.\-]{1,80}\.[A-Za-z]{2,24})?"
 _HANDLE = re.compile(HANDLE_PATTERN)
@@ -112,6 +120,25 @@ class ImageInspection(_Strict):
     perceptual_hash: str
 
 
+class DroppedText(_Strict):
+    text: str = Field(max_length=MAX_DETAIL_CHARS)
+    reason: DroppedReason
+
+
+class TextReading(_Strict):
+    source: TextSource
+    status: ReadingStatus
+    message: str
+    engine: str | None = None
+    engine_version: str | None = None
+    language: str | None = None
+    headline_shown: str | None = None
+    outlet_shown: str | None = None
+    uncertain_words: list[str] = Field(default_factory=list)
+    possible_gaps: list[str] = Field(default_factory=list)
+    dropped: list[DroppedText] = Field(default_factory=list)
+
+
 class ScreenshotProvenanceReport(_Strict):
     document_id: str
     image_sha256: str
@@ -132,6 +159,7 @@ class ScreenshotProvenanceReport(_Strict):
     ocr_vlm_similarity: float | None = Field(ge=0, le=1)
     ocr_model_disagreement: bool
     extracted_post: ExtractedPostMetadata | None
+    text_reading: TextReading | None = None
     signals: list[ProvenanceSignal]
     limitations: list[str] = Field(min_length=1)
     created_at: datetime
@@ -162,6 +190,7 @@ class ScreenshotIngestResponse(_Strict):
     already_stored: bool
     document: StoredDocument
     provenance: ScreenshotProvenanceReport
+    read_text: str | None = None
     provenance_notice: str = SCREENSHOT_NOTICE
     ignored_details: list[str]
     audit_events: list[LedgerEvent]

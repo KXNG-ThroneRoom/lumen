@@ -189,6 +189,8 @@ function subjectFromReply(mode: IngestMode, body: unknown): Subject {
     warnings: mode === 'url' ? (reply as UrlIngestResponse).article.warnings : [],
     ignoredDetails: mode === 'url' ? [] : (reply as TextIngestResponse).ignored_details,
     limitations: reply.limitations,
+    reading: mode === 'screenshot' ? ((reply as ScreenshotIngestResponse).provenance.text_reading ?? null) : null,
+    readText: mode === 'screenshot' ? (reply as ScreenshotIngestResponse).read_text : null,
     events: reply.audit_events,
     ledger: reply.audit_verification,
   };
@@ -229,6 +231,8 @@ export function subjectFromRecord(record: StoredRecord): Subject {
     warnings: metaList(record.document.metadata.warnings),
     ignoredDetails: [],
     limitations: [],
+    reading: null,
+    readText: null,
     events: record.audit_events,
     ledger: null,
   };

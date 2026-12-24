@@ -236,7 +236,7 @@ export type TextIngestResponse = {
   limitations: string[];
 };
 
-export type ScreenshotIngestResponse = TextIngestResponse & { provenance: ProvenanceReport };
+export type ScreenshotIngestResponse = TextIngestResponse & { provenance: ProvenanceReport; read_text: string | null };
 
 export type Subject = {
   document: StoredDocument;
@@ -246,6 +246,8 @@ export type Subject = {
   limitations: string[];
   events: LedgerEvent[];
   ledger: AuditVerification | null;
+  reading: TextReading | null;
+  readText: string | null;
 };
 
 export type AnalyzeOptions = {
@@ -385,6 +387,32 @@ export type CoverageReport = {
   };
 };
 
+export type DroppedText = {
+  text: string;
+  reason:
+    | 'status_bar'
+    | 'address_bar'
+    | 'navigation'
+    | 'interaction_counts'
+    | 'outlet_name'
+    | 'side_column'
+    | 'unreadable_marks';
+};
+
+export type TextReading = {
+  source: 'supplied_text' | 'machine_read' | 'vision_model' | 'none';
+  status: 'read' | 'not_needed' | 'not_tried' | 'no_text' | 'not_installed' | 'turned_off' | 'timed_out' | 'failed';
+  message: string;
+  engine: string | null;
+  engine_version: string | null;
+  language: string | null;
+  headline_shown: string | null;
+  outlet_shown: string | null;
+  uncertain_words: string[];
+  possible_gaps: string[];
+  dropped: DroppedText[];
+};
+
 export type ProvenanceReport = {
   container_format: string;
   declared_mime: string | null;
@@ -405,6 +433,7 @@ export type ProvenanceReport = {
     handle_disclosure: string | null;
     timestamp_text: string | null;
   } | null;
+  text_reading?: TextReading | null;
   signals: Array<{ signal_id: string; value: string; explanation: string; limitation: string }>;
   limitations: string[];
 };

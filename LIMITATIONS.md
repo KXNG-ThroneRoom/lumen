@@ -22,7 +22,7 @@ Related references:
 
 ### Real articles (`/inspect`, `POST /ingest/url`, `POST /ingest/text`, `POST /documents/{id}/claims`, `POST /documents/{id}/coverage`, `POST /documents/{id}/evidence`, `POST /documents/{id}/analyze`, `POST /documents/{id}/framing`)
 
-- **Without other accounts, claims stay unchecked.** A claim is compared only with documents you add or that the optional coverage search finds. In both live runs so far, the automatic search (GDELT and Google News) returned no usable article, so evidence appeared only for articles added by hand. Expect to add other accounts yourself.
+- **Without other accounts, claims stay unchecked.** A claim is compared only with documents you add or that the optional coverage search finds. The automatic search relies mostly on news feeds that list only recent stories, so for older or local stories expect to add other accounts yourself.
 - **Claims are proposed by a language model.** It can miss claims, split or merge them badly, misread who is making a claim, or misstate its type. Code rejects any claim whose quote is not in the article, which blocks invented quotes but not every misreading. It also rejects a restatement that uses a number, name or acronym the article never uses. That check looks only for whether the name appears somewhere in the article, so it does not catch a real name attached to the wrong action or an invented name written in lowercase. The "who says so" field is checked the same way, including lowercase words, and a name is hidden when the sentence credits an unnamed group instead. It can still be wrong when it names a different person or organization from the article, or combines parts of two names. It can also reject a fair paraphrase. A restatement can still distort the quote it comes from, and this is not measured yet.
 - **The check for added accusations is a fixed list of English words.** A restatement that adds "lied" or "deliberately" to its quote is refused. One that adds a slant in other words, such as "slashed" or "admitted", can pass. The exact quote is always shown beside it.
 - **The guard against embedded instructions knows fixed English wordings only.** Text in an article or an evidence document that reads like "ignore previous instructions" is refused as a claim and as evidence. A command in other words or another language is not recognized. An ordinary sentence that reads like one of those commands can be refused. After a bare "New instructions:", a sentence is refused only if it speaks to a model or reports a past event, so a notice worded in the past tense can be refused and an injected statement in the present tense can pass.
@@ -117,7 +117,12 @@ Related references:
 - **The source is unverified.** A screenshot shows what the user captured. The interface around a post can be edited or cropped, and a file made to look ordinary will look ordinary here.
 - **Missing Content Credentials (C2PA) mean nothing.** Most images have none. When a marker is found, its signature is not checked.
 - **A visible handle is not an identity.** It is always labeled "handle shown in image: @X (unverified)".
-- **Lumen does not read the image itself.** The text comes from the caller's OCR tool, vision model or typing and is not compared with the pixels. Without supplied text there are no claims and nothing is compared.
+- **Machine reading makes mistakes.** Without supplied words, Lumen reads the image with Tesseract, in English only. It can get letters, figures and punctuation wrong or miss a word, including a "not", and claims then quote the mistake exactly. In 11 made-up screenshots with 569 words, 5 words were wrong or missing, 3 of them in one small, dark, low-resolution picture. Those are clean pictures that were also used to adjust the rules, so expect worse on real ones. Photos of screens, handwriting, stylized logos and complex layouts were not tested.
+- **Warnings about a reading are incomplete.** At most 20 doubtful words, 10 wide gaps and 60 left-out lines are listed, and the page does not say when a list was cut. Doubtful words and wide gaps are listed, but most of the mistakes above came without a doubtful-word warning.
+- **Lines are left out by fixed rules.** Status bars, menus, counts, addresses, outlet names and side columns are removed from the text and listed. A rule can remove a line that mattered or keep one that did not.
+- **The headline and outlet are guesses.** They come from text size, position and a short list of names, and they shape the search. A wrong guess can be corrected on the page.
+- **Reading needs Tesseract on the machine that runs Lumen.** Without it, or if it fails, the image is stored without claims and the reason is shown.
+- **Supplied words are not compared with the pixels.**
 - **Two readings can share a mistake.** The comparison catches different wording, negations and handles, and figures that differ in value, sign, scale or unit or appear in only one reading. A bare number alone on a line is taken for an interface count, such as likes, so a model reading that drops one is not flagged. It can miss other small changes, such as one name in a long post, and can warn about harmless differences. The 0.70 threshold is a judgment call and has not been calibrated.
 - **The picture type and missing context are guesses from the text.** The rules are English only and have no measured error rate. An empty list does not mean the image is complete.
 - **The fingerprint may cover only the file's bytes.** Without Pillow the picture is not decoded, so a re-saved copy will not match.
@@ -176,7 +181,7 @@ Lumen does not bypass paywalls, logins, or bot blocking. Sites that block automa
 
 ### Screenshot inputs
 
-Screenshots can already be added, on `/inspect` or through the API, with their words supplied; see Part A. Still to come are reading text from the image and searching for the published original. Reading text from images will introduce errors of its own.
+Screenshots can already be added, on `/inspect` or through the API, and their words are read on the machine that runs Lumen; see Part A. Still to come are other languages and a dedicated search for the published original.
 
 ### Hosted-budget caps
 

@@ -13,8 +13,8 @@ Lumen v0.2 does not decide final truth, rank ideology, provide production intell
 The rest of this document describes the original v0.2 deterministic core, which still runs the controlled demo. Its "no model calls" and "no ingestion" limits apply to that core only. Real articles take a separate path:
 
 ```text
-Public article URL, pasted text, or screenshot with its words
-  -> Links: guarded fetch (apps/api/app/fetch); images: file details and signals (apps/api/app/screenshots)
+Public article URL, pasted text, or screenshot
+  -> Links: guarded fetch (apps/api/app/fetch); images: file details, signals and words read locally (apps/api/app/screenshots)
   -> Original archived by content hash (apps/api/app/storage)
   -> Text and page details extracted (apps/api/app/article.py)
   -> Model proposes claims; code accepts or rejects them (apps/api/app/claims, apps/api/app/llm)
@@ -44,7 +44,7 @@ Each step is written to a persistent, append-only ledger. `apps/api/app/pipeline
 
 ### The `/inspect` page
 
-`apps/web/src/app/inspect/` takes a link, pasted text or a screenshot, stores it, calls the analyze route and shows the briefing, the independent sources, the recorded steps, image or source details, wording analysis and challenges. A reader can add other articles and rerun. It calls only same-origin `/api/*`, which Next.js forwards to the local API. A screenshot without supplied words is stored but not analyzed. Details are in `apps/web/README.md`; limits are in `LIMITATIONS.md`.
+`apps/web/src/app/inspect/` takes a link, pasted text or a screenshot, stores it, calls the analyze route and shows the briefing, the independent sources, the recorded steps, image or source details, wording analysis and challenges. A reader can add other articles and rerun. It calls only same-origin `/api/*`, which Next.js forwards to the local API. A screenshot whose words cannot be read is stored but not analyzed until the reader supplies them. Details are in `apps/web/README.md`; limits are in `LIMITATIONS.md`.
 
 ### Checks and evidence
 

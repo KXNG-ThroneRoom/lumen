@@ -6,6 +6,7 @@ import {
   analyze,
   getBriefing,
   getLedgerStatus,
+  getProvenance,
   getRecord,
   ingest,
   subjectFromRecord,
@@ -34,7 +35,7 @@ const FAILED_STEPS = new Set(['claims_extraction_failed', 'evidence_check_failed
 const LOADING_TEXT: Record<IngestMode, string> = {
   url: 'Fetching the page… This can take up to half a minute.',
   text: 'Saving the text…',
-  screenshot: 'Saving the image and reading its file details…',
+  screenshot: 'Saving the image and reading its words…',
 };
 
 function pause(signal: AbortSignal): Promise<void> {
@@ -177,12 +178,17 @@ export default function InspectPage() {
           setOpening(false);
           return;
         }
-        const [briefing, status] = await Promise.all([
+        const isImage = (record.data.document.raw_content_type ?? '').startsWith('image/');
+        const [briefing, status, provenance] = await Promise.all([
           getBriefing(documentId, abort.signal),
           getLedgerStatus(abort.signal),
+          isImage ? getProvenance(documentId, abort.signal) : Promise.resolve(null),
         ]);
         if (abort.signal.aborted) return;
-        const opened = subjectFromRecord(record.data);
+        const opened = {
+          ...subjectFromRecord(record.data),
+          reading: provenance?.ok ? (provenance.data.latest?.text_reading ?? null) : null,
+        };
         setSubject(opened);
         setEvents(opened.events);
         setLedger(status);
@@ -295,8 +301,8 @@ export default function InspectPage() {
               discover={discover}
               canAddImageText={lastImage !== null}
               onAnalyze={(options) => void startAnalysis(subject.document.document_id, options)}
-              onAddImageText={(text) => {
-                if (lastImage) void handleSubmit({ mode: 'screenshot', body: { ...lastImage, ocr_text: text } });
+              onAddImageText={(text, title) => {
+                if (lastImage) void handleSubmit({ mode: 'screenshot', body: { ...lastImage, ocr_text: text, title } });
               }}
               onRecordChanged={() => void refreshRecord(subject.document.document_id)}
             />
