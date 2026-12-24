@@ -111,6 +111,7 @@ export function ClaimCard({
   const status = claimStatus(claim.status);
   const compared = otherAccounts > 0 && claim.status !== 'unchecked';
   const checkable = claim.status !== 'not_checkable';
+  const forecast = claim.verifiability === 'not_checkable_future';
   const chips = claim.evidence_state_vector.filter((chip) => chip.state !== 'not_applicable' && chip.state !== 'absent');
   const attributionWarning = detail?.attribution_warning?.trim();
   const note = detail?.ambiguity_note?.trim();
@@ -151,20 +152,26 @@ export function ClaimCard({
 
       <Band claim={claim} compared={compared} />
 
+      {forecast && compared && quoteCount > 0 ? (
+        <p className={styles.muted}>
+          This is a forecast, so no report can settle it. Software sorted the passages below, and they may not really agree
+          or differ. Read them.
+        </p>
+      ) : null}
       {compared && (checkable || quoteCount > 0) ? (
         <div className={styles.sides}>
           <Passages
-            title={`For: ${countOf(claim.supporting_independent_streams, 'independent source', 'independent sources')}`}
+            title={`${forecast ? 'Says the same' : 'For'}: ${countOf(claim.supporting_independent_streams, 'independent source', 'independent sources')}`}
             tone={styles.toneGood}
             quotes={claim.supporting_quotes}
-            empty="No supporting passage was found in the articles compared."
+            empty={`No ${forecast ? 'matching' : 'supporting'} passage was found in the articles compared.`}
             related={related}
           />
           <Passages
-            title={`Against: ${countOf(claim.contradicting_independent_streams, 'independent source', 'independent sources')}`}
+            title={`${forecast ? 'May differ' : 'Against'}: ${countOf(claim.contradicting_independent_streams, 'independent source', 'independent sources')}`}
             tone={styles.toneBad}
             quotes={claim.contradicting_quotes}
-            empty="No contradicting passage was found in the articles compared."
+            empty={`No ${forecast ? 'differing' : 'contradicting'} passage was found in the articles compared.`}
             related={related}
           />
           <Passages
