@@ -36,7 +36,7 @@ RECORD_KIND = "background_context"
 EVENT_OPERATION = "background_looked_up"
 FAILED_OPERATION = "background_lookup_failed"
 PROMPT_ID = "background_topics"
-RULE_VERSION = "lumen.background.v0.2"
+RULE_VERSION = "lumen.background.v0.3"
 DEFAULT_EFFORT: Effort = "low"
 
 WIKIPEDIA_HOST = "en.wikipedia.org"
@@ -65,6 +65,14 @@ MIN_TITLE_SHARE = 0.5
 MIN_SEARCH_SHARE = 0.75
 MIN_BROADER_SHARE = 0.8
 ISSUES_FIRST = 2
+MIN_HEADLINE_SHARE = 0.5
+OPENING_CHARS = 400
+MIN_MENTIONS = 3
+WORDS_BEFORE_NAME = 3
+BUSY_STATUSES = (429, 503)
+MAX_TRIES = 3
+RETRY_SECONDS = 1.0
+MAX_RETRY_SECONDS = 3.0
 GOVERNMENT_SHARE = 1 / 3
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 REQUEST_SECONDS = 8.0
@@ -121,6 +129,19 @@ _DEMONYMS = frozenset(
     """.split()
 )
 _COUNTRY_WORDS = frozenset(word.value for name in COUNTRIES.values() for word in split_words(name) if len(word.value) > 3)
+_ROLES_ANY_COMPANY_HAS = frozenset(
+    stem(word)
+    for word in """
+    company companies corporation corporate firm group business businesses organisation organization multinational
+    association agency institution headquartered owner owned brand service services
+    """.split()
+)
+_ABBREVIATED = ((re.compile(r"\bU\.S\.|\bUS\b"), "United States"), (re.compile(r"\bU\.K\.|\bUK\b"), "United Kingdom"))
+_BREAK = re.compile(r"[,;:()\n\u2013\u2014]|[.!?]\s")
+_NATIONALITIES = (
+    (re.compile(r"\bU\.S\.|\bUS\b|\bUnited States\b"), "American"),
+    (re.compile(r"\bU\.K\.|\bUK\b|\bUnited Kingdom\b|\bBritain\b"), "British"),
+)
 _TITLE_FILLERS = frozenset("use role issue case affair situation story".split())
 _DISAMBIGUATION = re.compile(r"\btopics referred to by the same term\b|\b(?:sur|given |family |last )?name list\b|\bdisambiguation\b", re.I)
 _TITLE_REFUSED = re.compile(r"[|#<>\[\]{}\\\x00-\x1f\x7f]")
@@ -141,6 +162,12 @@ _lookup_pool = ThreadPoolExecutor(MAX_LOOKUPS_AT_ONCE, thread_name_prefix="lumen
 
 class WikipediaError(Exception):
     pass
+
+
+class _BusyError(WikipediaError):
+    def __init__(self, message: str, wait: float) -> None:
+        super().__init__(message)
+        self.wait = wait
 
 
 class _Strict(BaseModel):
@@ -229,6 +256,8 @@ class _Article:
     stems: frozenset[str]
     names: frozenset[str]
     years: frozenset[str]
+    headline: tuple[str, ...]
+    opening: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -268,6 +297,12 @@ def _is_name_at(text: str, start: int) -> bool:
     return text[start].isupper() or text[start].isdigit()
 
 
+def _spelled_out(text: str) -> str:
+    for short, full in _ABBREVIATED:
+        text = short.sub(full, text)
+    return text
+
+
 def _read_article(document: CoverageDocument) -> _Article:
     text = _POSSESSIVE.sub("", f"{document.title or ''}\n\n{document.text}")
     words = split_words(text)
@@ -281,6 +316,8 @@ def _read_article(document: CoverageDocument) -> _Article:
             stem(word.value) for word in words if text[word.start].isupper() and word.value not in lowered | FUNCTION_WORDS
         ),
         years=frozenset(_YEAR.findall(f"{text} {document.published.moment or ''}")),
+        headline=tuple(_key_words(_spelled_out(document.title or ""))),
+        opening=frozenset(stem(word) for word in _key_words(_spelled_out(text[: len(document.title or "") + OPENING_CHARS]))),
     )
 
 
@@ -383,15 +420,78 @@ def _same_subject(topic: ProposedTopic, page: _Page, article: _Article) -> list[
             strong += word.value not in _COUNTRY_WORDS and word.value not in _DEMONYMS
     exact = len(titled) >= 2 and f" {' '.join(word.value for word in split_words(page.title))} " in f" {article.folded} "
     needed = MIN_MATCHES_EXACT_NAME if exact else MIN_MATCHES
-    return list(matched.values()) if len(matched) >= needed and strong else None
+    if len(matched) >= needed and strong:
+        return list(matched.values())
+    return _company_described_alike(topic, page, article)
+
+
+def _nations(words: Iterable[str]) -> set[str]:
+    return {word for word in words if word in _COUNTRY_WORDS | _DEMONYMS}
+
+
+def _with_nations(text: str) -> str:
+    for pattern, nationality in _NATIONALITIES:
+        text = pattern.sub(nationality, text)
+    return text
+
+
+def _phrases_before(names: list[str], article: _Article) -> list[list[str]]:
+    phrases = []
+    for text in (article.document.title or "", article.document.text):
+        plain = _with_nations(_POSSESSIVE.sub("", text))
+        words = split_words(plain)
+        for at, word in enumerate(words):
+            before = words[max(0, at - WORDS_BEFORE_NAME) : at]
+            if word.value in names and before and not _BREAK.search(plain[before[0].start : word.start]):
+                phrases.append([other.value for other in before])
+    return phrases
+
+
+def _described_alike(names: list[str], titled: list[str], page: _Page, article: _Article) -> list[str] | None:
+    described = [word for word in _key_words(_with_nations(page.description or "")) if not _found_in(word, titled)]
+    nations = _nations(described)
+    ignored = _ROLES_ANY_COMPANY_HAS | _WEAK_WORDS
+    trades = [word for word in described if word not in nations and stem(word) not in ignored]
+    for phrase in _phrases_before(names, article):
+        told = [word for word in phrase if word not in FUNCTION_WORDS and stem(word) not in ignored]
+        shared = [word for word in trades if _found_in(word, told)]
+        if nations and nations == _nations(phrase) and shared:
+            return [word for word in described if word in nations or word in shared]
+    return None
+
+
+def _company_described_alike(topic: ProposedTopic, page: _Page, article: _Article) -> list[str] | None:
+    if topic.kind != "organisation" or topic.title.casefold() != page.title.casefold():
+        return None
+    titled = _key_words(page.title)
+    named = [word for word in _key_words(_POSSESSIVE.sub("", topic.mention)) if word in titled and stem(word) in article.names]
+    spoken = article.folded.split()
+    central = [word for word in named if stem(word) in article.opening and spoken.count(word) >= MIN_MENTIONS]
+    return _described_alike(central, titled, page, article)
 
 
 def _ask(client: httpx.Client, **params: str) -> dict[str, Any]:
+    for _ in range(MAX_TRIES - 1):
+        try:
+            return _ask_once(client, **params)
+        except _BusyError as busy:
+            time.sleep(busy.wait)
+    return _ask_once(client, **params)
+
+
+def _wait_asked_for(response: httpx.Response) -> float:
+    asked = response.headers.get("retry-after", "")
+    return min(float(asked), MAX_RETRY_SECONDS) if asked.isascii() and asked.isdigit() else RETRY_SECONDS
+
+
+def _ask_once(client: httpx.Client, **params: str) -> dict[str, Any]:
     body = bytearray()
     deadline = time.monotonic() + REQUEST_SECONDS
     query = {"format": "json", "formatversion": "2", **params}
     try:
         with client.stream("GET", WIKIPEDIA_API, params=query, follow_redirects=False, timeout=REQUEST_SECONDS) as response:
+            if response.status_code in BUSY_STATUSES:
+                raise _BusyError(f"status {response.status_code}", _wait_asked_for(response))
             if response.status_code != 200:
                 raise WikipediaError(f"status {response.status_code}")
             for chunk in response.iter_bytes():
@@ -487,6 +587,8 @@ def _title_closeness(topic: ProposedTopic, page: _Page) -> float:
     asked = sorted(set(_key_words(topic.title)) - _TITLE_FILLERS)
     name = _QUALIFIER.sub("", page.title) if topic.kind == "person" else page.title
     titled = sorted(set(_key_words(name)) - _TITLE_FILLERS)
+    if any(word in _COUNTRY_WORDS and not _found_in(word, asked) for word in titled):
+        return 0.0
     covered, wanted = _share(asked, titled), _share(titled, asked)
     if topic.kind == "person":
         needed = 1.0
@@ -639,9 +741,32 @@ def _topic(
     )
 
 
-def _issues_first(topics: list[ProposedTopic]) -> list[ProposedTopic]:
-    leading = [topic for topic in topics if topic.kind == "issue"][:ISSUES_FIRST]
-    return [*leading, *(topic for topic in topics if topic not in leading)]
+def _in_headline(topic: ProposedTopic, article: _Article) -> float:
+    return _share(_key_words(topic.title), article.headline)
+
+
+def _main_subject(topics: list[ProposedTopic], article: _Article) -> list[ProposedTopic]:
+    issues = [topic for topic in topics if topic.kind == "issue" and _in_headline(topic, article) >= MIN_HEADLINE_SHARE]
+    if issues:
+        return [max(issues, key=lambda topic: _in_headline(topic, article))]
+    first = topics[0]
+    named = [word for word in _key_words(_POSSESSIVE.sub("", first.mention)) if stem(word) in article.names]
+    return [first] if any(word in article.headline for word in named) else []
+
+
+def _named_in_passing(topic: ProposedTopic, article: _Article) -> bool:
+    spoken = article.folded.split()
+    named = [word for word in _key_words(topic.title) if stem(word) in article.names]
+    return not any(word in article.headline or spoken.count(word) >= MIN_MENTIONS for word in named)
+
+
+def _in_order(topics: list[ProposedTopic], article: _Article) -> list[ProposedTopic]:
+    leading = _main_subject(topics, article)
+    for topic in topics:
+        if topic.kind == "issue" and topic not in leading and sum(item.kind == "issue" for item in leading) < ISSUES_FIRST:
+            leading.append(topic)
+    others = [topic for topic in topics if topic not in leading]
+    return [*leading, *sorted(others, key=lambda topic: _named_in_passing(topic, article))]
 
 
 def _choose(
@@ -709,7 +834,7 @@ def look_up_background(
     started = time.monotonic()
     try:
         if wanted:
-            chosen = _choose(lookup, _issues_first(list(wanted.values())), article, rejected)
+            chosen = _choose(lookup, _in_order(list(wanted.values()), article), article, rejected)
             counts = [_lookup_pool.submit(_references, lookup.client, page) for _, page, _ in chosen]
             histories = [_lookup_pool.submit(_history, lookup.client, page) for _, page, _ in chosen]
             for (kind, page, words), count, history in zip(chosen, counts, histories, strict=True):

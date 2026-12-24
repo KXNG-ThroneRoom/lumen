@@ -157,6 +157,83 @@ def test_a_sentence_that_repeats_the_articles_wording_is_not_offered(store):
     assert repeated not in offered(llm.calls[0]) and CRACKS in offered(llm.calls[0])
 
 
+TRUCE = (
+    "The U.S. and China agreed Wednesday to extend their trade truce by six months.\n\n"
+    "Shares of U.S. rare earth miners fell. The original truce saw Washington ease trade restrictions in exchange for Beijing "
+    "relaxing its curbs on critical mineral exports and pledging to buy more U.S. agricultural products under the deal. "
+    "The administration may extend its suspension of a rule on Chinese companies."
+)
+TRUCE_WITH_A_FIGURE = (
+    "As well as agreeing to buy more US agricultural goods under the deal, Beijing promised to suspend export restrictions on "
+    "rare earths, which are essential for most technology manufacturing and of which China refines 90% of global supplies."
+)
+BLAST = (
+    "A suicide bomber killed 27 people at a funeral in Pakistan's Khyber Pakhtunkhwa province on Thursday, officials said.\n\n"
+    "Police referred to a term the government uses for the Pakistani Taliban, or TTP, and other militant organizations.\n\n"
+    "The TTP has denied any involvement in the attack.\n\n"
+    "Pakistan accuses the Taliban government in Afghanistan of harboring militants, and Islamabad condemned the bombing."
+)
+SPELLED_OUT_DENIAL = (
+    "The Pakistani Taliban, or Tehreek-e-Taliban Pakistan (TTP), the militant group that Islamabad has accused Afghanistan of "
+    "harbouring, denied in a statement any involvement in the blast."
+)
+DENIAL_REPEATED = (
+    "However, the Tehreek-e-Taliban Pakistan (TTP) and Tehreek-e-Lashkar-e-Islam have separately denied any involvement in the incident."
+)
+
+
+def offered_for(store: Store, subject: str, sentence: str) -> bool:
+    document = add(store, subject)
+    article = unmentioned._read_article(unmentioned.load_document(document, store))
+    passage = unmentioned.Passage(sentence, 0, len(sentence))
+    return not unmentioned._already_stated(passage, article, unmentioned._marked(sentence, article))
+
+
+@pytest.mark.parametrize("sentence", [DENIAL_REPEATED, SPELLED_OUT_DENIAL])
+def test_a_denial_the_article_already_reports_is_not_offered(store, sentence):
+    article = f"{BLAST} No group has claimed the blast, the ministry said in a statement."
+    assert not offered_for(store, article, sentence)
+
+
+def test_a_consequence_in_a_closing_clause_is_still_offered(store):
+    article = "Acme said the plant would close. Regulators opened an inquiry into the firm."
+    assert offered_for(store, article, "Acme said the plant would close, which is why foreign investors left the country.")
+
+
+@pytest.mark.parametrize(
+    ("subject", "sentence"),
+    [
+        (TRUCE, "Beijing promised to suspend export restrictions on rare earths, which were tightened by 40% in April."),
+        (TRUCE, "Beijing agreed to buy more US agricultural products under the deal, which is set to cover 25 million tonnes."),
+        (TRUCE, TRUCE_WITH_A_FIGURE),
+        (TRUCE, "Beijing agreed to buy more US agricultural products under the deal, which is worth 25 million tonnes."),
+        (TRUCE, "Beijing agreed to buy more US agricultural products under the deal, which is worth twelve shiploads."),
+        (TRUCE, "Beijing agreed to buy more US agricultural products under the deal, which is popular with farmers in Iowa."),
+        (TRUCE, "Beijing agreed to buy 25 million tonnes of US agricultural products under the deal, which is popular."),
+        (BLAST, "Separately, Tehreek-e-Lashkar-e-Islam also dissociated itself from the Khyber district blast."),
+        (BLAST, "Tehreek-e-Lashkar-e-Islam has denied any involvement in the attack."),
+        (BLAST, "In a statement, TTP condemned the attack and said it was against targeting mosques, hospitals and funeral gatherings."),
+    ],
+)
+def test_new_details_near_a_repeated_statement_are_still_offered(store, subject, sentence):
+    assert offered_for(store, subject, sentence)
+
+
+@pytest.mark.parametrize(
+    ("sentence", "repeated"),
+    [
+        (DENIAL_REPEATED, True),
+        ("The TTP has denied any involvement in the attack on a school in Kohat.", False),
+        ("The TTP has denied any involvement in the 2014 attack.", False),
+        ("The TTP has not denied any involvement in the attack.", False),
+        ("The TTP has denied receiving any money.", False),
+    ],
+)
+def test_only_the_same_denial_counts_as_repeated(store, sentence, repeated):
+    article = unmentioned._read_article(unmentioned.load_document(add(store, BLAST), store))
+    assert unmentioned._repeats_a_denial(unmentioned.Passage(sentence, 0, len(sentence)), article) is repeated
+
+
 def test_a_dateline_and_a_calendar_date_are_not_new_details(store):
     retold = "OSTRAVA (AP) — The harbor authority on Dec 23 closed the ferry terminal in Brindle known as Salt Point."
     llm = FakeLLM(everything)
