@@ -398,13 +398,16 @@ const glanceClaims = [
   sampleClaim('not_checkable', { verifiability: 'not_checkable_future', contradicting_quotes: [{}] }),
   sampleClaim('contested', { contradicting_quotes: [{}] }),
   sampleClaim('unresolved', { conflicting_quotes: [{}] }),
+  sampleClaim('partly_contradicted', { partly_contradicting_quotes: [{ difference: 'part' }], other_count_note: 'n' }),
+  sampleClaim('unresolved', { contradicting_quotes: [{ difference: 'unconfirmed' }] }),
+  sampleClaim('other_count', { other_count_note: 'Other reports give a higher count: at least 9.', other_count_quotes: [{}] }),
 ];
 const glanceOrder = orderClaims(glanceClaims).map((item) => item.number).join(',');
-if (glanceOrder !== '1,2,3,4,5,6,7') {
+if (glanceOrder !== '1,2,3,4,5,6,7,8,9,10') {
   throw new Error(`claims are not listed in the article's order: ${glanceOrder}`);
 }
 const alwaysShown = shownFirst(orderClaims(glanceClaims), 2).map((item) => item.number).join(',');
-if (alwaysShown !== '1,2,5,6,7') {
+if (alwaysShown !== '1,2,5,6,7,8,9,10') {
   throw new Error(`claims where reports differ, or may differ, must show before the list is opened: ${alwaysShown}`);
 }
 const glance = summarize({
@@ -414,17 +417,21 @@ const glance = summarize({
   unmentioned_details: { details: [{}, {}], details_not_listed: 5 },
 });
 const glanceExpected = {
-  claims: 7,
+  claims: 10,
   articles: 3,
   independentSources: 1,
   compared: true,
   onlySharedOrigin: true,
-  differing: 2,
+  differing: 3,
+  possiblyDiffering: 1,
+  otherCounts: 1,
   forecastsMayDiffer: 1,
   checkersDisagree: 1,
   openByStatus: [
     { status: 'contested', count: 1 },
-    { status: 'unresolved', count: 2 },
+    { status: 'partly_contradicted', count: 1 },
+    { status: 'other_count', count: 1 },
+    { status: 'unresolved', count: 3 },
     { status: 'unknown', count: 1 },
   ],
   notCheckable: 2,
@@ -447,6 +454,8 @@ if (glanceNoteSource.indexOf('{briefing.notice}') > glanceNoteSource.indexOf('<d
 const statusGroups = new Map([
   ['unchecked', 'open'],
   ['unknown', 'open'],
+  ['other_count', 'open'],
+  ['partly_contradicted', 'open'],
   ['partly_supported', 'open'],
   ['unresolved', 'open'],
   ['contradicted', 'open'],
@@ -512,6 +521,9 @@ const wordingChecks = [
   ['ClaimCard', '{chip.label} <code', false],
   ['ClaimCard', 'No passage supports the whole claim, but', true],
   ['ClaimCard', 'Supports part of the claim, not counted as For', true],
+  ['ClaimCard', 'Differs on part of the claim, not counted against all of it', true],
+  ['ClaimCard', 'Gives another count, not counted for or against', true],
+  ['ClaimCard', 'possibly against', true],
   ['GlanceSection', "countOf(glance.openQuestions, 'open question', 'open questions')", true],
   ['BriefingSection', "countOf(questions.length, 'open question', 'open questions')", true],
   ['GlanceSection', "countOf(glance.detailsListed, 'detail', 'details')", true],

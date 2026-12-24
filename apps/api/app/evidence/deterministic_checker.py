@@ -56,6 +56,7 @@ class RuleReading:
     unresolved_conflict: bool = False
     whole_claim: bool = False
     set_aside: bool = False
+    by_figure: bool = False
 
 
 @dataclass
@@ -72,7 +73,7 @@ def _insufficient(reason: str) -> RuleReading:
     return RuleReading(EvidenceStance.INSUFFICIENT, reason)
 
 
-def _resolve_refusals(reading: Reading, other: Reading) -> tuple[Reading, dict[int, str]]:
+def resolve_refusals(reading: Reading, other: Reading) -> tuple[Reading, dict[int, str]]:
     axes, negators, kinds = list(reading.axes), list(reading.negators), {}
     other_decides = bool(other.refusals) or any(item.axis == "approval" for item in other.axes)
     known = reading.action_keys | other.action_keys
@@ -282,7 +283,7 @@ def _role(reading: Reading, item: Quantity) -> str:
     return "by" if moves else "level"
 
 
-def _aligned(wanted: Quantity, item: Quantity) -> tuple[Quantity, Quantity]:
+def aligned_figures(wanted: Quantity, item: Quantity) -> tuple[Quantity, Quantity]:
     def weighed(first: Quantity, second: Quantity) -> Quantity:
         if first.unit == "£" and first.nouns == POUND_WORD and second.unit == "mass":
             return replace(first, unit="mass", measure=POUND_MASS)
@@ -291,7 +292,7 @@ def _aligned(wanted: Quantity, item: Quantity) -> tuple[Quantity, Quantity]:
     return weighed(wanted, item), weighed(item, wanted)
 
 
-def _same_kind(wanted: Quantity, item: Quantity) -> bool:
+def same_kind(wanted: Quantity, item: Quantity) -> bool:
     if wanted.unit != item.unit:
         return False
     if wanted.unit == "count":
@@ -304,7 +305,7 @@ def _comparable(claim: Reading, wanted: Quantity, evidence: Reading, item: Quant
     pair = "pair:"
     if wanted.unit.startswith(pair) or item.unit.startswith(pair):
         return wanted.unit.startswith(pair) and item.unit.startswith(pair)
-    if not _same_kind(wanted, item):
+    if not same_kind(wanted, item):
         return False
     if wanted.rate != item.rate or not _same_actor(claim, wanted.index, evidence, item.index, item.clause):
         return False
@@ -317,7 +318,7 @@ def _counts_something_else(claim: Reading, wanted: Quantity, evidence: Reading, 
     return claim.governing_actions(wanted, known) != evidence.governing_actions(item, known)
 
 
-def _figure_result(wanted: Quantity, item: Quantity) -> str:
+def figure_result(wanted: Quantity, item: Quantity) -> str:
     if wanted.unit.startswith("pair:"):
         return "same" if wanted.unit == item.unit else "different"
     converted = wanted.measure != item.measure
@@ -361,10 +362,10 @@ def _compare_figures(claim: Reading, evidence: Reading, signals: _Signals) -> in
     for wanted in claim.quantities:
         results: dict[str, Quantity] = {}
         skipped = False
-        for left, right in (_aligned(wanted, item) for item in evidence.quantities):
+        for left, right in (aligned_figures(wanted, item) for item in evidence.quantities):
             if not _comparable(claim, left, evidence, right):
                 continue
-            result = _figure_result(left, right)
+            result = figure_result(left, right)
             if _counts_something_else(claim, left, evidence, right):
                 skipped = True
                 continue
@@ -410,7 +411,7 @@ def _cannot_both_hold(first: DatePart, second: DatePart, same_year: bool) -> boo
     return first.unit != "month" or same_year or abs(_date_order(first) - _date_order(second)) <= HALF_A_YEAR
 
 
-def _dates_exclude(claim: list[DatePart], evidence: list[DatePart], unit: str) -> bool:
+def dates_exclude(claim: list[DatePart], evidence: list[DatePart], unit: str) -> bool:
     years = _date_values(claim, "year"), _date_values(evidence, "year")
     same_year = bool(years[0] & years[1])
     pairs = [
@@ -437,7 +438,7 @@ def _compare_dates(claim: Reading, evidence: Reading, event_clauses: set[int], s
         if unit == "weekday":
             if given:
                 signals.unclear.append("the passage names a different day of the week")
-        elif given and not wanted & given and _dates_exclude(claim.dates, near, unit):
+        elif given and not wanted & given and dates_exclude(claim.dates, near, unit):
             signals.differing_date = f"{shown} in the claim, {' and '.join(sorted(given))} in the passage"
         else:
             signals.set_aside |= bool(given) and not wanted & given
@@ -464,8 +465,8 @@ def compare_readings(first: Reading, second: Reading) -> RuleReading:
         if first.pieces and not first.unsettled:
             return RuleReading(EvidenceStance.SUPPORTED, "the passage states the claim in the same words", whole_claim=True)
         return _insufficient("the passage does not settle the claim")
-    claim, claim_kinds = _resolve_refusals(first, second)
-    evidence, evidence_kinds = _resolve_refusals(second, first)
+    claim, claim_kinds = resolve_refusals(first, second)
+    evidence, evidence_kinds = resolve_refusals(second, first)
     negated = claim.negated(claim_kinds), evidence.negated(evidence_kinds)
     if claim.unsettled or evidence.unsettled:
         return _insufficient("the wording is a question, an absence of evidence or a double negative")
@@ -528,7 +529,7 @@ def _decide(claim: Reading, signals: _Signals, any_negation: bool, alignment: fl
         if any_negation:
             return unresolved("a figure or date differs but the wording is negated")
         if signals.differing_figure:
-            return RuleReading(EvidenceStance.CONTRADICTED, f"the figures differ: {signals.differing_figure}")
+            return RuleReading(EvidenceStance.CONTRADICTED, f"the figures differ: {signals.differing_figure}", by_figure=True)
         return RuleReading(EvidenceStance.CONTRADICTED, f"the dates differ: {signals.differing_date}")
     if signals.unclear:
         return _insufficient(signals.unclear[0])

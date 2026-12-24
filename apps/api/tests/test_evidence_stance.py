@@ -36,7 +36,9 @@ from app.evidence import check as check_module
 from app.evidence import claimreview as claimreview_module
 from app.evidence.claimreview import INDEX_ENV_VAR
 from app.evidence.deterministic_checker import claim_parts, part_stated, read_stance
+from app.evidence.differences import is_earlier_report, weigh
 from app.evidence.evaluation import GoldSet, evaluate, render_report, swapped
+from app.evidence.language import read
 from app.evidence.passages import quote_size_problem
 from app.evidence.types import EvidenceEdge, EvidenceRun, PriorFactCheckMatch
 from app.ingest import ingest_text
@@ -798,7 +800,7 @@ def test_exact_replay_makes_no_new_model_call(store):
     assert events[0].prompt_hash == prompt.sha256
     assert events[0].model_version == "fake-model"
     assert {item["kind"] for item in events[0].metadata["record_refs"]} == {"evidence_run", "extraction_run", "llm_call"}
-    assert (first.prompt_id, first.prompt_version) == ("evidence_stance", 2)
+    assert (first.prompt_id, first.prompt_version) == ("evidence_stance", 3)
     assert store.verify_ledger().valid
 
 
@@ -1461,3 +1463,194 @@ def test_a_document_with_nothing_close_is_still_not_sent_to_the_model(store):
     llm = answering()
     check_evidence(subject, [add(store, "The harbor was calm. Gulls circled the pier.")], store, llm=llm)
     assert llm.calls == []
+
+
+def weighed(claim: str, passage: str, stance: EvidenceStance = CONTRADICTED, **details):
+    return weigh(read(claim), read(passage), stance, read_stance(claim, passage), **details)
+
+
+TOLLS = [
+    ("The ferry fire killed at least 8 people.", "At least 14 people were killed in the ferry fire.", "higher", "at least 14"),
+    ("The ferry fire killed at least 8 people.", "Rescuers said 14 people died in the fire aboard the ferry.", "higher", "14"),
+    ("The ferry fire killed at least 8 passengers.", "The ferry fire killed at least 14 passengers, including 3 children.", "higher", "at least 14"),
+    ("The storm injured more than 50 people.", "Between 60 and 80 people were injured in the storm.", "higher", "between 60 and 80"),
+    ("The quake killed at least 90 people.", "The quake killed at least 60 people.", "lower", "at least 60"),
+    ("The firm cut at least 300 jobs.", "The firm cut 450 jobs.", "higher", "450"),
+]
+
+
+@pytest.mark.parametrize(("claim", "passage", "direction", "figure"), TOLLS)
+def test_counts_that_can_both_hold_are_not_a_contradiction(claim, passage, direction, figure):
+    found = weighed(claim, passage)
+    assert (found.stance, found.difference) == (INSUFFICIENT, "other_count")
+    assert [(item.direction, item.figure) for item in found.other_counts] == [(direction, figure)]
+    assert figure in found.note
+
+
+@pytest.mark.parametrize(
+    ("claim", "passage"),
+    [
+        ("The storm injured more than 50 people.", "The storm injured between 10 and 20 people."),
+        ("More than 60 people were hurt in the crash.", "About 15 people were hurt in the crash."),
+        ("The ferry fire killed at least 8 people.", "Rescuers said only 5 people died in the ferry fire."),
+        ("The ferry fire killed at least 8 people.", "No one was killed in the ferry fire, police said."),
+        ("The ferry fire killed 8 people.", "The ferry fire killed at least 14 people."),
+        ("The quake killed at least 40 people on Tuesday.", "The quake killed at least 60 people on Monday."),
+        ("The quake killed 40 people and injured 200.", "The quake killed 70 people and injured 90."),
+        ("More than 500 people attended the rally.", "About 200 people attended the rally."),
+        ("Two people were stabbed at the market.", "Only one person was stabbed at the market, police said."),
+    ],
+)
+def test_figures_that_rule_each_other_out_still_count_in_full(claim, passage):
+    found = weighed(claim, passage)
+    assert (found.stance, found.difference) == (CONTRADICTED, None)
+
+
+@pytest.mark.parametrize(
+    ("claim", "passage", "named"),
+    [
+        ("The quake killed 40 people and injured 200.", "The quake killed 40 people and injured 90.", "200 injured in the claim, 90 here"),
+        ("The quake killed 40 people and injured 200.", "The quake killed 25 people and injured 200.", "40 killed in the claim, 25 here"),
+        ("The firm cut 300 jobs and closed 4 plants.", "The firm cut 300 jobs and closed 2 plants.", "4 in the claim, 2 here"),
+        ("Revenue rose 12% and profit fell 3%.", "Revenue rose 9% and profit fell 3%.", "12% in the claim, 9% here"),
+    ],
+)
+@pytest.mark.parametrize("stance", [CONTRADICTED, CONFLICTING])
+def test_one_differing_figure_of_two_is_limited_to_that_part(claim, passage, named, stance):
+    found = weighed(claim, passage, stance)
+    assert (found.stance, found.difference) == (CONTRADICTED, "part")
+    assert named in found.note
+
+
+def test_an_earlier_lower_toll_is_an_older_count_but_an_attendance_figure_is_not():
+    toll = "The landslide killed 31 people.", "The landslide killed 12 people."
+    assert weighed(*toll).difference is None
+    older = weighed(*toll, earlier=True)
+    assert (older.stance, older.difference, older.other_counts[0].earlier_report) == (INSUFFICIENT, "other_count", True)
+    assert weighed("The landslide killed 31 people.", "The landslide killed 45 people.", earlier=True).stance is CONTRADICTED
+    assert weighed("The landslide of 1998 killed 31 people.", "The landslide of 1998 killed 12 people.", earlier=True).stance is CONTRADICTED
+    crowd = weighed("The rally drew 900 people.", "The rally drew 300 people.", earlier=True)
+    assert (crowd.stance, crowd.difference) == (CONTRADICTED, None)
+    updated = weighed("The blast injured 70 people.", "The blast killed 9 people and injured 20.", earlier=True)
+    assert (updated.stance, updated.difference) == (CONTRADICTED, None)
+
+
+@pytest.mark.parametrize(
+    ("report", "article", "expected"),
+    [
+        ("2026-05-04T09:00:00Z", "2026-05-04T18:00:00+00:00", True), ("2026-05-04T18:00:00Z", "2026-05-04T09:00:00Z", False),
+        ("2026-05-04T12:00:00+05:00", "2026-05-04T08:00:00Z", True), ("2026-05-04", "2026-05-04T18:00:00Z", False),
+        ("2026-05-03", "2026-05-04T18:00:00Z", True), ("2026-04-01T09:00:00Z", "2026-05-04T18:00:00Z", False),
+        (None, "2026-05-04", False), ("last week", "2026-05-04", False),
+    ],
+)
+def test_only_a_report_from_the_week_before_is_an_earlier_one(report, article, expected):
+    assert is_earlier_report(report, article) is expected
+
+
+@pytest.mark.parametrize(
+    ("claim", "passage", "difference"),
+    [
+        ("Two people were stabbed at the market.", "Lena Ortiz, a baker, was stabbed at the market.", "one_of_several"),
+        ("The vigil was for three young men who had been shot on the bridge.", "Omar said his cousin had been killed on the bridge.", "one_of_several"),
+        ("The vigil was for three people who had been shot on the bridge.", "Omar said his cousin had been killed on the bridge.", "one_of_several"),
+        ("Two people were killed in the crash.", "The driver was killed and his passenger survived.", "unconfirmed"),
+        ("The museum sold its oldest map.", "The museum still owns its oldest map.", "unconfirmed"),
+        ("The council approved the plan.", "The council did not approve the plan.", None),
+        ("The council approved the plan.", "Members of the council voted, and the plan was rejected.", None),
+    ],
+)
+def test_how_far_a_contradiction_only_the_model_read_counts(claim, passage, difference):
+    found = weighed(claim, passage)
+    assert found.difference == difference
+    assert found.stance is (INSUFFICIENT if difference == "one_of_several" else CONTRADICTED)
+
+
+def scored_against(store, claim: str, *answers: tuple[str, str], published: tuple[str | None, str | None] = (None, None)):
+    subject = add(store, f"{claim}\n\nTravelers were told to expect delays through the weekend.", published_at=published[0])
+    claim_id = extract(store, subject, claim).claims[0].claim_id
+    places = ("Alder", "Birch", "Cedar", "Dune")
+    documents = [
+        add(store, f"{quote} {place} residents spoke to our reporter about it.", source_label=f"{place} Post", published_at=published[1])
+        for place, (quote, _) in zip(places, answers, strict=False)
+    ]
+    llm = FakeLLM(
+        lambda call: {"edges": [proposal(claim_id, quote, stance) for quote, stance in answers if quote in call.user_content]}
+    )
+    run = check_evidence(subject, documents, store, llm=llm)
+    return run, score_real_claims(ExtractionRun.model_validate(store.list_records("extraction_run")[-1]), run, None)[0]
+
+
+BUNDLED = "A gas blast in Orvane has killed at least 6 people and injured more than 40."
+
+
+@pytest.mark.parametrize("label", ["contradicted", "conflicting", "other_count"])
+def test_higher_tolls_are_named_and_one_differing_figure_is_not_counted_against_the_whole(store, label):
+    _, scored = scored_against(
+        store,
+        BUNDLED,
+        ("At least 11 people died in the gas blast in Orvane, and dozens were hurt.", label),
+        ("The gas blast in Orvane killed at least 11 people and injured about 15.", label),
+    )
+    assert (scored.status, scored.contradicting_independent_streams, scored.partly_contradicting_streams) == ("partly_contradicted", 0, 1)
+    assert scored.other_count_note == "Other reports give a higher count: at least 11 killed."
+    assert [item["difference"] for item in scored.other_count_quotes] == ["other_count"]
+    assert "more than 40 injured in the claim, about 15 here" in scored.partly_contradicting_quotes[0]["difference_note"]
+    assert scored.related_quotes == [] and scored.disputed_quotes == [] and scored.confidence_band.point == 0.20
+
+
+def test_a_claim_with_only_other_counts_has_its_own_status_and_no_penalty(store):
+    run, scored = scored_against(
+        store,
+        "The gas blast in Orvane killed at least 6 people.",
+        ("The gas blast in Orvane killed at least 11 people.", "supported"),
+        ("The gas blast in Orvane killed at least 11 people, police said.", "contradicted"),
+    )
+    assert (scored.status, scored.supporting_independent_streams, scored.contradicting_independent_streams) == ("other_count", 0, 0)
+    assert run.claim_summaries[0].overall_stance is INSUFFICIENT
+    assert scored.confidence_band.width == pytest.approx(0.24)
+
+
+def test_a_higher_toll_only_the_rules_read_is_another_count_not_support(store):
+    _, scored = scored_against(
+        store, "The gas blast in Orvane killed at least 6 people.", ("The gas blast in Orvane killed at least 11 people.", "insufficient")
+    )
+    assert scored.status == "other_count" and scored.other_count_note == "Another report gives a higher count: at least 11 killed."
+
+
+def test_an_insufficient_label_on_another_event_never_becomes_another_count(store):
+    _, scored = scored_against(
+        store, "The gas blast in Orvane killed at least 6 people.", ("A gas blast in Marlow last year killed at least 72 people.", "insufficient")
+    )
+    assert scored.status == "unknown" and scored.other_count_note is None and scored.other_count_quotes == []
+
+
+def test_an_older_injury_count_is_not_excused_when_that_report_has_the_higher_death_toll(store):
+    texts = ("At least 11 people died in the gas blast in Orvane.", "contradicted"), ("Between 5 and 15 people were injured in Orvane.", "contradicted")
+    subject = add(store, f"{BUNDLED}\n\nThe street was closed.", published_at="2026-05-04T18:00:00Z")
+    claim_id = extract(store, subject, BUNDLED).claims[0].claim_id
+    document = add(store, " ".join(text for text, _ in texts), published_at="2026-05-04T09:00:00Z")
+    run = check_evidence(subject, [document], store, llm=answering(*(proposal(claim_id, *item) for item in texts)))
+    assert {edge.evidence_quote: edge.difference for edge in edges_of(run)} == {texts[0][0]: "other_count", texts[1][0]: "part"}
+
+
+def test_a_contradiction_only_the_model_read_is_shown_but_settles_nothing(store):
+    claim = "The Calder museum sold its oldest map."
+    against = "The Calder museum still owns its oldest map, which hangs in the east wing.", "contradicted"
+    run, alone = scored_against(store, claim, against)
+    assert (alone.status, alone.contradicting_independent_streams, alone.unconfirmed_contradicting_streams) == ("unresolved", 1, 1)
+    assert alone.confidence_band.point == 0.20 and alone.confidence_band.width > 0.24
+    assert [item["difference"] for item in alone.contradicting_quotes] == ["unconfirmed"]
+    assert run.claim_summaries[0].overall_stance is CONTRADICTED
+    assert any("possibly against" in reason for reason in alone.confidence_reasons)
+
+
+def test_an_unconfirmed_contradiction_does_not_make_a_supported_claim_contested(store):
+    claim = "The Calder museum sold its oldest map."
+    support = "The Calder museum sold its oldest map, the auction house said.", "supported"
+    doubtful = "The Calder museum still owns its oldest map, which hangs in the east wing.", "contradicted"
+    denial = "The Calder museum did not sell its oldest map, its director said.", "contradicted"
+    _, mixed = scored_against(store, claim, support, doubtful)
+    assert (mixed.status, mixed.confidence_band.point) == ("unresolved", 0.38)
+    _, real = scored_against(store, claim, support, denial)
+    assert (real.status, real.unconfirmed_contradicting_streams) == ("contested", 0)

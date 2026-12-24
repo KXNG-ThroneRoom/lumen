@@ -491,7 +491,7 @@ def test_analyze_and_briefing_routes_end_to_end(store, client):
     made = len(llm.calls)
     assert made > 1
     assert body["schema_version"] == "lumen.briefing.v1"
-    assert body["rule_version"] == RULE_VERSION_V3 == "lumen.rules.v0.4"
+    assert body["rule_version"] == RULE_VERSION_V3 == "lumen.rules.v0.5"
     assert body["model_assisted"] is True and "fake-model" in " ".join(body["model_disclosures"])
     assert body["ledger_verified"] is True
     assert body["limitations"] and not any("No claim has been checked" in item for item in body["limitations"])
@@ -1126,6 +1126,46 @@ def test_a_contradiction_the_checkers_read_in_opposite_ways_picks_no_side(second
     assert scored_with(doubted[0], edges(EvidenceStance.CONTRADICTED, 2, dual=True)[1]).status == "contradicted"
 
 
+def differing(kind: str, count: int = 1, stance: EvidenceStance = EvidenceStance.CONTRADICTED) -> list[EvidenceEdge]:
+    return [
+        edge.model_copy(update={"difference": kind, "edge_id": f"edge-{kind}-{number}", "cluster_id": f"{kind}-{number}"})
+        for number, edge in enumerate(edges(stance, count, dual=True))
+    ]
+
+
+def with_context(run: EvidenceRun, *context: EvidenceEdge) -> EvidenceRun:
+    summary = run.claim_summaries[0]
+    return run.model_copy(update={"claim_summaries": [summary.model_copy(update={"context_edges": [*summary.context_edges, *context]})]})
+
+
+def test_a_part_difference_caps_and_widens_but_takes_no_points():
+    supported = edges(EvidenceStance.SUPPORTED, 3)
+    plain = score_real_claims(extraction_of(claim_of()), run_with(*supported), None)[0]
+    scored = score_real_claims(extraction_of(claim_of()), with_context(run_with(*supported), *differing("part", 2)), None)[0]
+    assert (plain.status, scored.status) == ("plausible", "partly_contradicted")
+    assert scored.confidence_band.point == 0.50 and scored.confidence_band.width == pytest.approx(plain.confidence_band.width + 0.16)
+    assert "different figure for part of it" in unresolved_questions([scored])[0]
+    firm = score_real_claims(extraction_of(claim_of()), with_context(run_with(*edges(EvidenceStance.CONTRADICTED, 1)), *differing("part")), None)[0]
+    assert firm.status == "contradicted"
+
+
+def test_unconfirmed_contradictions_cap_and_widen_without_lowering_the_point():
+    for supporting, primary, status, point in ((0, False, "unresolved", 0.20), (1, False, "unresolved", 0.38), (3, True, "plausible", 0.60)):
+        scored = scored_with(*edges(EvidenceStance.SUPPORTED, supporting), *differing("unconfirmed"), primary=primary)
+        assert (scored.status, scored.confidence_band.point) == (status, point)
+        assert NO_CONTRADICTION not in wording(scored) and NOTHING_FOUND not in wording(scored)
+        assert any("possibly against" in question for question in unresolved_questions([scored]))
+    both = scored_with(*edges(EvidenceStance.CONTRADICTED, 1), *differing("unconfirmed"))
+    assert (both.status, both.contradicting_independent_streams, both.unconfirmed_contradicting_streams) == ("contradicted", 2, 1)
+
+
+def test_passages_the_fixed_rules_could_not_read_are_named_beside_the_agreement():
+    silent = [edge.model_copy(update={"second_checker_stance": EvidenceStance.INSUFFICIENT}) for edge in edges(EvidenceStance.SUPPORTED, 2, dual=True)]
+    assert "on 2 passages for or against, the fixed rules reached no reading" in chip(scored_with(*silent), "R3_CHECKER_DISAGREEMENT").label
+    agreed = scored_with(*edges(EvidenceStance.SUPPORTED, 2, dual=True))
+    assert chip(agreed, "R3_CHECKER_DISAGREEMENT").label == "The two checkers gave no opposite readings"
+
+
 def test_every_open_claim_has_a_question():
     still_open = {"unchecked", "unknown", "partly_supported", "unresolved", "contradicted", "contested"}
     seen = set()
@@ -1228,7 +1268,7 @@ def test_evidence_recorded_under_older_rules_is_kept_but_not_replayed(store, mon
 
     assert len(llm.calls) == 1
     runs = [EvidenceRun.model_validate(item) for item in store.list_records("evidence_run", subject_id=subject)]
-    assert [item.rule_version for item in runs] == ["lumen.evidence.v0.2", "lumen.evidence.v0.5"]
+    assert [item.rule_version for item in runs] == ["lumen.evidence.v0.2", "lumen.evidence.v0.6"]
 
 
 def test_a_lettered_name_before_a_full_stop_counts_as_a_mention_in_the_grid(store):
@@ -1238,5 +1278,5 @@ def test_a_lettered_name_before_a_full_stop_counts_as_a_mention_in_the_grid(stor
 
     matrix = build_coverage_matrix(run, analyze_coverage(subject, [notice], store), None, store)
 
-    assert matrix.rule_version == "lumen.matrix.v0.2"
+    assert matrix.rule_version == "lumen.matrix.v0.3"
     assert [cell.state for cell in matrix.rows[0].cells] == ["mentioned", "mentioned"]

@@ -11,6 +11,8 @@ const TOPICS_NAMED = 2;
 function differText(glance: Glance): string {
   const parts: string[] = [];
   if (glance.differing > 0) parts.push(countOf(glance.differing, 'claim', 'claims'));
+  if (glance.possiblyDiffering > 0) parts.push(`possibly ${countOf(glance.possiblyDiffering, 'claim', 'claims')}`);
+  if (glance.otherCounts > 0) parts.push(`another count that can also be true for ${countOf(glance.otherCounts, 'claim', 'claims')}`);
   if (glance.forecastsMayDiffer > 0) {
     parts.push(`possibly ${countOf(glance.forecastsMayDiffer, 'forecast', 'forecasts')}`);
   }

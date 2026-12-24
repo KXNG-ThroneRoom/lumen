@@ -19,15 +19,18 @@ For v0.6 controlled manual input, confidence bands can only describe the documen
 | Path | Rules | Published in |
 | --- | --- | --- |
 | Controlled demo | `governance.confidence.v0.2`, in `apps/api/app/scoring.py` | This document |
-| Real articles | `lumen.rules.v0.4`, in `apps/api/app/scoring_v3.py` | `docs/architecture/API_CONTRACT.md`, under "Scoring rules" |
+| Real articles | `lumen.rules.v0.5`, in `apps/api/app/scoring_v3.py` | `docs/architecture/API_CONTRACT.md`, under "Scoring rules" |
 
-Under `lumen.rules.v0.4`, bands are numeric (`low`, `point`, `high`) instead of the named bands below, and field names follow the API contract. The principles in this document apply to both. Any change to a point value, cap or width needs a new rule version and a changelog entry.
+Under `lumen.rules.v0.5`, bands are numeric (`low`, `point`, `high`) instead of the named bands below, and field names follow the API contract. The principles in this document apply to both. Any change to a point value, cap or width needs a new rule version and a changelog entry.
 
-Under `lumen.rules.v0.4`:
+Under `lumen.rules.v0.5`:
 
 - **Disputed support earns no points.** If the second checker reads a supporting passage as contradicting or conflicting, that stream adds nothing to the point. The band widens to cover both readings, the claim cannot reach `probable`, and the second reading is shown.
 - **Support for part of a claim earns no points.** It is shown with the words it covers, and the claim is `partly_supported` if no source speaks to all of it. Parts from different sources are not added together.
 - **Contradicted with no support has its own status.** `contradicted` reports what the sources compared say. It is not a finding that the claim is false. If the two checkers read every such source in opposite ways, the claim stays `unresolved`.
+- **A difference on one figure is not held against the whole claim.** If a claim gives several figures and a source rules out only some, the claim is `partly_contradicted`. The point is capped at 0.50 and the band widens by half as much as for a full contradiction. No points are taken.
+- **Counts that can both be true are not contradictions.** "At least 12" and "at least 20" are shown as another count, with the status `other_count` if nothing else speaks to the claim. So is a lower toll in a slightly older report.
+- **A contradiction only the model read counts for less.** It caps the point at 0.60 and widens the band, but takes no points and cannot make a claim `contradicted` or `contested`. It is always shown, as "possibly against", because the fixed rules miss real contradictions in other words. The number of such sources does not change this, since the same model read them all.
 - **Passages that point both ways are shown, not dropped.** An independent one makes the claim `contested`, caps the point at 0.50 and widens the band.
 - **Claims that cannot be checked have no band to widen.** A checker disagreement on one is disclosed in words instead.
 

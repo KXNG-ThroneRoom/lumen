@@ -1301,6 +1301,163 @@
           "rationale": "The passage addresses the claim's wording."
         }
       ]
+    },
+    {
+      "id": "floor-and-higher-count",
+      "category": "both_can_hold",
+      "claim": "The Marlow ferry fire killed at least 8 people.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "report",
+          "text": "At least 14 people were killed in the Marlow ferry fire, the coast guard said. The pier reopened at noon."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "report",
+          "evidence_quote": "At least 14 people were killed in the Marlow ferry fire, the coast guard said.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "floor-and-higher-count-labeled",
+      "category": "both_can_hold",
+      "claim": "The Marlow ferry fire killed at least 8 people.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "report",
+          "text": "Rescuers said 14 people had died in the Marlow ferry fire. The pier reopened at noon."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "report",
+          "evidence_quote": "Rescuers said 14 people had died in the Marlow ferry fire.",
+          "stance": "other_count",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "earlier-lower-count",
+      "category": "both_can_hold",
+      "claim": "The Orvane landslide killed at least 31 people.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "report",
+          "text": "The Orvane landslide killed 12 people, the governor said. Roads were blocked.",
+          "published_at": "2026-05-04T09:00:00Z"
+        }
+      ],
+      "proposals": [
+        {
+          "document": "report",
+          "evidence_quote": "The Orvane landslide killed 12 people, the governor said.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ],
+      "subject_text": "The Orvane landslide killed at least 31 people.\n\nThis short item was written for an evaluation case.",
+      "subject_published_at": "2026-05-04T18:00:00Z"
+    },
+    {
+      "id": "one-of-two-victims",
+      "category": "both_can_hold",
+      "claim": "Two people were stabbed at the Tidewell market on Sunday.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "report",
+          "text": "Lena Ortiz, a baker, was stabbed at the Tidewell market, her brother said. Stalls stayed shut."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "report",
+          "evidence_quote": "Lena Ortiz, a baker, was stabbed at the Tidewell market, her brother said.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "one-figure-of-two-differs",
+      "category": "part_differs",
+      "claim": "The Arlen quake killed 40 people and injured 200.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "report",
+          "text": "The Arlen quake killed 40 people and injured 90, the health office said. Power was restored by evening."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "report",
+          "evidence_quote": "The Arlen quake killed 40 people and injured 90, the health office said.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "floor-and-lower-figure",
+      "category": "real_contradiction",
+      "claim": "The Norvale blast injured more than 60 people.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "report",
+          "text": "The Norvale blast injured about 15 people, the hospital said. Windows broke along the street."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "report",
+          "evidence_quote": "The Norvale blast injured about 15 people, the hospital said.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "only-one-victim",
+      "category": "real_contradiction",
+      "claim": "Two people were stabbed at the Tidewell market on Sunday.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "report",
+          "text": "Only one person was stabbed at the Tidewell market, police said. Stalls stayed shut."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "report",
+          "evidence_quote": "Only one person was stabbed at the Tidewell market, police said.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
     }
   ]
 }

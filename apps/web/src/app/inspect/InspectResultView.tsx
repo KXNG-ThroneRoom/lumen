@@ -204,6 +204,8 @@ export function InspectResultView({
           ...claim.conflicting_quotes,
           ...(claim.disputed_quotes ?? []),
           ...(claim.partial_quotes ?? []),
+          ...(claim.partly_contradicting_quotes ?? []),
+          ...(claim.other_count_quotes ?? []),
           ...(claim.related_quotes ?? []),
         ]) {
           wanted.add(item.document_id);

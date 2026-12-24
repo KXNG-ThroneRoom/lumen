@@ -50,7 +50,7 @@ The `/inspect` page has one main flow. Add an article link, pasted text or a scr
 The result opens with a short summary, and the rest unfolds from it:
 
 - **At a glance** gives the number of claims, articles read and independent sources, then one line each for where reports differ, what others add, what is still open, history, and gaps in the search. Each line links to its section. Fixed rules in `src/app/inspect/glance.ts` count these from the stored briefing. No model is called, and nothing rates the article as a whole.
-- **Claims** are closed rows: number, status, sources for and against, and up to two lines of the claim. They keep the article's order. The first five show at first, with any other where reports differ or may differ, and a button shows all.
+- **Claims** are closed rows: number, status, sources for and against, and up to two lines of the claim. They keep the article's order. The first five show at first, with any other where reports differ, may differ or give another count, and a button shows all.
 - **Limits stay in reach.** The briefing's notice, the caution about confidence bands and the main cautions are always visible, also while a run is in progress. The full list of limits, the notes on the search, and each claim's reasons are one tap away. If the ledger check fails, the warning is the first thing on the page.
 - **Light and dark** follow the device setting on this page. The home page is dark only.
 

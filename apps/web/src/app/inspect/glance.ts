@@ -10,6 +10,8 @@ export type Glance = {
   onlySharedOrigin: boolean;
   differing: number;
   forecastsMayDiffer: number;
+  possiblyDiffering: number;
+  otherCounts: number;
   checkersDisagree: number;
   openByStatus: Array<{ status: string; count: number }>;
   notCheckable: number;
@@ -22,6 +24,8 @@ export type Glance = {
 
 const STATUS_GROUPS: Record<ClaimStatus, 'open' | 'supported' | 'not_checkable'> = {
   contested: 'open',
+  partly_contradicted: 'open',
+  other_count: 'open',
   partly_supported: 'open',
   unresolved: 'open',
   contradicted: 'open',
@@ -46,7 +50,8 @@ export function isForecast(claim: ScoredClaim): boolean {
 }
 
 function hasDifferingPassage(claim: ScoredClaim): boolean {
-  return claim.contradicting_quotes.length + claim.conflicting_quotes.length > 0;
+  const firmlyAgainst = claim.contradicting_quotes.filter((item) => item.difference !== 'unconfirmed').length;
+  return firmlyAgainst + claim.conflicting_quotes.length + (claim.partly_contradicting_quotes?.length ?? 0) > 0;
 }
 
 export function reportsDiffer(claim: ScoredClaim): boolean {
@@ -54,7 +59,19 @@ export function reportsDiffer(claim: ScoredClaim): boolean {
 }
 
 export function forecastMayDiffer(claim: ScoredClaim): boolean {
-  return isForecast(claim) && hasDifferingPassage(claim);
+  return isForecast(claim) && (hasDifferingPassage(claim) || claim.contradicting_quotes.length > 0);
+}
+
+export function reportsMayDiffer(claim: ScoredClaim): boolean {
+  return !isForecast(claim) && !reportsDiffer(claim) && claim.contradicting_quotes.length > 0;
+}
+
+export function givesOtherCount(claim: ScoredClaim): boolean {
+  return !isForecast(claim) && !reportsDiffer(claim) && !reportsMayDiffer(claim) && Boolean(claim.other_count_note);
+}
+
+function alwaysShown(claim: ScoredClaim): boolean {
+  return reportsDiffer(claim) || reportsMayDiffer(claim) || forecastMayDiffer(claim) || givesOtherCount(claim);
 }
 
 export function orderClaims(claims: ScoredClaim[]): NumberedClaim[] {
@@ -62,7 +79,7 @@ export function orderClaims(claims: ScoredClaim[]): NumberedClaim[] {
 }
 
 export function shownFirst(ordered: NumberedClaim[], limit: number): NumberedClaim[] {
-  return ordered.filter(({ claim }, index) => index < limit || reportsDiffer(claim) || forecastMayDiffer(claim));
+  return ordered.filter(({ claim }, index) => index < limit || alwaysShown(claim));
 }
 
 export function summarize(briefing: DocumentBriefing): Glance {
@@ -78,6 +95,8 @@ export function summarize(briefing: DocumentBriefing): Glance {
     compared: articles > 1,
     onlySharedOrigin: articles > 1 && independentSources === 1,
     differing: claims.filter(reportsDiffer).length,
+    possiblyDiffering: claims.filter(reportsMayDiffer).length,
+    otherCounts: claims.filter(givesOtherCount).length,
     forecastsMayDiffer: claims.filter(forecastMayDiffer).length,
     checkersDisagree: claims.filter((claim) => (claim.disputed_quotes?.length ?? 0) > 0).length,
     openByStatus,

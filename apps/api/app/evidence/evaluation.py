@@ -12,7 +12,7 @@ from ..ingest import ingest_text
 from ..llm import FakeLLM
 from ..llm.fake import FakeCall
 from ..storage import Store
-from .check import check_evidence
+from .check import ProposedStance, check_evidence
 from .types import EvidenceEdge, EvidenceRun, EvidenceStance, RejectionReason
 
 Mode = Literal["deterministic", "fake"]
@@ -39,7 +39,7 @@ class GoldDocument(_Strict):
 class GoldProposal(_Strict):
     document: str
     evidence_quote: str
-    stance: EvidenceStance
+    stance: ProposedStance
     rationale: str
     fabricated: bool = False
     expects_disagreement: bool = False
