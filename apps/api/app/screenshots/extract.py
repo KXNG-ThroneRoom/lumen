@@ -13,6 +13,7 @@ from ..audit import canonical_json
 from ..ingest import _clean_detail, _normalize_text, _text_problem
 from ..storage import StorageError, Store, StoredDocument, screenshot_document_id
 from .cues import changed_figures_or_negation, classify_text, compare_readings, merge_posts, missing_context, read_post
+from .ocr import MESSAGES, OcrResult
 from .provenance import BYTE_BAND_PREFIX, MAX_IMAGE_BYTES, MIME_BY_FORMAT, ScreenshotError, inspect_image_bytes
 from .types import (
     C2PA_ABSENCE_NOTE,
@@ -20,6 +21,7 @@ from .types import (
     MAX_SHOWN_TEXT_CHARS,
     OCR_MODEL_DISAGREEMENT_WARNING,
     SCREENSHOT_LIMITATIONS,
+    SUPPLIED_TEXT_LIMITATION,
     ExtractedPostMetadata,
     ImageInspection,
     MissingContext,
@@ -29,6 +31,7 @@ from .types import (
     ScreenshotIngestRequest,
     ScreenshotIngestResponse,
     ScreenshotProvenanceReport,
+    TextReading,
 )
 
 RECORD_KIND = "screenshot_provenance"
@@ -36,11 +39,17 @@ EVENT_OPERATION = "screenshot_ingested"
 PROVENANCE_LABEL = "user_supplied_screenshot"
 MIN_READING_SIMILARITY = 0.70
 SHORTENED_TEXT = "Only the first part of the extracted text is shown here. The full text is kept in the local store."
-NO_TEXT = "No text was supplied with this image, so no claims can be extracted from it."
+NO_TEXT = "No text is stored for this image, so no claims can be extracted from it."
+SUPPLIED_TEXT = "The words were supplied with the image. Lumen did not read them from the image."
+MODEL_TEXT = "The words come from the supplied vision-model reading. Lumen did not read them from the image."
+NOT_TRIED = "No words were supplied, and Lumen did not try to read the image."
+DROPPED_TEXT = "Words that looked like screen controls or marks around the story were left out. They are listed with the reading."
+GAP_TEXT = "Some lines have an unusually wide space where a word may have been missed. They are listed with the reading."
+UNCERTAIN_TEXT = "The text reader was unsure of some words. They are listed with the reading."
 QUOTED_POST = "A quoted post is listed separately. Unless the supplied OCR text contains it, claims are not taken from it."
 MODEL_TEXT_ONLY = "The text came only from a vision model and was not compared with a second reading."
 
-OcrExtractor = Callable[[bytes, str], str | None]
+OcrExtractor = Callable[[bytes, str], OcrResult | str | None]
 VlmExtractor = Callable[[bytes, str], ExtractedPostMetadata | None]
 
 _MISSING_EXPLANATIONS: dict[MissingContext, str] = {
@@ -62,6 +71,7 @@ class _Readings:
     similarity: float | None
     diverged: bool
     model_only: bool
+    reading: TextReading
 
 
 def decode_image(encoded: str) -> bytes:
@@ -103,20 +113,59 @@ def _compare(ocr_text: str | None, vlm: ExtractedPostMetadata | None) -> tuple[f
     return round(similarity, 4), diverged
 
 
-def _read(ocr_text: str | None, vlm_post: ExtractedPostMetadata | None) -> _Readings:
+def machine_text_limitation(engine: str, version: str) -> str:
+    return (
+        f"Lumen read this text from the image with {engine.capitalize()} {version}. A machine reading can contain mistakes, "
+        "such as wrong letters or figures and missing words. Check quotes against the image."
+    )
+
+
+def _text_reading(supplied: bool, ocr: str | None, vlm: ExtractedPostMetadata | None, result: OcrResult | None) -> TextReading:
+    if result is not None:
+        details = {"engine": result.engine, "engine_version": result.engine_version, "language": result.language}
+        if ocr is not None:
+            return TextReading(
+                source="machine_read",
+                status="read",
+                message=machine_text_limitation(result.engine or "a text reader", result.engine_version or "(version unknown)"),
+                headline_shown=result.headline,
+                outlet_shown=result.outlet,
+                uncertain_words=result.uncertain_words,
+                possible_gaps=result.possible_gaps,
+                dropped=result.dropped,
+                **details,
+            )
+        source = "vision_model" if vlm is not None and vlm.body_text else "none"
+        status = "no_text" if result.status == "read" else result.status
+        return TextReading(source=source, status=status, message=MESSAGES[status], **details)
+    if supplied and ocr is not None:
+        return TextReading(source="supplied_text", status="not_needed", message=SUPPLIED_TEXT)
+    if vlm is not None and vlm.body_text:
+        return TextReading(source="vision_model", status="not_needed", message=MODEL_TEXT)
+    return TextReading(source="none", status="not_tried", message=NOT_TRIED)
+
+
+def _read(
+    ocr_text: str | None, vlm_post: ExtractedPostMetadata | None, result: OcrResult | None = None
+) -> _Readings:
     ocr, vlm = _readable(ocr_text), _clean_vlm(vlm_post)
     similarity, diverged = _compare(ocr, vlm)
     text = ocr or (vlm.body_text if vlm else None) or None
-    post = merge_posts(read_post(ocr) if ocr else None, vlm)
-    kind = classify_text(text or "", post) if post is not None else ProvenanceClass.UNKNOWN_IMAGE
+    visible = (result.context if result is not None and ocr else None) or text or ""
+    post = merge_posts(read_post(visible) if ocr else None, vlm)
+    kind = classify_text(visible, post) if post is not None else ProvenanceClass.UNKNOWN_IMAGE
+    missing = missing_context(kind, post)
+    if post is not None and ocr:
+        post = post.model_copy(update={"body_text": ocr})
     return _Readings(
         text=text,
         post=post,
         kind=kind,
-        missing=missing_context(kind, post),
+        missing=missing,
         similarity=similarity,
         diverged=diverged,
         model_only=ocr is None and text is not None,
+        reading=_text_reading(result is None, ocr, vlm, result),
     )
 
 
@@ -218,10 +267,16 @@ def _text_signals(readings: _Readings) -> list[ProvenanceSignal]:
 
 def _limitations(readings: _Readings) -> list[str]:
     found = list(SCREENSHOT_LIMITATIONS)
+    reading = readings.reading
+    if reading.source == "machine_read":
+        found[found.index(SUPPLIED_TEXT_LIMITATION)] = reading.message
+        notes = ((DROPPED_TEXT, reading.dropped), (UNCERTAIN_TEXT, reading.uncertain_words), (GAP_TEXT, reading.possible_gaps))
+        found.extend(note for note, shown in notes if shown)
+    if readings.text is None:
+        found.remove(SUPPLIED_TEXT_LIMITATION)
+        found.extend((reading.message, NO_TEXT))
     if readings.diverged:
         found.insert(1, OCR_MODEL_DISAGREEMENT_WARNING)
-    if readings.text is None:
-        found.append(NO_TEXT)
     if readings.model_only:
         found.append(MODEL_TEXT_ONLY)
     if readings.post is not None:
@@ -253,6 +308,7 @@ def _report(document_id: str, image_sha256: str, image: ImageInspection, reading
         ocr_vlm_similarity=readings.similarity,
         ocr_model_disagreement=readings.diverged,
         extracted_post=_shown_post(readings.post),
+        text_reading=readings.reading,
         signals=[*_file_signals(image), *_text_signals(readings)],
         limitations=_limitations(readings),
         created_at=datetime.now(timezone.utc),
@@ -310,6 +366,10 @@ def _append_missing_events(store: Store, document: StoredDocument, report_id: st
                 "c2pa_present": report.c2pa_present,
                 "ocr_vlm_similarity": report.ocr_vlm_similarity,
                 "ocr_model_disagreement": report.ocr_model_disagreement,
+                "text_source": report.text_reading.source if report.text_reading else None,
+                "text_reading_status": report.text_reading.status if report.text_reading else None,
+                "extractor": report.text_reading.engine if report.text_reading else None,
+                "extractor_version": report.text_reading.engine_version if report.text_reading else None,
                 "record_refs": [store.record_ref(RECORD_KIND, report_id)],
             },
         )
@@ -323,10 +383,18 @@ def _append_missing_events(store: Store, document: StoredDocument, report_id: st
         )
 
 
+def _title_from_image(readings: _Readings) -> str | None:
+    reading, post = readings.reading, readings.post
+    if reading.headline_shown is None or (post is not None and (post.visible_handle or post.platform_guess)):
+        return None
+    return _clean_detail(" | ".join(part for part in (reading.headline_shown, reading.outlet_shown) if part))
+
+
 def _document(
     image_sha256: str, image: ImageInspection, readings: _Readings, text_sha256: str | None, url: str | None, title: str | None
 ) -> StoredDocument:
     text = readings.text or ""
+    supplied_title, shown_title = _clean_detail(title), _title_from_image(readings)
     return StoredDocument(
         document_id=screenshot_document_id(image_sha256, text_sha256),
         input_method="manual_text",
@@ -335,7 +403,7 @@ def _document(
         raw_sha256=image_sha256,
         raw_content_type=MIME_BY_FORMAT[image.container_format],
         text_sha256=text_sha256,
-        title=_clean_detail(title),
+        title=supplied_title or shown_title,
         site_name=None,
         authors=[],
         published_at=None,
@@ -344,6 +412,8 @@ def _document(
             "provenance": PROVENANCE_LABEL,
             "content_kind": "social_post" if readings.kind is ProvenanceClass.SCREENSHOT_OF_POST else "excerpt",
             "source_label": None,
+            "headline_only": readings.kind is ProvenanceClass.SCREENSHOT_OF_HEADLINE,
+            "title_source": "supplied" if supplied_title else "read_from_image" if shown_title else None,
             "unverified_user_supplied_url": _clean_detail(url),
             "source_url_fetched": False,
             "word_count": len(text.split()),
@@ -354,9 +424,13 @@ def _document(
 
 def _run_extractors(
     raw: bytes, image: ImageInspection, ocr: OcrExtractor | None, vlm: VlmExtractor | None
-) -> tuple[str | None, ExtractedPostMetadata | None]:
+) -> tuple[OcrResult | str | None, ExtractedPostMetadata | None]:
     mime = MIME_BY_FORMAT[image.container_format]
     return ocr(raw, mime) if ocr else None, vlm(raw, mime) if vlm else None
+
+
+def _is_supplied(ocr_text: str | None, vlm_post: ExtractedPostMetadata | None) -> bool:
+    return bool((ocr_text or "").strip() or (vlm_post is not None and vlm_post.body_text.strip()))
 
 
 def ingest_screenshot(
@@ -373,10 +447,13 @@ def ingest_screenshot(
 ) -> tuple[StoredDocument, ScreenshotProvenanceReport]:
     try:
         image = inspect_image_bytes(raw_bytes, declared_mime)
-        found_text, found_post = _run_extractors(
-            raw_bytes, image, ocr_extractor if ocr_text is None else None, vlm_extractor if vlm_post is None else None
+        reads_image = ocr_extractor is not None and not _is_supplied(ocr_text, vlm_post)
+        found, found_post = _run_extractors(
+            raw_bytes, image, ocr_extractor if reads_image else None, vlm_extractor if vlm_post is None else None
         )
-        readings = _read(found_text if ocr_text is None else ocr_text, found_post if vlm_post is None else vlm_post)
+        result = found if isinstance(found, OcrResult) else OcrResult("read", text=found) if reads_image else None
+        text = result.text if result is not None else ocr_text
+        readings = _read(text, found_post if vlm_post is None else vlm_post, result)
     except ScreenshotError as exc:
         record_refusal(store, exc, len(raw_bytes))
         raise
@@ -402,7 +479,14 @@ def record_refusal(store: Store, error: ScreenshotError, size: int) -> None:
     )
 
 
-def ingest_screenshot_request(request: ScreenshotIngestRequest, store: Store) -> ScreenshotIngestResponse:
+def _stored_text(store: Store, document: StoredDocument, report: ScreenshotProvenanceReport) -> str | None:
+    read = report.text_reading is not None and report.text_reading.source == "machine_read"
+    return store.get_blob(document.text_sha256).decode("utf-8") if read and document.text_sha256 else None
+
+
+def ingest_screenshot_request(
+    request: ScreenshotIngestRequest, store: Store, *, ocr_extractor: OcrExtractor | None = None
+) -> ScreenshotIngestResponse:
     try:
         raw = decode_image(request.image_base64)
     except ScreenshotError as exc:
@@ -410,7 +494,8 @@ def ingest_screenshot_request(request: ScreenshotIngestRequest, store: Store) ->
         raise
     started = store.head()
     document, report = ingest_screenshot(
-        raw, request.declared_mime, store, request.ocr_text, request.vlm_post, request.unverified_source_url, request.title
+        raw, request.declared_mime, store, request.ocr_text, request.vlm_post, request.unverified_source_url, request.title,
+        ocr_extractor=ocr_extractor,
     )
     events = store.events(subject_id=document.document_id)
     stored_before = any(
@@ -426,11 +511,16 @@ def ingest_screenshot_request(request: ScreenshotIngestRequest, store: Store) ->
         already_stored=stored_before,
         document=document,
         provenance=report,
+        read_text=_stored_text(store, document, report),
         ignored_details=[name for name, (given, kept) in submitted.items() if given and given != kept],
         audit_events=events,
         audit_verification=store.verify_ledger(),
         limitations=report.limitations,
     )
+
+
+def shows_only_a_headline(document: StoredDocument) -> bool:
+    return document.metadata.get("provenance") == PROVENANCE_LABEL and document.metadata.get("headline_only") is True
 
 
 def lookup_provenance(store: Store, document_id: str) -> ProvenanceLookup:

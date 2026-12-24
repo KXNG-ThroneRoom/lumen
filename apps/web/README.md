@@ -49,14 +49,14 @@ The `/inspect` page has one main flow. Add an article link, pasted text or a scr
 
 | Part of the page | What it shows | API routes |
 | --- | --- | --- |
-| Input | Article link, pasted text, or a PNG, JPEG or WebP image up to 7 MB with the words in it | `POST /ingest/url`, `/ingest/text`, `/ingest/screenshot` |
+| Input | Article link, pasted text, or a PNG, JPEG or WebP image up to 7 MB | `POST /ingest/url`, `/ingest/text`, `/ingest/screenshot` |
 | Claims and evidence | Each claim with its exact quote, status, confidence band, passages for and against, reasons, what would change it, rule IDs and limits | `POST /documents/{id}/analyze`, `GET /documents/{id}/briefing` |
 | Independent sources | Articles grouped by origin, the words sent out in a search, and a form to compare more links or text | `GET /documents/{id}/coverage` |
 | What Lumen did | The recorded steps and the ledger check | `GET /documents/{id}`, `GET /ledger/verify` |
 | Look closer | Where the item came from or image details, headline and wording analysis, and challenges | `/provenance`, `/framing`, `/challenges` |
 
 - **Search is on by default.** Up to six words from the headline, or from a claim if there is no headline, go to GDELT and Google News, and up to five of the articles they return are opened. The checkbox above the button turns this off. If a search finds nothing, claims stay unchecked, and the page offers the form for adding other accounts.
-- **Screenshots need their words typed or pasted.** Lumen does not read words out of an image yet. Without them the page says that there are no claims and offers a box to add the words.
+- **Screenshots need no typing.** The API reads the words with a local Tesseract program. The page shows how they were read, what was left out and which words are doubtful, and lets the reader correct them and run again. If reading fails, it says why and offers a box for the words. After a reload, the image must be attached again to correct them.
 - **Image size.** The API takes images up to 10 MB, but the Next.js forwarding step cuts a request off at 10 MB and an encoded image is a third larger, so the page stops at 7 MB.
 - **Long runs.** Claims appear as soon as they are listed. If the local web server stops waiting for the API, the page follows the recorded steps until the briefing is stored.
 - **Reopening.** The address keeps the document ID (`/inspect?document=doc-...`), so a reload shows the stored result without a new analysis. Anyone who can open this Lumen can open that link.

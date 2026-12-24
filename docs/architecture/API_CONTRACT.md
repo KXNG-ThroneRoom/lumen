@@ -252,7 +252,7 @@ Failures are 422. Unusable text returns `detail` with `code` (`empty_text`, `no_
 
 ### POST /ingest/screenshot
 
-Stores a user-supplied image and any text already read from it, then lists provenance signals. Makes no network calls and no model calls. Lumen does not read the text from the image itself: the caller supplies `ocr_text`, `vlm_post` or both.
+Stores a user-supplied image and its text, then lists provenance signals. Makes no network calls and no model calls. If neither `ocr_text` nor `vlm_post` holds any words, Lumen reads the image with a local Tesseract program. Supplied words always win, and the image is then not read.
 
 It never says whether an image shows what it appears to show. Every response carries this notice, word for word: "User-supplied screenshot/image; platform UI can be edited or cropped; absence of Content Credentials (C2PA) is normal and is not evidence of manipulation."
 
@@ -260,12 +260,12 @@ It never says whether an image shows what it appears to show. Every response car
 | --- | --- | --- | --- |
 | `image_base64` | string | yes | Plain base64, without a `data:` prefix. PNG, JPEG or WebP, up to 10 MB decoded and 40 million pixels. |
 | `declared_mime` | string/null | no | Compared with the detected format. |
-| `ocr_text` | string/null | no | Up to 200,000 characters. |
+| `ocr_text` | string/null | no | Up to 200,000 characters. Leave out, or send blank, to have Lumen read the image. |
 | `vlm_post` | object/null | no | A vision model's reading. Same fields as `extracted_post` below; only `body_text` is required. |
 | `unverified_source_url` | string/null | no | Up to 2,048 characters. Never opened. |
 | `title` | string/null | no | Up to 500 characters. |
 
-Response (`lumen.ingest.screenshot.v1`, `mode: "screenshot_ingest"`): `already_stored`, `document`, `provenance`, `provenance_notice`, `ignored_details`, `audit_events`, `audit_verification`, `limitations`, `limitations_ref`.
+Response (`lumen.ingest.screenshot.v1`, `mode: "screenshot_ingest"`): `already_stored`, `document`, `provenance`, `read_text`, `provenance_notice`, `ignored_details`, `audit_events`, `audit_verification`, `limitations`, `limitations_ref`. `read_text` is the full text Lumen read from the image, or null if it did not read any.
 
 **Document.** `document_id` is `doc-` plus the first 16 hex characters of the SHA-256 of `screenshot`, a zero byte, the image hash and the text hash, so it cannot be taken for a fetched page or pasted text. `input_method` is `manual_text`, `raw_content_type` is the detected image type, `raw_sha256` is the original image and `text_sha256` is the text. `metadata.provenance` is `user_supplied_screenshot`. The stored text is the OCR text, or the model's `body_text` if there is no OCR text. With no text at all, `text_sha256` is null and only the provenance is available. Every later stage works as for pasted text, with one difference: the evidence stage never treats a screenshot as a primary document, an official statement or direct reporting, whatever link came with it.
 
@@ -283,11 +283,16 @@ Response (`lumen.ingest.screenshot.v1`, `mode: "screenshot_ingest"`): `already_s
 | `missing_context[]` | `missing_url`, `missing_timestamp`, `headline_only`, `possible_crop`, `missing_full_thread`. `missing_url` means that no link is visible in the image, even if one was supplied with it. |
 | `ocr_vlm_similarity`, `ocr_model_disagreement` | Described below. |
 | `extracted_post` | `platform_guess`, `visible_handle`, `handle_disclosure`, `timestamp_text`, `body_text`, `quoted_post_text`, `link_text`, `truncation_cues`. Null if there is no text. Body and quoted text are shortened to 500 characters, so shorter text appears in full. |
+| `text_reading` | Where the words came from. Described below. Null in reports stored before this field existed. |
 | `signals[]` | `signal_id`, `value`, `explanation` and `limitation` for each signal. |
 | `limitations[]` | Always includes the notice above. |
 
 - `handle_disclosure` is always written by code as `handle shown in image: @X (unverified)`. A value sent by the caller is replaced. A handle is never stored as an author.
 - **Two readings.** With both an OCR text and a model reading, `ocr_vlm_similarity` is the lower of word overlap and word-order similarity, from 0 to 1. Interface lines such as dates and like counts are left out if that matches better. `ocr_model_disagreement` is true below 0.70. It is also true at any similarity if a figure appears in only one reading, if the number of negations differs, or if the handles differ. Figures are compared by sign, value, scale and unit, so `$1.5M` and `$1.5B` differ while `$1,000` and `$1000`, or `20%` and `20 percent`, agree. Dates, links and bare counts in interface lines of the OCR text may be missing from the model reading. The report then says: "OCR and vision-model text diverged; inspect original screenshot before trusting extracted quotes."
+- **Text reading.** `source` is `supplied_text`, `machine_read`, `vision_model` or `none`. `status` is `read`, `not_needed`, `not_tried`, `no_text`, `not_installed`, `turned_off`, `timed_out` or `failed`; the last five store the image without text and are not request errors. `message` says it in plain words. `engine`, `engine_version` and `language` identify the reader. `uncertain_words` are words Tesseract scored below 60 of 100, and `possible_gaps` are unusually wide spaces where a word may have been missed.
+- **What is left out.** `dropped[]` gives the `text` and `reason` of each line kept out of the stored text: `status_bar`, `address_bar`, `navigation`, `interaction_counts`, `outlet_name`, `side_column` (text beside the story with no full sentence) or `unreadable_marks`. Fixed rules use the wording and position of a line. At most 60 are listed.
+- **Headline and outlet.** `headline_shown` is the largest text that looks like a headline, and `outlet_shown` a known outlet name near the top or the address in a browser bar. Both are unverified. Without a supplied `title`, the stored title becomes `<headline> | <outlet>` and `metadata.title_source` is `read_from_image`. Related-coverage search takes its first six useful words, so the outlet is searched only after a short headline. Posts get no title. An address in an image is never opened.
+- **Headline-only pictures.** `metadata.headline_only` is true for them. Claim extraction then tells the model that the headline is the text to read, since headlines are otherwise skipped.
 - The briefing for a screenshot shows the same notice and limitations. It repeats the divergence warning if any stored report for that document has one.
 
 **Records and replay.** The report is stored as a `screenshot_provenance` record. Ledger events: `screenshot_ingested`, then `document_stored`. An identical request adds nothing, and events missing after an interruption are added next time. The same image and text with a different model reading adds a second report to the same document. The first title and link are kept, and `ignored_details` names any that differ.
