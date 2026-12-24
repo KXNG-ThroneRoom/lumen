@@ -657,7 +657,7 @@ Returns `analysis_label` (`"analysis, not fact"`), `latest`, `run_count` and `li
 
 ### POST /documents/{document_id}/analyze
 
-Runs the stages and returns a `DocumentBriefing`: claims, coverage, then evidence and a comparison with details in other reports side by side, then scoring under `lumen.rules.v0.3`, then the briefing. The body is optional.
+Runs the stages and returns a `DocumentBriefing`: claims, coverage with background from Wikipedia looked up beside it, then evidence and a comparison with details in other reports side by side, then scoring under `lumen.rules.v0.3`, then the briefing. The body is optional.
 
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -673,6 +673,7 @@ Runs the stages and returns a `DocumentBriefing`: claims, coverage, then evidenc
 | Coverage | Runs only if related documents, links or `discover` are given. Otherwise the latest stored report is used, if there is one. |
 | Evidence | Compares the claims with every other document in that report. With no other documents, no model is called. |
 | Details in other reports | Runs beside the evidence stage if the report has another independent stream. Makes at most one model call, at `low` effort unless `effort` is given. A failure here does not fail the analysis. Described under "Unmentioned details". |
+| Background | Runs beside coverage and evidence if `discover` is true, a model is in use and `LUMEN_BACKGROUND` is not `off`. Makes one model call, at `low` effort unless `effort` is given, then asks Wikipedia. A failure here does not fail the analysis. Described under "Background". |
 | Scoring and briefing | Fixed rules over the records above. No network and no model. |
 
 **Replay.** Repeating an analysis with the same inputs returns the same stored briefing, makes no new model call and adds no analysis event to the ledger. `related_urls` and `discover` do contact the network again, so their inputs can change. If a matching earlier claim has since been stored, or the local fact-check index has changed, the evidence record is rebuilt from the recorded model calls. If another run for the same claims and coverage report came in between, for example with a different model, the repeated evidence and comparison runs become current again, and one ledger event for each marks this.
@@ -699,6 +700,7 @@ It uses the newest claim list, the newest evidence run made for that list, and t
 | `scored_claims[]` | Described below. There is no article-level status or score. |
 | `coverage_matrix` | Described below. Null when there is nothing to compare, no covering report, or a stored text that cannot be read. |
 | `unmentioned_details` | Details in other reports that were not found in this article. Described below. Null only in briefings stored before this field existed. |
+| `background` | What Wikipedia says about the article's topics. Described below. Null if no lookup is stored for this document. |
 | `unresolved_questions[]` | Built by code from contested, contradicted, unknown and unchecked claims, unnamed sources, missing comparison bases and checker disagreements. Claims are named by their position in `scored_claims`, starting at 1. |
 | `model_assisted`, `model_disclosures` | Which steps used a model, and which model and prompt. |
 | `rule_version` | `lumen.rules.v0.3`. |
@@ -732,6 +734,47 @@ How it works:
 6. Details from more independent streams come first, then those from streams that credit a wire service.
 
 Each run is stored as an `unmentioned_details` record with an `other_reports_compared` ledger event. A matching run is reused without a new call. Any failure in this step adds `other_reports_comparison_failed`, naming the model and prompt tried, and the next analysis tries again. If a matching run is reused after a different outcome, one more `other_reports_compared` event marks it as current. With `deterministic_only`, nothing is stored and `reason` is `no_model`, or `no_other_reports` if there is no other independent report. `GET /documents/{document_id}/briefing` shows the outcome of the newest attempt for the coverage report in use, including a failure, if the evidence run was model-assisted. It never falls back to an older list.
+
+**Background (`lumen.background.v0.2`).** Extracts from English Wikipedia about people, organisations and issues in the article. They never affect a claim's status or band.
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `looked_up` or `not_looked_up`. |
+| `reason` | Null when looked up. Otherwise `model_failed`, `wikipedia_failed` (no page was found and at least one request failed), `unfinished` (an unexpected error), `no_topics` (no proposed topic was grounded in the article) or `no_pages` (no page was clearly about the same subject). |
+| `incomplete` | True if the model or any Wikipedia request failed. Topics that were found are still shown, `summary` says something may be missing, and the lookup is not reused. |
+| `summary`, `caution` | Fixed sentences to show with the result. |
+| `topics[]` | At most 4. Described in the next table. |
+| `source`, `license`, `license_url` | `Wikipedia` and `CC BY-SA 4.0`. Show both with any extract. |
+| `sent_titles[]` | The exact topic names sent to Wikipedia. |
+| `looked_up_at`, `lookup_ms` | When the lookup finished and how long Wikipedia took. |
+| `run_id`, `model`, `prompt_id`, `prompt_version`, `model_latency_ms`, `model_cost_usd` | The stored run and its model call. The model fields are null if the call failed. |
+| `rule_version`, `limitations` | Shown with the topics. |
+
+| Topic field | Meaning |
+| --- | --- |
+| `kind` | `person`, `organisation` or `issue`. |
+| `title`, `description` | From the page. `description` can be null. |
+| `summary` | The first one to three usable sentences of the page's introduction, up to 320 characters unless the first sentence is longer. |
+| `more[]` | Further paragraphs of the introduction, up to 800 characters. |
+| `history_heading`, `history[]` | The start of the first main section whose heading mentions history, background, origins, a timeline or context, up to 800 characters. |
+| `shortened` | True if the introduction or that section goes on. |
+| `url`, `version_url`, `revision_id`, `last_edited` | The page, the exact version quoted, and when that version was saved. |
+| `matched_words[]` | Up to 8 words that tied the page to the article. |
+| `references`, `government_references`, `government_by_country[]` | Distinct links to outside sites that were counted, not only references, and how many go to government or state-run sites. The first two are null if the links could not be read. |
+| `reference_note`, `reference_warning` | Fixed wording for the count. The warning is set if one country's sites are more than a third. |
+| `instruction_like_skipped` | Sentences left out because they read like instructions to a model. |
+
+How it works:
+
+1. The model reads up to 8,000 characters of the article, without sentences that read like instructions, and returns up to six page titles, each with the words in the article that name the topic.
+2. Code drops a title unless those words are in the article, at least half of the title's words are too, and a proper name is among them. Whole countries are dropped, as is an election or other repeating event from a year the article does not mention.
+3. Wikipedia is asked for all titles at once, and then searched for any title without a usable page. A search result must have a closely matching title.
+4. A page is kept only if it is not a list of same-name entries and its description and introduction share at least three names or role words with the article, not counting the topic's own name. Two are enough if the page's full title, of two or more words, is in the article. Country words alone are not enough.
+5. Up to two issues come first, then the model's order. Repeats and topics beyond the fourth are dropped.
+6. Extracts are whole sentences, unchanged except that invisible characters, extra spaces and line breaks inside a sentence are removed. A first sentence over 700 characters is cut and ends with "…".
+7. Archive links are counted under their original address. Library sites, Wikipedia's own sites and archive links that hide the original address are left out of both numbers.
+
+Each lookup is stored as a `background_context` record, with the dropped topics and the reason for each, and a `background_looked_up` or `background_lookup_failed` ledger event. A failed or incomplete lookup adds the second event, and the next analysis tries again. A finished lookup is reused for 24 hours if the prompt, model and effort match. If it is reused after a different outcome, one more `background_looked_up` event marks it as current. `GET /documents/{document_id}/briefing` shows the current lookup, even if it failed. With `discover` false or `LUMEN_BACKGROUND=off`, nothing new is looked up, but a stored lookup is still returned.
 
 **Scored claim.** Repeats the claim's text, quote, offsets, kind, verifiability and speaker, then adds:
 

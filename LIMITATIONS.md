@@ -55,7 +55,7 @@ Related references:
 - **Searching sends words to outside services.** Search is off by default in the API and on by default on `/inspect`, where a checkbox turns it off. When it is on, up to six words from the title or a claim go to GDELT and Google News. A search server gets up to eight such searches and may pass them on.
 - **Wire services are read second-hand.** Reuters asks automated tools not to read its site, and AP and AFP refused Lumen when checked on 2026-12-24. Lumen respects that. It reads wire reports only where other outlets reprint them.
 - **Not every claim is searched.** At most six claims get their own search, and at most 10 results are opened for the whole article.
-- **History and background are not gathered.** Lumen compares recent reports on the same event. It does not look up a person's record or the background of an issue.
+- **Coverage search finds recent reports only.** It compares reports on the same event. Background on people and issues comes from a separate Wikipedia lookup, described under "History and context".
 - **Deciding what is related is a word test.** Search results are kept when names and longer words match. A report on the same event in very different words can be left out, and an article on a closely related event can be let in. Results more than 30 days apart are left out, which also drops older background reports. Articles without a date skip that test.
 
 ### Evidence comparison on real articles (`POST /documents/{id}/evidence`)
@@ -107,6 +107,20 @@ Related references:
 - **Directions to a model are caught only in fixed English wordings.** A direction in the middle of a sentence, or in words the rules do not know, could sway which sentences are picked. In rare cases an ordinary sentence worded that way is left out.
 - **The word rules are for English.** In other languages the list is less reliable.
 - **It needs a model.** With `deterministic_only`, or when the step fails, the briefing says the comparison was not made.
+- **Accuracy is not measured.** It has been read by hand on a few live articles, which is too few for an error rate.
+
+### History and context (`background` in the briefing)
+
+- **Wikipedia is the only source.** Volunteers write it. Anyone can edit it, including people involved in the story, and it can be wrong, one-sided or out of date. Lumen shows when the page was last edited, but does not check what it says.
+- **A page can be the wrong one.** Fixed rules match it to the article by shared words. Someone with the same name, job and country could still pass.
+- **Good pages can be missed.** The rules drop a page when they are not sure, so an important person or side may have no background. At most four topics are shown.
+- **The choice of topics can tilt the picture.** A model proposes them. It is told to cover the different sides, but no rule checks that it did.
+- **The count of government sites is approximate.** It goes by web address and a short fixed list of state news agencies and broadcasters. It covers all links to outside sites, not only references. Library sites, Wikipedia's own sites and archive links that hide the original address are left out of both the count and the total, so the total can be much smaller than the number of links on the page. Libraries are recognized from a fixed list and a few common words in the address, so some may still be counted. It misses state-linked companies, parties and sites not on the list.
+- **Publicly funded outlets with their own editors are not counted,** such as the BBC, DW, RFE/RL and Al Jazeera. Voice of America is counted as a United States government site. These are judgment calls, and the list is in `apps/api/app/government_sites.py`.
+- **A low count does not mean a balanced page.** News reports that repeat a government's statement are not counted, and neither are a party's own non-government sites.
+- **Text is shortened.** Lumen shows whole sentences from the start of the page and of its history section, so later events may be left out. Sentences that read like instructions to a model are left out and counted.
+- **English only,** both for the pages and for the word rules.
+- **It needs a model and the coverage search.** Without either, `background` is null unless an earlier lookup is stored. A finished lookup is reused for 24 hours. If a later attempt fails, the briefing says so instead of showing the earlier one. Turning search off stops new lookups but still shows a stored one.
 - **Accuracy is not measured.** It has been read by hand on a few live articles, which is too few for an error rate.
 
 ### Framing analysis on real articles (`POST /documents/{id}/framing`)
