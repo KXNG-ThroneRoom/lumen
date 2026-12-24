@@ -44,7 +44,7 @@ Two paths exist side by side. The real pipeline is partly built, per `docs/PLAN.
 
 Know before you try it:
 
-- Claims are compared only with other accounts. The page searches GDELT, Google News and, if you set one up, your own search server, unless you clear the checkbox. In both live runs without a search server the search returned no usable article, so evidence appeared only for articles added by hand. Expect to add links or text yourself.
+- Claims are compared only with other accounts. Unless you clear the checkbox, the page searches the public feeds of 45 publisher sections, GDELT, Google News and, if you set one up, your own search server. Feeds list only recent stories, so for older ones expect to add links or text yourself.
 - Words read from a screenshot can contain mistakes. Check them on the page and correct them if needed. Without Tesseract installed, you need to type them.
 - An analysis sends the text to Anthropic by default and may cost money. You can use a signed-in Claude Code or a model on your own machine instead; see `apps/api/README.md`. Local model quality has not been measured. Fetching and reading an article needs no model.
 

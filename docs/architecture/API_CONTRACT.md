@@ -369,7 +369,7 @@ Compares a stored document with related articles and counts how many separate ev
 | --- | --- | --- | --- |
 | `related_document_ids` | list of strings | `[]` | Up to 30 stored documents. |
 | `related_urls` | list of strings | `[]` | Up to 10. Each is fetched and stored as by `POST /ingest/url`. |
-| `discover` | boolean | `false` | Searches for related articles with GDELT, Google News and, if the operator set `LUMEN_SEARCH_URL`, a self-hosted Firecrawl server. |
+| `discover` | boolean | `false` | Searches for related articles with built-in news feeds, GDELT, Google News and, if the operator set `LUMEN_SEARCH_URL`, a self-hosted Firecrawl server. |
 | `max_candidates` | integer | `10` | 1 to 10. The most search results Lumen will try to fetch. It stops earlier once six related articles that are not copies have been read. |
 
 Response: an `IndependenceReport` plus `failed_urls`. It never includes full article text.
@@ -421,6 +421,8 @@ Unless the two texts are word for word the same, the first three also need at le
 - Copying is measured in runs of whole words, so trimmed reprints in Chinese, Japanese, Thai and other text written without spaces can be missed. Names are not recognized in scripts without capital letters. `limitations` says so in every report.
 
 **Search.** With `discover: true`, up to six words from the document's title, or from its strongest usable claim if it has no usable title, are sent to `api.gdeltproject.org` and `news.google.com`. If `LUMEN_SEARCH_URL` is set, `POST /v2/search` on that server receives the same words, the same words limited to `reuters.com`, `apnews.com` and `afp.com`, and up to six more searches of at most six words, one for each claim. Checkable claims that the article makes itself come first, then ambiguous and attributed ones. Claims that cannot be checked, or that mostly repeat an earlier search, are not searched. If the first search fails, that server is not asked again in the same request. Full article text is never sent, and only addresses are read from the answers.
+
+- **News feeds.** Unless `LUMEN_NEWS_FEEDS` is `off`, Lumen also reads 45 fixed publisher feeds and matches them locally against the title search and the claim searches. A result must share at least two words with a search, weighted so that rare words count for more. Feeds are kept for ten minutes, a refresh waits at most eight seconds, and unread feeds are counted in `warnings`. They appear in `services` as `Public news feeds`, with an empty `sent_queries` because nothing is sent.
 
 - **Order.** The best result from each wire service site, and from each site whose address marks a wire report, is read first. This changes the reading order only. Other results are ranked by their position in each list. Results of the title search and results found by several searches rank higher, and further results from one publisher, or from the document's own publisher, rank lower.
 - **Dropped before fetching:** the document's own address, repeated addresses, home pages, Wikipedia, and video and social sites. Google News links that hide the publisher's address are not opened.

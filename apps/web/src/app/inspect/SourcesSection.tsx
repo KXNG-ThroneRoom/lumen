@@ -147,6 +147,15 @@ export function SourcesSection({
     .map((service) => ({ name: service.name, queries: service.sent_queries.filter((query) => query !== search?.query) }))
     .filter((service) => service.queries.length > 0);
 
+  const askedServices = (search?.services ?? []).filter((service) => service.sent_queries.length > 0);
+  const readServices = (search?.services ?? []).filter((service) => service.sent_queries.length === 0);
+
+  function outcomes(services: typeof askedServices): string {
+    return services
+      .map((service) => `${service.name} (${service.outcome === 'answered' ? 'answered' : 'failed'})`)
+      .join(', ');
+  }
+
   function searchLabel(query: string): string {
     const claimId = search?.claim_searches.find((item) => item.query === query)?.claim_id;
     if (claimId === undefined) return 'Wire services';
@@ -234,9 +243,9 @@ export function SourcesSection({
       {search ? (
         <p className={styles.note}>
           {search.query
-            ? `Words sent out: “${search.query}”. Sent to ${search.services
-                .map((service) => `${service.name} (${service.outcome === 'answered' ? 'answered' : 'failed'})`)
-                .join(', ')}. ${
+            ? `Words sent out: “${search.query}”. Sent to ${outcomes(askedServices)}. ${
+                readServices.length > 0 ? `Also checked on this machine: ${outcomes(readServices)}. ` : ''
+              }${
                 unanswered
                   ? 'No search service answered.'
                   : `${countOf(search.selected_urls.length, 'result was', 'results were')} chosen to open.`
