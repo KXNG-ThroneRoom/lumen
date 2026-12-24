@@ -33,6 +33,7 @@ def _seeded(index: int, part: str) -> int:
     return int.from_bytes(digest[:8], "big") % (_MERSENNE - 1) + 1
 
 
+_GROUPED_NUMBER = re.compile(r"(?<![\d,])\d{1,3}(?:,\d{2,3})*,\d{3}(?![\d,])")
 _PERMUTATIONS = tuple((_seeded(i, "a"), _seeded(i, "b")) for i in range(MINHASH_PERMUTATIONS))
 
 
@@ -49,6 +50,10 @@ class Overlap:
     containment_ratio: float
     shared_excerpt: str
     match_kind: MatchKind
+
+
+def join_digit_groups(text: str) -> str:
+    return _GROUPED_NUMBER.sub(lambda match: match.group().replace(",", ""), text)
 
 
 def split_words(text: str) -> list[Word]:

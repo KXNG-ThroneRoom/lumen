@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+import time
 import unicodedata
 from pathlib import Path
 
 import pytest
 
-from app.article import ArticleExtractionError, ExtractedArticle, extract_article
+from app.article import ArticleExtractionError, ExtractedArticle, _keeping_linked_words, extract_article
 
 FIXTURES = Path(__file__).parent / "fixtures" / "articles"
 
@@ -201,3 +202,79 @@ def test_model_forbids_extra():
     art = extract_article(load("jsonld_article.html"))
     with pytest.raises(Exception):
         ExtractedArticle(**{**art.model_dump(), "surprise": 1})
+
+
+def test_linked_words_inside_a_sentence_are_kept():
+    def link(words: str) -> str:
+        return f'<span class="link"><a href="https://news.example.com/more">{words}</a></span>'
+
+    paragraphs = [
+        f"The President on Wednesday signed the&nbsp;{link('farm bill')}, the legislation that supports farmers and ranchers.",
+        f"{link('CBS News')} was first to report that the president would sign the legislation on Wednesday.",
+        f"But the war and his tariffs have&nbsp;{link('resulted in higher')}&nbsp;fertilizer, fuel and supply prices.",
+        f"Related: {link('A headline for another story that was published earlier')}",
+        link("A second headline that stands alone on its own line"),
+        " ".join(["The bill sets farm and nutrition policy for five years at a time."] * 8),
+    ]
+    body = "".join(f"<p>{item}</p>" for item in paragraphs)
+    text = extract_article(f"<html><body><article><h1>Farm bill signed</h1>{body}</article></body></html>").text
+
+    assert "signed the farm bill, the legislation" in text
+    assert "CBS News was first to report" in text
+    assert "tariffs have resulted in higher fertilizer" in text
+    assert "another story" not in text and "stands alone" not in text
+
+
+def _farm_page(sentence: str) -> str:
+    filler = " ".join(["The bill sets farm and nutrition policy for five years at a time."] * 8)
+    return f"<html><body><article><h1>Farm bill signed</h1><p>{sentence}</p><p>{filler}</p></article></body></html>"
+
+
+@pytest.mark.parametrize(
+    "wrapper",
+    [
+        '<span class="link" style="display:none"><a href="#">SECRET</a></span>',
+        '<span class="link" style="DISPLAY : NONE ;border:0"><a href="#">SECRET</a></span>',
+        '<span class="link" style="visibility: hidden"><a href="#">SECRET</a></span>',
+        '<span class="link" style="opacity:0"><a href="#">SECRET</a></span>',
+        '<span class="link" style="font-size:0px"><a href="#">SECRET</a></span>',
+        '<span class="link" aria-hidden="true"><a href="#">SECRET</a></span>',
+        '<span class="link" hidden><a href="#">SECRET</a></span>',
+        '<span class="link sr-only"><a href="#">SECRET</a></span>',
+        '<span class="link d-none"><a href="#">SECRET</a></span>',
+        '<a href="#">gone <span class="link" hidden>SECRET</span> forward</a>',
+        '<span class="link"><a href="#">gone <span hidden>SECRET</span></a></span>',
+        '<span class="link"><a href="#" style="display:none">SECRET</a></span>',
+        '<span class="link"><a href="#" class="visually-hidden">SECRET</a></span>',
+        '<span hidden><span class="link"><a href="#">SECRET</a></span></span>',
+        '<span class="hidden"><b><span class="link"><a href="#">SECRET</a></span></b></span>',
+        '<span class="link"><template><a href="#">SECRET</a></template></span>',
+    ],
+)
+def test_keeping_linked_words_never_brings_in_hidden_text(wrapper):
+    text = extract_article(_farm_page(f"The talks between the two sides have {wrapper} gone forward slowly.")).text
+
+    assert "SECRET" not in text
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        '<span class="link"><a href="#">Related: A different story headline</a></span> The committee met on Tuesday.',
+        'The committee met on Tuesday. <span class="link"><a href="#">A different story headline</a></span>',
+        'Related: <span class="link"><a href="#">A different story headline</a></span>',
+    ],
+)
+def test_a_headline_beside_a_sentence_is_not_joined_to_it(sentence):
+    assert "different story" not in extract_article(_farm_page(sentence)).text
+
+
+def test_a_huge_paragraph_of_linked_words_is_prepared_in_linear_time():
+    wrappers = "".join(f'word <span class="link"><a href="#">linked{n}</a></span> and ' for n in range(20000))
+    page = _farm_page(wrappers)
+
+    started = time.perf_counter()
+    prepared = _keeping_linked_words(page)
+
+    assert time.perf_counter() - started < 3
+    assert len(prepared.xpath("//span[@class='link']")) == 0

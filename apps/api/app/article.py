@@ -10,15 +10,29 @@ import hashlib
 import json
 import re
 import unicodedata
+from itertools import islice
 from typing import Any
 
 import trafilatura
+from lxml import etree
 from lxml import html as lxml_html
 from pydantic import BaseModel, ConfigDict
 from trafilatura.utils import decode_file
 
 EXTRACTOR_NAME = "trafilatura"
 ARTICLE_LD_TYPES = {"newsarticle", "article", "reportagenewsarticle"}
+_SENTENCE_GOES_ON = re.compile(r"""\s*(?:[a-z]|[,.;!?)'"’”])""")
+_CLOSING_MARKS = "\"'’”)]"
+_MID_SENTENCE_ENDINGS = frozenset("a an the of to in on at for by with from and or that his her their its".split())
+_SENTENCE_WORDS = 5
+_SENTENCE_BLOCKS = frozenset({"p", "li", "blockquote"})
+_LINK_CONTENT_TAGS = frozenset({"a", "abbr", "b", "br", "cite", "em", "i", "img", "mark", "small", "span", "strong", "sub", "sup", "svg", "u"})
+_MAX_LINK_ELEMENTS = 20
+_TAIL_CHARS = 40
+_HIDING_STYLE = re.compile(r"display:none|visibility:(?:hidden|collapse)|(?:opacity|font-size):0(?![\d.]*[1-9])")
+_HIDING_CLASS = re.compile(
+    r"(?<!overflow-)(?<![a-z])(?:hidden|hide|invisible|offscreen|d-none|sr-only|visually-?hidden|screen-?reader)(?![a-z])"
+)
 _HTMLISH = re.compile(r"<\s*(!doctype|html|head|body|article|main|div|p|h1|h2|span|section|title)\b", re.I)
 _PAYWALL_PHRASES = (
     "subscribe to continue reading",
@@ -89,6 +103,95 @@ def _normalize_text(raw: str) -> str:
         if para:
             paragraphs.append(para)
     return "\n\n".join(paragraphs)
+
+
+def _is_hidden(element: Any) -> bool:
+    if element.get("hidden") is not None or (element.get("aria-hidden") or "").strip().lower() == "true":
+        return True
+    if element.tag in ("template", "noscript") or (element.tag == "dialog" and element.get("open") is None):
+        return True
+    style = re.sub(r"\s+", "", element.get("style") or "").lower()
+    return bool(_HIDING_STYLE.search(style) or _HIDING_CLASS.search((element.get("class") or "").lower()))
+
+
+def _is_plain_link_wrapper(element: Any) -> bool:
+    return element.tag == "span" and element.get("class", "").split() == ["link"] and set(element.attrib) <= {"class", "id"}
+
+
+def _holds_only_shown_link_text(element: Any) -> bool:
+    inside = list(islice(element.iterdescendants(), _MAX_LINK_ELEMENTS + 1))
+    return len(inside) <= _MAX_LINK_ELEMENTS and all(
+        item.tag in _LINK_CONTENT_TAGS
+        and not _is_hidden(item)
+        and item.get("style") is None
+        and (item.tag != "span" or item.get("class") is None or _is_plain_link_wrapper(item))
+        for item in inside
+    )
+
+
+def _continues_a_sentence(before: tuple[int, str], after: str) -> bool:
+    words, last = before
+    if last.endswith(":"):
+        return False
+    if _SENTENCE_GOES_ON.match(after):
+        return True
+    open_sentence = not last.rstrip(_CLOSING_MARKS).endswith((".", "!", "?"))
+    return open_sentence and (words >= _SENTENCE_WORDS or last.lower() in _MID_SENTENCE_ENDINGS)
+
+
+def _read_on(before: tuple[int, str], text: str | None) -> tuple[int, str]:
+    words, last = before
+    for word in (text or "").split():
+        ended = word.rstrip(_CLOSING_MARKS).endswith((".", "!", "?"))
+        words, last = 0 if ended else words + 1, word[-_TAIL_CHARS:]
+    return words, last
+
+
+def _link_wrappers_in_sentences(page: Any) -> list[Any]:
+    found: list[Any] = []
+    before = (0, "")
+    blocks = hidden = 0
+    links: list[tuple[Any, tuple[int, str]]] = []
+    for event, element in etree.iterwalk(page, events=("start", "end")):
+        if event == "start":
+            if element.tag in _SENTENCE_BLOCKS:
+                blocks += 1
+                before = (0, "")
+            hidden += _is_hidden(element)
+            if element.tag == "a":
+                links.append((element, before))
+            if blocks and not hidden and _is_plain_link_wrapper(element):
+                link, start = links[-1] if links else (None, before)
+                node = element if link is None else link
+                if (
+                    _holds_only_shown_link_text(element)
+                    and (link is not None or element.find(".//a") is not None)
+                    and _continues_a_sentence(start, (node.tail or "")[:_TAIL_CHARS])
+                ):
+                    found.append(element)
+            if not _is_hidden(element):
+                before = _read_on(before, element.text)
+        else:
+            hidden -= _is_hidden(element)
+            if element.tag == "a" and links:
+                links.pop()
+            if element.tag in _SENTENCE_BLOCKS:
+                blocks -= 1
+                before = (0, "")
+            before = _read_on(before, element.tail)
+    return found
+
+
+def _keeping_linked_words(decoded: str) -> Any:
+    page = trafilatura.load_html(decoded)
+    if page is None:
+        return decoded
+    wrappers = _link_wrappers_in_sentences(page)
+    if not wrappers:
+        return decoded
+    for element in wrappers:
+        element.attrib.clear()
+    return page
 
 
 def _ld_nodes(tree: Any) -> list[dict[str, Any]]:
@@ -241,7 +344,7 @@ def extract_article(
     doc = None
     try:
         doc = trafilatura.bare_extraction(
-            decoded,
+            _keeping_linked_words(decoded),
             url=url,
             favor_precision=True,
             include_comments=False,
