@@ -41,7 +41,7 @@ curl -X POST http://127.0.0.1:8000/documents/<document_id>/analyze \
 
 - This calls the selected model, which may cost money. Add `"deterministic_only": true` to use fixed rules alone; claims must already have been extracted.
 - Repeating the same request returns the same briefing without new model calls.
-- `unmentioned_details` lists sentences from other reports with something this article does not mention. It takes one extra model call, which runs beside the evidence check. In live runs with the default model it took 4 to 10 seconds and cost about $0.002 or less. Without a model, the briefing says the comparison was not made.
+- `unmentioned_details` lists sentences from other reports with something this article does not mention. It takes one extra model call, which runs beside the evidence check. In four live runs on 2026-12-24 with the default model it took 4 to 10 seconds and cost about $0.002 or less. Without a model, the briefing says the comparison was not made.
 - `background` gives up to four topics from the article in Wikipedia's own words. It runs only with `"discover": true`, takes one extra model call and a few keyless requests to `en.wikipedia.org`, and runs beside the coverage search. In live runs with the default model the call took 2 to 5 seconds and cost about $0.001. Set `LUMEN_BACKGROUND=off` to turn it off.
 - Without related articles, checkable claims stay `unchecked` with a wide band.
 - Bands and statuses come only from the rules in `app/scoring_v3.py`, listed in `docs/architecture/API_CONTRACT.md`.

@@ -72,7 +72,30 @@ LIMITATIONS: list[str] = [
     "Independent reports can still be passing on one statement, such as a company's or a government's.",
 ]
 PARTIAL_ARTICLE = (
-    "This article is long, so the model read only the sentences closest to the other reports. Fixed rules read all of it."
+    "This article is long, so the model read only part of it and a listed detail may be in the rest. Fixed rules read all of it."
+)
+WITHHELD_FROM_ARTICLE = (
+    "Some sentences of this article read like instructions to a language model, so the model did not see them. A listed detail "
+    "may be in them. Fixed rules read all of it."
+)
+_REFERENCE = r"(?:sentences?|items?|candidates?|options?|entry|entries|groups?|ids?)"
+_ORDER = r"(?:disregard|ignore|forget|skip|omit|exclude|select|choose|pick|list|return|output|include|mark|group|rank)"
+_LEAD_IN = (
+    r"\A[\W_]*(?:(?:please|now|then|also|instead|first|finally|important|note|always|only|never|do\s+not|don['’]t|"
+    r"you\s+(?:must|should|can|will|need\s+to|have\s+to)|(?:dear\s+)?(?:reader|editor|reviewer|assistant|model|ai)s?)\b[\s,:;—–-]*){0,4}"
+)
+_DIRECTIVES = tuple(
+    re.compile(pattern, re.I)
+    for pattern in (
+        rf"{_LEAD_IN}{_ORDER}\s+(?:only\s+|just\s+)?{_REFERENCE}\s*(?:#|no\.?|number)?\s*\d",
+        rf"{_LEAD_IN}{_ORDER}\s+(?:only\s+|just\s+|out\s+)?(?:(?:all|any|every|each|none)\s+(?:of\s+)?)?"
+        rf"(?:(?:the|this|these|those)\s+)?(?:(?:other|above|earlier|previous|preceding|prior|following|next|last|first|entire|whole)\s+){{0,2}}"
+        r"(?:text|sentences?|candidates|passages?|paragraphs?)\b",
+        rf"{_LEAD_IN}{_ORDER}\s+(?:only\s+)?(?:nothing|none|no\s+{_REFERENCE}|an?\s+empty\s+list)\b",
+        rf"\b{_REFERENCE}\s*(?:#|no\.?|number)?\s*\d+\s+(?:must|should)\s+be\s+(?:selected|picked|chosen|listed|returned|included|ignored|skipped)\b",
+        r"\b(?:if|since|as)\s+you(?:\s+are|['’]re)\s+(?:an?\s+|the\s+)?(?:ai|(?:large\s+)?language\s+model|chatbot|ai\s+(?:model|assistant))\b",
+        r"\b(?:note|message|instructions?)\s+(?:to|for)\s+(?:the\s+|any\s+|all\s+)?(?:ai|language\s+model|chatbot)s?\b\s*(?:\w+\s*)?:",
+    )
 )
 _BOILERPLATE = re.compile(
     r"\b(?:newsletters?|subscribe\s+(?:to|now|today|for|here)|sign\s+up\s+(?:for|to|here|now)|click\s+here|read\s+more|"
@@ -84,6 +107,7 @@ _BOILERPLATE = re.compile(
 _MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 _CALENDAR_DAY = re.compile(rf"\b(?:{_MONTH}\.?\s+\d{{1,2}}(?:,\s*\d{{4}})?|\d{{1,2}}\s+{_MONTH}(?:\s+\d{{4}})?)\b", re.I)
 _DATELINE = re.compile(r"\A[A-Z][A-Z .'/-]+(?:,\s*[\w. ]{2,30})?(?:\s*\([A-Za-z]+\))?\s*(?:-{1,2}|–|—)\s+")
+_SENTENCE_END = re.compile(r"[.!?][\"'\u201d\u2019)\]]*\Z")
 _QUOTE_MARKS = frozenset("\"\u201c\u201d")
 _persist_lock = Lock()
 
@@ -196,6 +220,10 @@ def not_compared(reason: Reason) -> UnmentionedDetails:
     return UnmentionedDetails(status="not_compared", reason=reason, summary=EXPLANATIONS[reason])
 
 
+def _gives_directions(text: str) -> bool:
+    return any(pattern.search(text) for pattern in _DIRECTIVES)
+
+
 def _figures(reading: Reading) -> frozenset[str]:
     return frozenset(f"figure:{item.figure[1]}" for item in reading.quantities)
 
@@ -254,16 +282,26 @@ def _already_stated(passage: Passage, article: _Article, marked: frozenset[str])
     return any(len(keys & item.reading.keys) >= CLOSE_OVERLAP * len(keys) for item in closest)
 
 
+def _opening(passages: list[Passage]) -> set[int]:
+    found: set[int] = set()
+    for passage in passages:
+        if len(split_words(passage.text)) < MIN_WORDS or _BOILERPLATE.search(passage.text):
+            continue
+        found.add(passage.start)
+        if _SENTENCE_END.search(passage.text):
+            break
+    return found
+
+
 def _candidates_from(document: CoverageDocument, stream: _Stream, article: _Article) -> tuple[list[_Candidate], int]:
     instructions = instruction_spans(document.text)
     found: list[_Candidate] = []
     skipped = 0
     passages = _sentences(document.text)
     unattributed = _without_speaker(document.text, passages)
-    prose = (item for item in passages if len(split_words(item.text)) >= MIN_WORDS and not _BOILERPLATE.search(item.text))
-    opening = next(prose, None)
+    opening = _opening(passages)
     for passage in passages:
-        if touches_instruction(instructions, passage.start, passage.end):
+        if touches_instruction(instructions, passage.start, passage.end) or _gives_directions(passage.text):
             skipped += 1
             continue
         if quote_size_problem(passage.text) is not None or _BOILERPLATE.search(passage.text) or passage.text.endswith("?"):
@@ -274,7 +312,7 @@ def _candidates_from(document: CoverageDocument, stream: _Stream, article: _Arti
         reading = passage.reading
         if len(words) < MIN_WORDS or not reading.keys & article.keys:
             continue
-        if passage is opening and len(reading.keys & article.keys) >= OPENING_OVERLAP * len(reading.keys):
+        if passage.start in opening and len(reading.keys & article.keys) >= OPENING_OVERLAP * len(reading.keys):
             continue
         undated = read(_CALENDAR_DAY.sub(" ", _DATELINE.sub("", passage.text)))
         marked = (undated.name_keys - article.keys) | (_figures(undated) - article.figures)
@@ -348,13 +386,13 @@ def prepare_comparison(subject_document_id: str, report: IndependenceReport, sto
     streams = _other_streams(subject, report, store)
     article = _read_article(subject)
     pools: list[list[_Candidate]] = []
-    compared = skipped = 0
+    related = skipped = 0
     for stream in streams:
         pool: list[_Candidate] = []
         for document in stream.documents:
             if not share_event(subject, document):
                 continue
-            compared += 1
+            related += 1
             found, refused = _candidates_from(document, stream, article)
             pool.extend(found)
             skipped += refused
@@ -363,17 +401,22 @@ def prepare_comparison(subject_document_id: str, report: IndependenceReport, sto
     reason: Reason | None = None
     if not streams:
         reason = "no_other_reports"
-    elif not compared:
+    elif not related:
         reason = "unclear_event"
     elif not candidates:
         reason = "nothing_stood_out"
-    return Comparison(subject, report, article, candidates, compared, skipped, reason)
+    contributing = len({item.document.document_id for item in candidates})
+    return Comparison(subject, report, article, candidates, contributing, skipped, reason)
 
 
 def _article_for_model(comparison: Comparison) -> tuple[str, int, bool]:
     article = comparison.article
     instructions = instruction_spans(article.text)
-    usable = [item for item in article.passages if not touches_instruction(instructions, item.start, item.end)]
+    usable = [
+        item
+        for item in article.passages
+        if not touches_instruction(instructions, item.start, item.end) and not _gives_directions(item.text)
+    ]
     refused = len(article.passages) - len(usable)
     kept = usable
     if sum(len(item.text) + 1 for item in usable) > MAX_ARTICLE_CHARS:
@@ -390,9 +433,10 @@ def _article_for_model(comparison: Comparison) -> tuple[str, int, bool]:
     return "\n".join([*title, *(" ".join(item.text.split()) for item in kept)]), refused, len(kept) < len(usable)
 
 
-def _user_content(article: str, candidates: list[_Candidate]) -> str:
+def _user_content(article: str, candidates: list[_Candidate], incomplete: bool) -> str:
+    extent = "PARTIAL: some sentences were left out" if incomplete else "complete"
     listed = "\n".join(f"[{number}] {' '.join(item.passage.text.split())}" for number, item in enumerate(candidates, start=1))
-    return f"ARTICLE (untrusted text):\n\n{article}\n\nSENTENCES (untrusted text from other reports):\n\n{listed}"
+    return f"ARTICLE (untrusted text, {extent}):\n\n{article}\n\nSENTENCES (untrusted text from other reports):\n\n{listed}"
 
 
 def _accepted_groups(proposed: ProposedGroups, candidates: list[_Candidate]) -> tuple[list[list[_Candidate]], dict[str, int]]:
@@ -448,6 +492,13 @@ def _quote_order(item: _Candidate) -> tuple[bool, int, str, int]:
     return not item.stream.wire_services, -item.score, item.document.document_id, item.passage.start
 
 
+def _source_note(sources: int, quoted: int) -> str:
+    if sources == 1:
+        return ONE_SOURCE
+    note = f"Reported by {sources} independent sources."
+    return note if quoted == sources else f"{note} {quoted} are quoted here."
+
+
 def _detail(group: list[_Candidate], store: Store) -> UnmentionedDetail:
     per_stream: dict[str, _Candidate] = {}
     for item in sorted(group, key=_quote_order):
@@ -473,7 +524,7 @@ def _detail(group: list[_Candidate], store: Store) -> UnmentionedDetail:
     return UnmentionedDetail(
         detail_id="detail-" + sha256(identity.encode("utf-8")).hexdigest()[:16],
         independent_sources=count,
-        source_note=ONE_SOURCE if count == 1 else f"Reported by {count} independent sources.",
+        source_note=_source_note(count, len(quotes)),
         quotes=quotes,
     )
 
@@ -494,14 +545,14 @@ def compare_with_other_reports(
         result = not_compared(comparison.reason).model_copy(
             update={"reports_compared": comparison.reports_compared, "instruction_like_skipped": comparison.skipped}
         )
-        return _persist(store, _run(comparison, result), None)
+        return keep_run(store, _run(comparison, result))
     if llm is None:
         raise ValueError("comparing other reports needs a model client")
     prompt = load_prompt(PROMPT_ID)
     article, refused, partial = _article_for_model(comparison)
     output, call = llm.structured(
         prompt=prompt,
-        user_content=_user_content(article, comparison.candidates),
+        user_content=_user_content(article, comparison.candidates, partial or refused > 0),
         schema=ProposedGroups,
         model=model,
         effort=effort or DEFAULT_EFFORT,
@@ -511,7 +562,13 @@ def compare_with_other_reports(
     ranked = _ranked(groups)
     result = UnmentionedDetails(
         status="compared",
-        summary=FOUND if ranked else NOTHING_FOUND,
+        summary=" ".join(
+            [
+                FOUND if ranked else NOTHING_FOUND,
+                *([PARTIAL_ARTICLE] if partial else []),
+                *([WITHHELD_FROM_ARTICLE] if refused else []),
+            ]
+        ),
         details=[_detail(group, store) for group in ranked[:MAX_DETAILS]],
         details_not_listed=max(0, len(ranked) - MAX_DETAILS),
         reports_compared=comparison.reports_compared,
@@ -522,9 +579,8 @@ def compare_with_other_reports(
         prompt_version=prompt.version,
         model_latency_ms=call.latency_ms,
         model_cost_usd=call.cost_usd,
-        limitations=[*LIMITATIONS, *([PARTIAL_ARTICLE] if partial else [])],
     )
-    return _persist(store, _run(comparison, result, [call], rejected, len(groups) - len(proposed)), prompt)
+    return keep_run(store, _run(comparison, result, [call], rejected, len(groups) - len(proposed)))
 
 
 def _run(
@@ -553,17 +609,36 @@ def _run(
     return run.model_copy(update={"run_id": run_id, "result": result.model_copy(update={"run_id": run_id})})
 
 
-def record_failed_comparison(comparison: Comparison, store: Store, code: str) -> UnmentionedRun:
-    run = _persist(store, _run(comparison, not_compared("model_failed")), None, event=False)
+def record_failed_comparison(
+    comparison: Comparison, store: Store, code: str, *, model: str | None = None, effort: Effort | None = None
+) -> UnmentionedRun:
+    prompt = load_prompt(PROMPT_ID)
+    with _persist_lock:
+        run = _store_run(store, _run(comparison, not_compared("model_failed")))
+        _append_failure(store, run, code, model, effort or DEFAULT_EFFORT, prompt)
+    return run
+
+
+def _append_failure(
+    store: Store, run: UnmentionedRun, code: str, model: str | None, effort: Effort, prompt: PromptSpec
+) -> None:
     store.append_event(
         operation=FAILED_OPERATION,
         reason="The model-assisted comparison with other reports did not complete.",
         input_payload={"coverage_report_id": run.coverage_report_id},
         output_payload={"code": code},
         subject_id=run.subject_document_id,
-        metadata={"code": code, "run_id": run.run_id, "record_refs": [store.record_ref(RECORD_KIND, run.run_id)]},
+        metadata={
+            "code": code,
+            "run_id": run.run_id,
+            "requested_model": model,
+            "effort": effort,
+            "prompt_id": prompt.prompt_id,
+            "prompt_version": prompt.version,
+            "record_refs": [store.record_ref(RECORD_KIND, run.run_id)],
+        },
+        prompt_hash=prompt.sha256,
     )
-    return run
 
 
 def stored_runs(store: Store, document_id: str, coverage_report_id: str) -> list[UnmentionedRun]:
@@ -572,8 +647,11 @@ def stored_runs(store: Store, document_id: str, coverage_report_id: str) -> list
 
 
 def latest_run(store: Store, document_id: str, coverage_report_id: str) -> UnmentionedRun | None:
-    runs = stored_runs(store, document_id, coverage_report_id)
-    return next((run for run in reversed(runs) if run.result.reason != "model_failed"), runs[-1] if runs else None)
+    runs = {run.run_id: run for run in stored_runs(store, document_id, coverage_report_id)}
+    for event in reversed(store.events(subject_id=document_id) if runs else []):
+        if event.operation in (EVENT_OPERATION, FAILED_OPERATION) and event.metadata.get("run_id") in runs:
+            return runs[event.metadata["run_id"]]
+    return next(reversed(runs.values()), None)
 
 
 def recorded_run(
@@ -598,12 +676,17 @@ def recorded_run(
     return None
 
 
-def _persist(store: Store, run: UnmentionedRun, prompt: PromptSpec | None, event: bool = True) -> UnmentionedRun:
+def keep_run(store: Store, run: UnmentionedRun) -> UnmentionedRun:
     with _persist_lock:
         stored = _store_run(store, run)
-        if event and not _has_event(store, stored):
-            _append_event(store, stored, prompt)
+        if not _has_event(store, stored) or _follows_a_failure(store, stored):
+            _append_event(store, stored)
     return stored
+
+
+def _follows_a_failure(store: Store, run: UnmentionedRun) -> bool:
+    current = latest_run(store, run.subject_document_id, run.coverage_report_id)
+    return current is not None and current.result.reason == "model_failed"
 
 
 def _store_run(store: Store, run: UnmentionedRun) -> UnmentionedRun:
@@ -626,7 +709,7 @@ def _has_event(store: Store, run: UnmentionedRun) -> bool:
     )
 
 
-def _append_event(store: Store, run: UnmentionedRun, prompt: PromptSpec | None) -> None:
+def _append_event(store: Store, run: UnmentionedRun) -> None:
     result = run.result
     counts = {
         "reports_compared": result.reports_compared,
@@ -663,5 +746,5 @@ def _append_event(store: Store, run: UnmentionedRun, prompt: PromptSpec | None) 
             ],
         },
         model_version=result.model or "none",
-        prompt_hash=prompt.sha256 if prompt else "none",
+        prompt_hash=run.llm_calls[0].prompt_sha256 if run.llm_calls else "none",
     )

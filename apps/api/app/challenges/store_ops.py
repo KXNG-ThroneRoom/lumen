@@ -19,6 +19,7 @@ from ..evidence import RULE_VERSION as EVIDENCE_RULE_VERSION
 from ..rhetoric import RECORD_KIND as FRAMING_RECORD_KIND
 from ..rhetoric import RULE_VERSION as FRAMING_RULE_VERSION
 from ..scoring_v3 import RULE_VERSION_V3
+from ..unmentioned import RECORD_KIND as UNMENTIONED_RECORD_KIND
 from ..unmentioned import RULE_VERSION as UNMENTIONED_RULE_VERSION
 from ..storage import StorageError, Store
 from .types import (
@@ -48,7 +49,13 @@ KNOWN_RULE_VERSIONS = frozenset(
         BACKGROUND_RULE_VERSION,
     }
 )
-_VERSIONED_RECORD_KINDS = (EVIDENCE_RECORD_KIND, COVERAGE_RECORD_KIND, FRAMING_RECORD_KIND, BRIEFING_RECORD_KIND)
+_VERSIONED_RECORD_KINDS = (
+    EVIDENCE_RECORD_KIND,
+    COVERAGE_RECORD_KIND,
+    FRAMING_RECORD_KIND,
+    BRIEFING_RECORD_KIND,
+    UNMENTIONED_RECORD_KIND,
+)
 
 
 class ChallengeError(Exception):
@@ -92,7 +99,7 @@ def _target_ids(store: Store, document_id: str, kind: ChallengeTargetKind) -> It
 def _recorded_rule_versions(store: Store) -> Iterator[str]:
     for kind in _VERSIONED_RECORD_KINDS:
         for body in store.list_records(kind):
-            for part in (body, body.get("coverage_matrix")):
+            for part in (body, body.get("coverage_matrix"), body.get("unmentioned_details"), body.get("result")):
                 if isinstance(part, dict) and isinstance(part.get("rule_version"), str):
                     yield part["rule_version"]
     yield from (event.rule_version for event in store.events())

@@ -15,14 +15,21 @@ All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are
 
 ## 2026-12-24 — Details other reports have and this article does not
 
-- **The briefing lists details found in other reports but not in the inspected article.** Each one shows the exact sentence, the outlet, its link and how many independent sources have it. A detail from one source is labeled "From one source only."
+- **The briefing lists details found in other reports but not in the inspected article.** Each one shows the exact sentence, the outlet, a link if it was read from the web, and how many independent sources have it. A detail from one source is labeled "From one source only."
 - **Fixed rules pick up to 36 sentences, then one model call returns sentence numbers only.** The model writes nothing a reader sees. Rules drop what the article already states, split sentences that do not state the same detail, and put details from more sources first, then wire reports.
 - **At most six details are listed.** `/inspect` shows two and opens for the rest.
 - **It says nothing about why a detail is missing,** and it changes no claim's status or band.
 - **Without a model it is not guessed.** The page says the comparison was not made. If the model fails, the rest of the briefing still appears and the next analysis tries again.
-- **Cost and time:** in live runs with the default model the call took 4 to 10 seconds and cost about $0.002 or less. It runs beside the evidence check, which took longer.
+- **Cost and time:** in four live runs on 2026-12-24 with the default model, the call took 4 to 10 seconds and cost about $0.002 or less. It runs beside the evidence check, which took longer each time.
+- **If a later attempt fails, the briefing says so** instead of showing an earlier attempt's list. Running an analysis that matches the earlier one brings its list back.
+- **Sentences that direct a reader or a model are not offered,** such as "select item 4". If the model saw only part of a long article, the section says so next to the details.
 - New field `unmentioned_details`, record kind `unmentioned_details`, rules `lumen.unmentioned.v0.1`, and ledger events `other_reports_compared` and `other_reports_comparison_failed`.
 - **Known gaps:** a paraphrase can be missed, and accuracy has only been checked by hand on a few articles.
+
+## 2026-12-24 — Forecasts are no longer headed "For" and "Against"
+
+- **On `/inspect`, passages about a forecast are headed "Says the same" and "May differ",** with a note that the articles compared cannot settle a forecast and that the sorting can be wrong. Both sides use the same colour. Passages, counts and scores are unchanged.
+- Found on a live article, where two forecasts were listed "Against" sentences that did not deny them.
 
 ## 2026-12-24 — Faster evidence comparison
 

@@ -44,6 +44,7 @@ from .unmentioned import (
     UnmentionedRun,
     compare_with_other_reports,
     has_other_reports,
+    keep_run,
     prepare_comparison,
     record_failed_comparison,
     recorded_run,
@@ -252,9 +253,10 @@ def _comparison_stage(
     default_model: str | None,
     model: str | None,
     effort: Effort | None,
-) -> UnmentionedRun | None:
+) -> UnmentionedRun:
     def recorded(name: str | None, any_model: bool = False) -> UnmentionedRun | None:
-        return recorded_run(store, document_id, report, name, effort, any_model)
+        run = recorded_run(store, document_id, report, name, effort, any_model)
+        return None if run is None else keep_run(store, run)
 
     found = recorded(model or default_model)
     if found is not None:
@@ -265,7 +267,10 @@ def _comparison_stage(
     try:
         llm = open_model()
     except Exception:
-        return recorded(None, any_model=True) if model is None else None
+        found = recorded(None, any_model=True) if model is None else None
+        return found or record_failed_comparison(
+            comparison, store, "model_unavailable", model=model or default_model, effort=effort
+        )
     served_by_default = getattr(llm, "default_model", None)
     if model is None and served_by_default != default_model:
         found = recorded(served_by_default)
@@ -275,7 +280,9 @@ def _comparison_stage(
         return compare_with_other_reports(comparison, store, llm, model=model, effort=effort)
     except LLMError as exc:
         found = recorded(None, any_model=True) if model is None and exc.code == "no_credentials" else None
-        return found or record_failed_comparison(comparison, store, exc.code)
+        return found or record_failed_comparison(
+            comparison, store, exc.code, model=model or served_by_default, effort=effort
+        )
 
 
 def _background_stage(
