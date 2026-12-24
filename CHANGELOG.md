@@ -15,7 +15,7 @@ Found by using Lumen on three real articles and one screenshot. Grouping rules a
 - **The count says "up to"** when a note says it may be too high. The new field is `streams_may_be_too_high`.
 - **Not fixed:** stories older than the news feeds still depend on GDELT, which often refuses or does not answer. In the last check, the month-old UK story still had nothing to compare.
 - **A citation can now move an article.** More AFP and AP stories are recognized, so an article that quotes one of them joins its source, as the rules already said.
-- **Checked on the same four inputs,** which were in view while the rules were written, and on five new articles, searched by headline only. Of those, a court ruling found ten more reports and a spacewalk two. A vet costs story found one copy, and an obituary and a short radio page found nothing. That is too few to give an error rate.
+- **Checked on the same four inputs,** which were in view while the rules were written, and on five new articles, searched by headline only. Of those, a court ruling found ten more reports and a spacewalk two. A vet costs story found one copy, and an obituary and a short radio page found nothing. A later round of five, three of them the same, found nothing for those three, including the vet story this time, one earlier report for a French election story, and one on another country for an Ebola story. That is too few to give an error rate.
 
 ## 2026-12-24 — Counts that can both be true are not contradictions
 

@@ -180,9 +180,10 @@ _ANY_AGENCY = "|".join(
 )
 _AGENCY_LIST = rf"(?:{_ANY_AGENCY})(?:\s*(?:/|,\s*and\b|,|&|\+|\band\b)\s*(?:{_ANY_AGENCY}))*"
 _WITH_INPUTS = r"(?:(?i:with)\s+(?:[a-z]+\s+){0,2}(?:inputs?|material)\s+from\s+)"
+_OUTLET = r"(?:[A-Z\d][\w&'’-]*(?:\s+[A-Z\d][\w&'’-]*){0,6}|(?i:staff|agencies))"
 _CLOSING_CREDITS = (
     re.compile(rf"^[^\w\n©]*(?:{_WITH_INPUTS}|(?i:with)\s+)?(?P<agencies>{_AGENCY_LIST})[^\w\n]*$"),
-    re.compile(rf"\((?:{_WITH_INPUTS}|(?i:with)\s+|[^\n().!?:]{{1,60}}?(?:\s(?:with|and)\s+|\s*/\s*))??(?P<agencies>{_AGENCY_LIST})\)[^\w\n]*$"),
+    re.compile(rf"\((?:{_WITH_INPUTS}|(?i:with)\s+|{_OUTLET}\s+(?:with|and)\s+)??(?P<agencies>{_AGENCY_LIST})\)[^\w\n]*$"),
     re.compile(r"[.!?”\"'’)\]]\s+(?P<agencies>(?:AP|AFP|REUTERS|PTI)(?:/(?:AP|AFP|REUTERS|PTI))*)[^\w\n]*$"),
 )
 _IMAGE_WORD = re.compile(rf"\b{_IMAGE}\b", re.I)
@@ -322,17 +323,25 @@ def _social_origins(document: CoverageDocument) -> list[OriginEvidence]:
     return found
 
 
+def _main_credit(document: CoverageDocument, credits: dict[str, str | None]) -> str | None:
+    def place(wire: WireService) -> tuple[bool, int]:
+        at = document.text.find(credits[wire.label] or "")
+        return not _on_domain(document.host, wire.domains), at if at >= 0 else len(document.text)
+
+    direct = [wire for wire in WIRE_SERVICES if credits[wire.label]]
+    return min(direct, key=place).label if direct else None
+
+
 def detect_origins(document: CoverageDocument) -> list[OriginEvidence]:
     found: list[OriginEvidence] = []
     closing, agencies = _closing_agencies(document)
     credits = {wire.label: _wire_credit(document, wire) for wire in WIRE_SERVICES}
-    credited = agencies | {label for label, receipt in credits.items() if receipt}
+    main = _main_credit(document, credits)
     for wire in WIRE_SERVICES:
-        direct = credits[wire.label]
-        if receipt := direct or (closing if wire.label in agencies else None):
+        if receipt := credits[wire.label] or (closing if wire.label in agencies else None):
             focus = re.search(rf"(?i:{wire.name})|{wire.codes}", receipt)
             shown = _receipt(document, receipt, focus.group() if focus else "")
-            several = direct is None and len(credited) > 1
+            several = main != wire.label if main else len(agencies) > 1
             found.append(
                 OriginEvidence("wire_credit", shown, wire.label, _origin_key(wire.label), True, one_of_several=several)
             )

@@ -75,8 +75,8 @@ MAX_URL_CHARS = 2048
 MIN_TERMS_MATCHED = 2
 MIN_WEIGHT_MATCHED = 0.45
 WIRE_BYLINE = re.compile(
-    r"\b(?:Associated Press|Reuters|Agence France[- ]Presse)\b(?:\s+(?:writers?|staff|reporters?))?(?:\s+in\s+.{1,60})?$"
-    r"|(?:^|[,/|(]\s*)(?:AP|AFP)\)?$"
+    r"(?i:\b(?:Associated Press|Reuters|Agence France[- ]Presse)\b(?:\s+(?:writers?|staff|reporters?))?(?:\s+in\s+.{1,60})?$)"
+    r"|(?:^|\s|[,/|(])(?:AP|AFP)\)?$"
 )
 
 _MARKUP = re.compile(r"<[^>]*>")

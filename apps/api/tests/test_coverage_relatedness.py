@@ -241,7 +241,7 @@ def test_feed_items_by_a_wire_service_are_marked():
         body = f"<rss xmlns:dc='urn:dc'><channel><item><title>Wall</title><link>https://a.example.com/x</link><dc:creator>{author}</dc:creator></item></channel></rss>"
         return feed_items(parse_feed(body.encode()))[0].wire
 
-    assert all(map(marked, ("Associated Press", "Jo Marsh, Associated Press", "Agence France-Presse in Oslo", "Reuters", "AFP")))
+    assert all(map(marked, ("Associated Press", "Jo Marsh, Associated Press", "Agence France-Presse in Oslo", "Reuters", "AFP", "REUTERS", "Reuters Staff", "Jo Marsh AP")))
     assert not any(map(marked, ("Jo Marsh", "Jo Marsh, former Reuters editor", "Staff", "")))
 
 
@@ -294,6 +294,8 @@ def test_a_capital_agency_name_after_the_last_sentence_is_a_credit():
     [
         f"{BODY}\n\nPhoto: AP/Reuters",
         f"{BODY}\n\n(Photos with AFP)",
+        f"{BODY}\n\n(She works with Reuters)",
+        f"{BODY}\n\n(Jane Doe/Reuters)",
         f"{BODY}\n\nReuters journalists confirmed the minister contributed to the campaign.",
         f"{BODY}\n\n(Harbor TV video and graphics with Reuters)",
         f"{BODY}\n\nShe left with Reuters to cover the war",
@@ -350,7 +352,7 @@ def test_a_report_built_from_two_agencies_does_not_join_them_into_one(store):
 def test_a_second_agency_in_the_closing_line_does_not_join_the_story_of_the_first(store):
     first = add(store, f"BRINDLE HARBOR (AP) — {INDEPENDENT[0]}")
     second = add(store, f"BRINDLE HARBOR (Reuters) - {INDEPENDENT[1]}")
-    for ending in ("With Reuters", "AP/Reuters"):
+    for ending in ("With Reuters", "AP/Reuters", "Reuters", "(Reporting by Kim Lee; editing by Jo Marsh for Reuters)"):
         both = add(store, f"BRINDLE HARBOR (AP) — {INDEPENDENT[2]}\n\n{ending}")
         report = analyze_coverage(first, [second, both], store)
 
