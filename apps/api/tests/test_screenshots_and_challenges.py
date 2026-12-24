@@ -29,6 +29,7 @@ from app.challenges import (
     resolve_challenge,
     submit_challenge,
 )
+from app.challenges.store_ops import KNOWN_RULE_VERSIONS
 from app.evidence.proximity import classify_source_proximity
 from app.evidence.types import SourceProximity
 from app.ingest import ingest_text
@@ -1016,9 +1017,15 @@ def test_separate_connections_never_duplicate_an_entry(tmp_path, key):
         assert len(opened.list_records("challenge_resolution")) == 1 and opened.verify_ledger().valid
 
 
+def test_the_api_contract_lists_every_current_rule_version():
+    contract = (Path(__file__).resolve().parents[3] / "docs" / "architecture" / "API_CONTRACT.md").read_text(encoding="utf-8")
+    line = next(item for item in contract.splitlines() if "A rule version must be one Lumen uses now" in item)
+    assert set(re.findall(r"lumen\.[a-z]+\.v[\d.]*\d", line)) == KNOWN_RULE_VERSIONS
+
+
 def test_rule_versions_must_exist(store, client):
     current = [
-        "lumen.rules.v0.2", "lumen.rules.v0.3", "lumen.evidence.v0.4", "lumen.independence.v0.1", "lumen.matrix.v0.2",
+        "lumen.rules.v0.2", "lumen.rules.v0.3", "lumen.evidence.v0.4", "lumen.independence.v0.2", "lumen.matrix.v0.2",
         "lumen.framing.v0.3",
     ]
     for version in current:

@@ -5,11 +5,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-RULE_VERSION = "lumen.independence.v0.1"
+RULE_VERSION = "lumen.independence.v0.2"
 MAX_EXCERPT_CHARS = 240
 MAX_RECEIPT_CHARS = 120
 
-MatchKind = Literal["exact_copy", "near_duplicate", "trimmed_reprint", "shared_passage"]
+MatchKind = Literal["exact_copy", "near_duplicate", "trimmed_reprint", "shared_narration", "shared_passage"]
 SignalKind = Literal[
     "wire_credit",
     "syndication_notice",
@@ -18,6 +18,8 @@ SignalKind = Literal[
     "press_release_origin",
     "citation_link",
     "circular_reference",
+    "same_publisher",
+    "captured_page",
 ]
 
 COVERAGE_LIMITATIONS: list[str] = [
@@ -25,6 +27,8 @@ COVERAGE_LIMITATIONS: list[str] = [
     "with no detected dependency is not proven to be independent.",
     "Shared ownership, shared funding, paraphrased copying, translation and a common unnamed source are not detected, "
     "so the real number of independent streams can be lower than the number shown.",
+    "One publisher counts as one stream, and a publisher is recognized by its web address. Outlets with one owner but "
+    "different addresses count separately, and so do sections on other subdomains that give a different site name.",
     "Articles grouped into one stream may still contain some original reporting of their own.",
     "Several independent streams agreeing does not make a claim true, and a single stream does not make it false.",
     "The earliest article in a stream is chosen by the dates the pages give, which are not independently checked.",
@@ -131,5 +135,6 @@ class CoverageResponse(IndependenceReport):
 
 class CoverageLookup(_Strict):
     latest: IndependenceReport | None
+    rules_outdated: bool = False
     report_count: int = Field(ge=0)
     limitations: list[str] = Field(min_length=1)

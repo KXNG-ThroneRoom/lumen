@@ -11,7 +11,7 @@ from trafilatura.utils import decode_file
 
 from ..claims.grounding import FUNCTION_WORDS, GENERIC_OPENERS
 from ..fetch.url_guard import canonical_path, strip_tracking_params
-from ..storage import Store, StoredDocument
+from ..storage import StorageError, Store, StoredDocument
 from .similarity import Fingerprint, Word, split_words
 
 TEXT_URL = re.compile(r"https?://[^\s<>\"'“”‘’)\]}]+")
@@ -254,10 +254,14 @@ def share_subject(left: CoverageDocument, right: CoverageDocument) -> bool:
 def _from_stored(stored: StoredDocument, store: Store) -> CoverageDocument:
     if stored.text_sha256 is None:
         raise CoverageError("no_text", f"Document {stored.document_id} has no stored text to compare.")
-    text = store.get_blob(stored.text_sha256).decode("utf-8")
     fetched_html = stored.input_method == "url" and stored.raw_content_type != "text/plain"
-    links = article_links(store.get_blob(stored.raw_sha256), text) if fetched_html else []
-    user_url = stored.metadata.get("unverified_user_supplied_url")
+    try:
+        text = store.get_blob(stored.text_sha256).decode("utf-8")
+        links = article_links(store.get_blob(stored.raw_sha256), text) if fetched_html else []
+    except StorageError as exc:
+        raise CoverageError(
+            "stored_text_unavailable", f"The stored text of document {stored.document_id} is missing or damaged."
+        ) from exc
     return CoverageDocument(
         document_id=stored.document_id,
         text=text,
@@ -267,7 +271,7 @@ def _from_stored(stored: StoredDocument, store: Store) -> CoverageDocument:
         authors=tuple(stored.authors),
         final_url=stored.final_url,
         canonical_url=stored.metadata.get("canonical_url"),
-        other_urls=tuple(url for url in (stored.requested_url, user_url) if url),
+        other_urls=(stored.requested_url,) if stored.requested_url else (),
         body_links=tuple(links),
         published=parse_publication_time(stored.published_at, stored.fetched_at),
     )
