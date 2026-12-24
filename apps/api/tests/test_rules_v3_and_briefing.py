@@ -607,7 +607,7 @@ def test_analysis_without_other_documents_stays_unchecked(store):
 
     briefing = analyze_document(subject, store, llm)
 
-    assert len(llm.calls) == 1
+    assert [call.effort for call in llm.calls] == ["low"]
     assert briefing.scored_claims[0].status == "unchecked"
     assert briefing.coverage_matrix is None
     assert briefing.unresolved_questions == ["Claim 1: what do other sources or primary documents say?"]

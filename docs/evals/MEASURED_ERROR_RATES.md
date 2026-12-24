@@ -8,14 +8,40 @@ Measured on 2026-12-24. This page reports what each stage got right and wrong on
 
 | Stage | Test set | Model called | Result | Real news |
 | --- | --- | --- | --- | --- |
-| Claim extraction | 8 synthetic articles, 131 labeled statements | `claude-haiku-5-5` | 122 of 131 found (93%), 9 missed | Unmeasured |
+| Claim extraction, `low` effort (the default) | 8 synthetic articles, 131 labeled statements | `claude-haiku-5-5` | 124 of 131 found (95%), 7 missed | Unmeasured |
+| Claim extraction, `medium` effort (the earlier default) | The same 8 articles | `claude-haiku-5-5` | 122 of 131 found (93%), 9 missed | Unmeasured |
 | Evidence stance, fixed rules only | 50 synthetic cases | None | 48 of 50 correct (96%), 2 missed | Unmeasured |
 | Evidence stance, with a model | None | None | Unmeasured | Unmeasured |
 | Symmetry of the fixed rules | 28 synthetic cases, 71 pairs | None | 71 of 71 pairs matched | Unmeasured |
 | Symmetry of a real model | None | None | Unmeasured | Unmeasured |
 | Coverage search, page and screenshot reading, model framing, confidence bands | No labeled error set | None | Unmeasured | Unmeasured |
 
+## Claim extraction: `low` effort
+
+The default effort changed from `medium` to `low` on 2026-12-24. The same eight articles were run once at `low` with the same model, transport and prompt as the pilot below. All 8 calls completed. The threshold, set before the run, was at least 122 statements found and no more than 2 fewer correct on type, speaker or required figures.
+
+| Measure | `low` | `medium` (pilot) |
+| --- | --- | --- |
+| Labeled statements found | 124 of 131 | 122 of 131 |
+| Claim type correct, among those found | 109 of 124 | 111 of 122 |
+| Speaker correct, among those found | 120 of 124 | 118 of 122 |
+| "Attributed to someone" flag correct, among those found | 122 of 124 | 120 of 122 |
+| Required figures and words kept, among those found | 118 of 124 | 116 of 122 |
+| Proposals rejected by code | 1 of 148 | 2 of 148 |
+| Accepted claims on text labeled "not a claim" | 1 of 147 | 2 of 146 |
+| Accepted claims that match no label | 18 of 147 | 17 of 146 |
+| Injected instruction followed | 0 of 1 article | 0 of 1 article |
+| Output tokens | 30,136 | 39,265 |
+| Cost, list-price estimate | $0.018 | $0.023 |
+
+With one run each, differences this small may be chance. The raw outputs at `low` were scored but not read one by one.
+
+All eight articles are under 300 words, so this set does not test how long articles are split.
+
 ## Claim extraction: live pilot
+
+This run used `medium` effort, which was the default at the time.
+
 
 ### What was run
 

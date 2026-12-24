@@ -2,6 +2,17 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-24 — Faster claim extraction on long articles
+
+This can change which claims are listed.
+
+- **Cause.** The model sometimes thinks until it hits the limit of 16,000 output tokens. Claude Code then retries inside the same call, up to three more times, and every attempt is waited for and counted. One 1,050-word article took 209 seconds and 59,885 output tokens this way. The same request took 33 seconds and 9,465 tokens on another try.
+- **Claims are now extracted at `low` effort instead of `medium`,** which makes the model think less. An `effort` given to the analyze route still wins.
+- **Articles over 600 words are read in parts of similar size, up to four at once.** The limit was 1,200 words, one part after another. At low effort, that article in one piece listed 29 to 35 claims and missed 6 to 8 of the 35 that both `medium` runs had found. In two parts it listed 53 and missed none.
+- **Measured with `claude-haiku-5-5` through `claude_cli`:** that article took 28 seconds and 14,719 tokens in one run of the final setup. The eight labeled articles took 23% fewer output tokens, and 124 of 131 labeled statements were found, against 122 before. Claim types were right for 109 of 124, against 111 of 122.
+- **A long article can now list more claims,** so its evidence check can take more model calls. When the model does not overrun, two parts can cost slightly more than one piece did.
+- Stored claim lists are kept. Ask for the claims again to use the new settings. The prompt is unchanged.
+
 ## 2026-12-24 — `/inspect` opens with a short summary
 
 - **A result now starts with "At a glance":** the number of claims, articles read and independent sources, then one line each for where reports differ, what others add, what is still open, history, and gaps in the search. Each line links to its section.
