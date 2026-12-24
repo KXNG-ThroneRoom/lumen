@@ -17,7 +17,7 @@ from .coverage import IndependenceReport
 from .coverage.documents import CoverageError
 from .coverage.matrix import CoverageMatrix, build_coverage_matrix
 from .evidence import RECORD_KIND as EVIDENCE_RECORD_KIND
-from .evidence import EvidenceRun
+from .evidence import EvidenceRun, current_evidence_run
 from .ingest import TEXT_PROVENANCE_NOTICE
 from .screenshots import OCR_MODEL_DISAGREEMENT_WARNING, PROVENANCE_LABEL, SCREENSHOT_NOTICE, lookup_provenance
 from .scoring_v3 import RULE_VERSION_V3, ScoredClaim, score_real_claims
@@ -149,13 +149,6 @@ def _record(store: Store, kind: str, record_id: str, document_id: str, subject_f
     return body
 
 
-def _latest_evidence(store: Store, document_id: str, claims: ExtractionRun) -> EvidenceRun | None:
-    for body in reversed(store.list_records(EVIDENCE_RECORD_KIND, subject_id=document_id)):
-        if body["claims_run_id"] == claims.run_id:
-            return EvidenceRun.model_validate(body)
-    return None
-
-
 def _load_stages(
     store: Store,
     document_id: str,
@@ -174,7 +167,7 @@ def _load_stages(
             _record(store, EVIDENCE_RECORD_KIND, evidence_run_id, document_id, "subject_document_id")
         )
     else:
-        evidence = _latest_evidence(store, document_id, claims) if claims else None
+        evidence = current_evidence_run(store, document_id, claims.run_id) if claims else None
     if evidence is not None and (claims is None or evidence.claims_run_id != claims.run_id):
         raise BriefingError("stage_mismatch", "The evidence run was made for a different claim list.")
 
@@ -214,7 +207,10 @@ def _load_stages(
 def _unmentioned(document_id: str, stages: _Stages) -> UnmentionedDetails:
     if stages.unmentioned is not None:
         return stages.unmentioned.result
-    return not_compared("no_model" if has_other_reports(document_id, stages.coverage) else "no_other_reports")
+    if not has_other_reports(document_id, stages.coverage):
+        return not_compared("no_other_reports")
+    used_a_model = stages.evidence is not None and stages.evidence.method == "model_assisted"
+    return not_compared("not_stored" if used_a_model else "no_model")
 
 
 def _is_screenshot(document: StoredDocument) -> bool:

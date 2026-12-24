@@ -17,6 +17,7 @@ from app.challenges.store_ops import _is_rule_version
 from app.claims import extract_claims
 from app.coverage import analyze_coverage
 from app.coverage.matrix import require_neutral
+from app.evidence import check_evidence
 from app.evidence.claimreview import INDEX_ENV_VAR
 from app.ingest import ingest_text
 from app.llm import FakeLLM, LLMError
@@ -407,6 +408,62 @@ def test_reading_after_a_failed_retry_shows_the_failure_and_not_the_older_list(s
     assert [item.metadata["requested_model"] for item in failures] == ["model-b", "model-b"]
     assert len([call for call in comparison_calls(llm) if call.model == "model-a"]) == 1
     assert store.verify_ledger().valid
+
+
+def test_reading_after_replaying_an_older_model_matches_that_analysis(store, client):
+    subject = add(store, SUBJECT)
+    body = {"related_document_ids": [add(store, LOCAL), add(store, RIVAL)]}
+    address = f"/documents/{subject}/analyze"
+    plain = {"model-a": picking((CRACKS,)), "model-b": picking((OLD,))}
+    llm = FakeLLM(lambda call: plain[call.model]._responder(call), default_model="model-a")
+    main.app.dependency_overrides[main.get_llm] = lambda: llm
+
+    def analyze(**details) -> dict:
+        posted = client.post(address, json={**body, **details}).json()
+        assert client.get(f"/documents/{subject}/briefing").json() == posted
+        return posted
+
+    first, second = analyze(model="model-a"), analyze(model="model-b")
+    assert first["briefing_id"] != second["briefing_id"]
+    made = len(llm.calls)
+    assert analyze(model="model-a") == first
+    events = len(store.events())
+    assert analyze(model="model-a") == first and len(store.events()) == events
+    assert analyze(deterministic_only=True)["unmentioned_details"]["reason"] == "no_model"
+    assert analyze(model="model-b") == second
+    assert analyze(deterministic_only=True)["unmentioned_details"]["reason"] == "no_model"
+    assert len(llm.calls) == made and store.verify_ledger().valid
+
+
+@pytest.mark.parametrize("broken", ["prepare_comparison", "compare_with_other_reports"])
+def test_an_unexpected_error_is_recorded_and_keeps_the_briefing(store, monkeypatch, broken):
+    subject = add(store, SUBJECT)
+    related = [add(store, LOCAL), add(store, RIVAL)]
+
+    def fail(*_, **__):
+        raise RuntimeError("private detail")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(f"app.pipeline.{broken}", fail)
+        briefing = analyze_document(subject, store, picking((CRACKS,)), related_document_ids=related)
+
+    assert briefing.scored_claims and briefing.unmentioned_details.reason == "model_failed"
+    assert build_document_briefing(subject, store) == briefing
+    (event,) = [item for item in store.events() if item.operation == "other_reports_comparison_failed"]
+    assert event.metadata["code"] == "unexpected_error" and "private detail" not in event.model_dump_json()
+    again = analyze_document(subject, store, picking((CRACKS,)), related_document_ids=related)
+    assert again.unmentioned_details.status == "compared"
+
+
+def test_a_model_assisted_evidence_run_alone_is_not_described_as_using_no_model(store):
+    subject = add(store, SUBJECT)
+    extract_claims(SUBJECT, document_id=subject, llm=picking(), store=store)
+    related = [add(store, LOCAL), add(store, RIVAL)]
+    analyze_coverage(subject, related, store)
+    check_evidence(subject, related, store, llm=picking())
+    found = build_document_briefing(subject, store).unmentioned_details
+    assert (found.status, found.reason) == ("not_compared", "not_stored")
+    assert "none was used" not in found.summary
 
 
 @pytest.mark.parametrize(

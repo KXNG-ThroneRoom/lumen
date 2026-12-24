@@ -104,9 +104,9 @@ Related references:
 - **Reports that do not clearly share names or wording with the article are skipped,** even if you added them yourself.
 - **"Independent sources" can be too low or too high.** Nearly identical sentences count once, and sentences that share no new word are not counted together. Outlets that each report the same company or government statement count separately, as do outlets that rely on one unnamed origin.
 - **Long articles are shown to the model in part.** Above 20,000 characters it reads only the sentences closest to the other reports. Fixed rules still read all of it. The model is told its text is partial, and the section says so next to the details, but a detail stated only in the unseen part can still be listed. The same holds if sentences of the article are withheld because they read like instructions.
-- **Directions to a model are caught only in fixed English wordings.** One the rules do not know could sway which sentences are picked. In rare cases an ordinary sentence worded that way is left out.
+- **Directions to a model are caught only in fixed English wordings.** A direction in the middle of a sentence, or in words the rules do not know, could sway which sentences are picked. In rare cases an ordinary sentence worded that way is left out.
 - **The word rules are for English.** In other languages the list is less reliable.
-- **It needs a model.** With `deterministic_only`, or when the model fails, the briefing says the comparison was not made.
+- **It needs a model.** With `deterministic_only`, or when the step fails, the briefing says the comparison was not made.
 - **Accuracy is not measured.** It has been read by hand on a few live articles, which is too few for an error rate.
 
 ### History and context (`background` in the briefing)
