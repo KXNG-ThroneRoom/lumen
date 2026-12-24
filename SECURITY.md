@@ -50,7 +50,7 @@ Screenshots (`apps/api/app/screenshots/`):
 - text rules are built to run in linear time, so long runs of digits or spaces cannot stall a request;
 - if Pillow is installed, Lumen uses it for the fingerprint only. Lumen does not install it. Keep it updated, since image decoders are a common target;
 - if no words are supplied and Tesseract is installed, that program decodes the image and reads it. It is a separate process, started without a shell, with fixed arguments and only a few environment variables, so keys are not passed on. A request cannot choose the program or its options; the operator can, with `LUMEN_TESSERACT_PATH` and `LUMEN_OCR`;
-- Tesseract gets the image only after the checks above, as an unnamed temporary file on standard input. It is stopped after 20 seconds or 4 MB of output, and at most two readings run at once. It is not sandboxed and has no memory limit of its own, so keep it and its image libraries updated;
+- Tesseract gets the image only after the checks above, as an unnamed temporary file on standard input. It is stopped after 20 seconds or 4 MB of output, and at most two readings run at once, including the sorting of the words found. It is not sandboxed and has no memory limit of its own, so keep it and its image libraries updated;
 - text read from an image is untrusted, like any article. It passes the same instruction and quote checks;
 - no network or model calls are made. A supplied link, or an address visible in the image, is never opened;
 - the original image is stored unchanged and may hold location or device details. No API response returns the image or those details, except a software name;

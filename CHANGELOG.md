@@ -5,7 +5,7 @@ All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are
 ## 2026-12-24 — Lumen reads the words in a screenshot
 
 - **An image alone is enough.** Lumen reads its words with a local Tesseract program, at no charge and without sending the image anywhere, then runs the same analysis as for a link. Typing is optional.
-- **A machine reading is labeled as one.** The result names the engine and version, says that it can contain mistakes, and lists doubtful words, places where a word may be missing, and every line left out, such as status bars and menus.
+- **A machine reading is labeled as one.** The result names the engine and version, says that it can contain mistakes, and lists doubtful words, places where a word may be missing, and lines left out, such as status bars and menus. Each list has a maximum length.
 - **The headline and outlet in the image feed the search.** Both stay unverified. An address in the image is never opened.
 - **The words can be corrected on `/inspect`,** and the analysis reruns on the corrected version. Supplied words always win.
 - **Clear reasons when reading fails:** no words found, Tesseract missing, turned off, too slow or failed. The image is still stored.

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import pairwise
 from statistics import fmean, median
 
@@ -112,7 +113,7 @@ class Row:
     def bottom(self) -> int:
         return max(word.top + word.height for word in self.words)
 
-    @property
+    @cached_property
     def size(self) -> float:
         return median(word.height for word in self.words)
 

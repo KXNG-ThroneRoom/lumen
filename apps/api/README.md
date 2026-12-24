@@ -106,7 +106,7 @@ curl -X POST http://127.0.0.1:8000/ingest/screenshot \
 - `read_text` in the response is the full machine reading. Check it, then send the corrected words as `ocr_text` with the same image. Words you supply always win, and Lumen then does not read the image.
 - `text_reading` names the engine and version, and lists what was left out, doubtful words and places where a word may be missing.
 - This makes no network or model calls. For a large image, put the JSON in a file and send it with `-d @file.json`.
-- Send `vlm_post` as well to have the two readings compared. If they differ, the report warns you to inspect the original.
+- Send `ocr_text` and `vlm_post` together to have the two readings compared. If they differ, the report warns you to inspect the original. With `vlm_post` alone, its words are used, Lumen does not read the image, and nothing is compared.
 - The returned `document_id` works with every other document route.
 - Images over 10 MB or 40 million pixels, and files without pixel data, are refused.
 - PNG, JPEG and WebP headers are read without extra packages. If Pillow is installed, it is used only for the picture fingerprint.

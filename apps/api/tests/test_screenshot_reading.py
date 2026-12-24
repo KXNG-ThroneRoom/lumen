@@ -19,7 +19,7 @@ from app.coverage.discovery import build_query
 from app.llm import FakeLLM
 from app.pipeline import analyze_document
 from app.screenshots import ExtractedPostMetadata, OcrResult, default_ocr_extractor, ingest_screenshot
-from app.screenshots import ocr
+from app.screenshots import layout as layout_module, ocr
 from app.screenshots.layout import outlet_from_address, parse_words, read_layout
 from app.storage import Store
 
@@ -351,3 +351,29 @@ def test_no_reader_process_or_file_is_left_behind(fake_reader, tmp_path, monkeyp
     with pytest.raises(ProcessLookupError):
         os.kill(int(marker.read_text()), 0)
     assert not list(tmp_path.glob("lumen-ocr-*"))
+
+
+def test_a_very_long_line_is_measured_once(monkeypatch):
+    measured = []
+    original = layout_module.median
+
+    def counted(values):
+        found = list(values)
+        measured.append(len(found))
+        return original(found)
+
+    monkeypatch.setattr(layout_module, "median", counted)
+    assert read_layout(parse_words(line("word " * 3000, 1, 1, 100)), WIDTH, HEIGHT) is not None
+    assert sum(measured) < 10 * 3000
+
+
+def test_an_image_is_kept_when_no_temporary_file_can_be_made(client, fake_reader, monkeypatch):
+    fake_reader(reads(ARTICLE))
+
+    def full(**options):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ocr.tempfile, "TemporaryFile", full)
+    answer = send(client)
+    assert answer["provenance"]["text_reading"]["status"] == "failed"
+    assert answer["document"]["document_id"] and answer["document"]["text_sha256"] is None

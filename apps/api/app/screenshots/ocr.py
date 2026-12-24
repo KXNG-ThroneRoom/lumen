@@ -8,9 +8,11 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import lru_cache
 from threading import BoundedSemaphore, Event, Timer
+from typing import IO
 
 from .layout import parse_words, read_layout
 from .provenance import MAX_IMAGE_BYTES, ScreenshotError, inspect_image_bytes
@@ -92,11 +94,24 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
         process.kill()
 
 
-def _run(command: list[str], raw: bytes, timeout: float, limit: int) -> bytes:
-    expired = Event()
-    with tempfile.TemporaryFile(prefix="lumen-ocr-") as source:
+def _image_file(raw: bytes) -> IO[bytes]:
+    try:
+        source = tempfile.TemporaryFile(prefix="lumen-ocr-")
+    except OSError:
+        raise _ReadFailed("failed") from None
+    try:
         source.write(raw)
         source.seek(0)
+    except OSError:
+        with suppress(OSError):
+            source.close()
+        raise _ReadFailed("failed") from None
+    return source
+
+
+def _run(command: list[str], raw: bytes, timeout: float, limit: int) -> bytes:
+    expired = Event()
+    with _image_file(raw) as source:
         try:
             process = subprocess.Popen(
                 command, stdin=source, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=_environment(), start_new_session=True
@@ -160,13 +175,13 @@ def tesseract_extractor(path: str, timeout: float = READ_TIMEOUT_SECONDS) -> Cal
         try:
             image = inspect_image_bytes(raw, mime)
             table = _run([path, *_ARGUMENTS], raw, deadline - time.monotonic(), MAX_OUTPUT_BYTES)
+            layout = read_layout(parse_words(table.decode("utf-8", errors="replace")), image.width, image.height)
         except ScreenshotError:
             return OcrResult("failed", **details)
         except _ReadFailed as exc:
             return OcrResult(exc.status, **details)
         finally:
             _slots.release()
-        layout = read_layout(parse_words(table.decode("utf-8", errors="replace")), image.width, image.height)
         if layout is None:
             return OcrResult("no_text", **details)
         if len(layout.text) > MAX_BODY_CHARS:
