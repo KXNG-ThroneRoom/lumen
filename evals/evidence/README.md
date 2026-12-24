@@ -46,7 +46,7 @@ From the repo root, with the project venv active. Neither mode makes a model or 
 
 Output goes to `evals/evidence/results/<UTC timestamp>/` (git-ignored): `results.json` and `REPORT.md`.
 
-No real model has been scored on this step yet.
+No published run scores a real model on this step.
 
 ## Change record
 
@@ -63,9 +63,11 @@ A review then found faults the set did not cover, and 17 cases were added: repri
 
 A trial on seven real articles on 2026-12-24 then found that the fixed rules invent contradictions. Seven cases were added in two categories: `rule_overreach` (four cases modeled on the false readings, with invented names) and `real_contradiction` (three close relatives that must still be caught). They were labeled before they were run. The older rules, `lumen.evidence.v0.3`, get the four `rule_overreach` cases wrong and the three others right. The current rules get all seven right, but they were changed with these passages in view. Seventeen sentence pairs were also added, five of them the real passages. A review then found real contradictions that the new rules lost, in dates with "before" or "until" and in figures without a repeated noun. Those were fixed, with 41 more pairs covering both directions. A second review found that a figure given for another action could count as support, which the older rules also did when the noun was stated. That was fixed with 42 more pairs and a test of sentence patterns. No existing case or pair was relabeled. On all 50 cases, both modes get 48 right, with the same misses as before.
 
+Seven cases were added later that day, after a claim of "at least" a number was shown as contradicted by reports with a higher "at least" number: `both_can_hold` (four cases), `part_differs` (one) and two more under `real_contradiction`. They use invented events. They were labeled before they were run, but the rules had been written by then, so passing them does not show how the rules handle unseen text. Expected streams count only sources against the whole claim. All 57 cases pass the gates. `--deterministic` gets 54 stances right and misses `only-one-victim` besides the two paraphrases, because the rule for "only one" works only on a passage a model proposed. `--fake` gets 55 right. No existing case was relabeled.
+
 ## Add a case
 
-Add an entry to `gold/cases.json`: `id`, `category`, `claim`, `expected_stance`, `expected_supporting_streams`, `expected_contradicting_streams`, `documents` and `proposals`. Give each document at least one sentence unrelated to the claim. A proposal has `document`, `evidence_quote`, `stance`, `rationale`, and optionally `fabricated` or `expects_disagreement`. Add `swap` with two names to test that swapping them changes nothing. Other optional fields:
+Add an entry to `gold/cases.json`: `id`, `category`, `claim`, `expected_stance`, `expected_supporting_streams`, `expected_contradicting_streams`, `documents` and `proposals`. Give each document at least one sentence unrelated to the claim. A proposal has `document`, `evidence_quote`, `stance` (one of the four stances, or `other_count`), `rationale`, and optionally `fabricated` or `expects_disagreement`. Add `swap` with two names to test that swapping them changes nothing. Other optional fields:
 
 - `subject_text`, `subject_published_at`: the article's own text, for example to make the documents reprints of it.
 - `covered_documents`: which documents the coverage report includes. Leave it out for all, or use `[]` for no report.

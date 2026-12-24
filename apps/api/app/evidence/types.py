@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..llm.types import Effort, LLMCallRecord
 
-RULE_VERSION = "lumen.evidence.v0.5"
+RULE_VERSION = "lumen.evidence.v0.6"
 MAX_RATIONALE_CHARS = 280
 MAX_PROPOSED_QUOTE_CHARS = 300
 MAX_PRIOR_CHECK_CHARS = 300
@@ -16,6 +16,7 @@ MAX_EVIDENCE_DOCUMENTS = 30
 PRIOR_CHECK_DISCLAIMER = "Prior external examination shown as context only; not a Lumen verdict."
 
 CheckerMethod = Literal["model_assisted", "deterministic_rule", "dual_checked"]
+DifferenceKind = Literal["part", "unconfirmed", "other_count", "one_of_several"]
 RunMethod = Literal["model_assisted", "deterministic_rule"]
 RejectionReason = Literal[
     "quote_not_found",
@@ -41,6 +42,15 @@ EVIDENCE_LIMITATIONS: list[str] = [
     "When a claim joins two statements, such as with 'and' or 'because', fixed rules check whether a passage states one of them: "
     "the same names, figures, dates and key words. It is shown as support for that part and never counted as "
     "support for the claim. Parts from different passages are not added together.",
+    "A passage that differs on one of several figures in a claim is shown as differing on that part, and is not counted "
+    "against the whole claim. Fixed rules decide this from the figures.",
+    "Counts that can both be true, such as 'at least 12' and 'at least 20', are shown as another count, not as a contradiction. "
+    "So is a lower count of people killed or injured in a report published up to seven days before the article. The rules "
+    "cannot tell an outdated count from a mistaken one.",
+    "If only the model reads a passage as a contradiction, and the fixed rules find no differing figure or date, no denial and "
+    "no opposite action, it is shown as possibly against. It widens the band but does not lower the point, and cannot make a claim "
+    "contradicted or contested by itself. A real contradiction in other words can land there. Support that only the model reads "
+    "is still counted in full.",
     "Sentences longer than 60 words or 360 characters are never quoted or compared, and a model is shown only the closest "
     "few sentences per claim, or up to 16 when few are close.",
     "Streams are counted by the source-independence rules. A document that shares an origin with the article being checked "
@@ -77,6 +87,14 @@ class SourceProximity(str, Enum):
     UNKNOWN = "unknown"
 
 
+class OtherCount(_Strict):
+    direction: Literal["higher", "lower"]
+    figure: str
+    claim_figure: str
+    counted: Literal["killed", "injured"] | None = None
+    earlier_report: bool = False
+
+
 class EvidenceEdge(_Strict):
     edge_id: str
     claim_id: str
@@ -95,6 +113,9 @@ class EvidenceEdge(_Strict):
     rationale: str = Field(max_length=MAX_RATIONALE_CHARS)
     llm_call_id: str | None = None
     supported_part: str | None = None
+    difference: DifferenceKind | None = None
+    difference_note: str | None = None
+    other_counts: list[OtherCount] = Field(default_factory=list)
 
 
 class RejectedEvidenceEdge(_Strict):

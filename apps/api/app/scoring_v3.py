@@ -12,12 +12,13 @@ from .evidence.types import (
     EvidenceEdge,
     EvidenceRun,
     EvidenceStance,
+    OtherCount,
     PriorFactCheckMatch,
     SkippedPassage,
     SourceProximity,
 )
 
-RULE_VERSION_V3 = "lumen.rules.v0.4"
+RULE_VERSION_V3 = "lumen.rules.v0.5"
 
 BASE_POINT = 0.20
 BASE_HALF_WIDTH = 0.12
@@ -33,6 +34,11 @@ MAX_WIDENING_STREAMS = 8
 CONFLICT_CAP = 0.50
 CONFLICT_WIDENING = 0.08
 MAX_CONFLICT_WIDENING_STREAMS = 3
+PART_DIFFERENCE_CAP = 0.50
+PART_DIFFERENCE_WIDENING = 0.04
+UNCONFIRMED_CAP = 0.60
+UNCONFIRMED_WIDENING = 0.08
+MAX_UNCONFIRMED_WIDENING_STREAMS = 3
 ANONYMOUS_CAP = 0.45
 ANONYMOUS_WIDENING = 0.06
 MISSING_DENOMINATOR_CAP = 0.40
@@ -50,6 +56,7 @@ UNRESOLVED_THRESHOLD = 0.26
 
 MAX_RELATED_QUOTES = 5
 MAX_PARTIAL_QUOTES = 5
+MAX_COUNTS_NAMED = 3
 
 ATTACH_COVERAGE = "Attach related coverage or primary documents to check this claim."
 
@@ -67,8 +74,10 @@ ChipState = Literal["present", "absent", "flagged", "disagreed", "not_applicable
 ScoredStatus = Literal[
     "unchecked",
     "unknown",
+    "other_count",
     "partly_supported",
     "unresolved",
+    "partly_contradicted",
     "contradicted",
     "contested",
     "plausible",
@@ -145,11 +154,17 @@ class ScoredClaim(_Strict):
     disputed_supporting_streams: int = Field(default=0, ge=0)
     conflicting_independent_streams: int = Field(default=0, ge=0)
     partial_independent_streams: int = Field(default=0, ge=0)
+    unconfirmed_contradicting_streams: int = Field(default=0, ge=0)
+    partly_contradicting_streams: int = Field(default=0, ge=0)
+    other_count_streams: int = Field(default=0, ge=0)
+    other_count_note: str | None = None
     prior_checks: list[PriorFactCheckMatch]
     supporting_quotes: list[dict[str, Any]]
     contradicting_quotes: list[dict[str, Any]]
     conflicting_quotes: list[dict[str, Any]] = Field(default_factory=list)
     disputed_quotes: list[dict[str, Any]] = Field(default_factory=list)
+    partly_contradicting_quotes: list[dict[str, Any]] = Field(default_factory=list)
+    other_count_quotes: list[dict[str, Any]] = Field(default_factory=list)
     partial_quotes: list[dict[str, Any]] = Field(default_factory=list, max_length=MAX_PARTIAL_QUOTES)
     partial_quotes_total: int = Field(default=0, ge=0)
     related_quotes: list[dict[str, Any]] = Field(default_factory=list, max_length=MAX_RELATED_QUOTES)
@@ -172,6 +187,11 @@ class _Readings:
     second_stances: tuple[str, ...]
     opposing_stances: tuple[str, ...]
     disagreement: bool
+    unconfirmed: int = 0
+    partly_against: int = 0
+    other_counts: int = 0
+    other_count_note: str | None = None
+    rules_silent: int = 0
 
     @property
     def supporting(self) -> int:
@@ -226,6 +246,9 @@ def status_for(
     opposed_reading: bool = False,
     partial_streams: int = 0,
     disputed_contradictions: int = 0,
+    unconfirmed_contradictions: int = 0,
+    partly_contradicting: int = 0,
+    other_counts: int = 0,
 ) -> ScoredStatus:
     if conflicting_streams:
         return "contested"
@@ -233,14 +256,18 @@ def status_for(
         if supporting_streams:
             return "contested"
         return "contradicted" if contradicting_streams > disputed_contradictions else "unresolved"
+    if partly_contradicting:
+        return "partly_contradicted"
     if point >= STRONG_THRESHOLD and supporting_streams >= STRONG_MIN_STREAMS and not checkers_disagree:
         return "strongly_corroborated"
     if point >= PROBABLE_THRESHOLD:
         return "probable"
     if point >= PLAUSIBLE_THRESHOLD:
         return "plausible"
-    if point >= UNRESOLVED_THRESHOLD or opposed_reading:
+    if point >= UNRESOLVED_THRESHOLD or opposed_reading or unconfirmed_contradictions:
         return "unresolved"
+    if other_counts and not supporting_streams:
+        return "other_count"
     return "partly_supported" if partial_streams and not supporting_streams else "unknown"
 
 
@@ -267,11 +294,39 @@ def _states_a_part(edge: EvidenceEdge) -> bool:
     return edge.stance is EvidenceStance.INSUFFICIENT and edge.supported_part is not None and not edge.checkers_disagree
 
 
+def _gives_another_count(edge: EvidenceEdge) -> bool:
+    return edge.stance is EvidenceStance.INSUFFICIENT and edge.difference == "other_count"
+
+
+def _named_count(item: OtherCount) -> str:
+    return f"{item.figure} {item.counted}" if item.counted else item.figure
+
+
+def _other_count_note(edges: list[EvidenceEdge]) -> str | None:
+    sentences = []
+    for direction in ("higher", "lower"):
+        streams: dict[str, set[str]] = {}
+        for edge in edges:
+            for item in edge.other_counts:
+                if item.direction == direction:
+                    streams.setdefault(_named_count(item), set()).add(_stream_key(edge))
+        if streams:
+            ranked = sorted(streams, key=lambda name: (-len(streams[name]), name))[:MAX_COUNTS_NAMED]
+            single = len(set().union(*streams.values())) == 1
+            who = "Another report gives" if single else "Other reports give"
+            sentences.append(f"{who} a {direction} count: {', '.join(ranked)}.")
+    return " ".join(sentences) or None
+
+
 def _readings(summary: ClaimEvidenceSummary, own_stream: frozenset[str], own_cluster: str | None) -> _Readings:
     supporting = [edge for edge in summary.supporting_edges if not _in_own_stream(edge, own_stream, own_cluster)]
     context = [edge for edge in summary.context_edges if not _in_own_stream(edge, own_stream, own_cluster)]
     disputed = {_stream_key(edge) for edge in supporting if _opposing_stance(edge)}
     against = [edge for edge in summary.contradicting_edges if not _in_own_stream(edge, own_stream, own_cluster)]
+    firm = {_stream_key(edge) for edge in against if edge.difference is None}
+    unconfirmed = {_stream_key(edge) for edge in against} - firm
+    partly_against = {_stream_key(edge) for edge in context if edge.difference == "part"} - firm
+    counting = [edge for edge in context if edge.other_counts]
     other_side = (EvidenceStance.SUPPORTED, EvidenceStance.CONFLICTING)
     doubted = {_stream_key(edge) for edge in against if edge.checkers_disagree and edge.second_checker_stance in other_side}
     decided = [*supporting, *summary.contradicting_edges, *(edge for edge in context if edge.stance is EvidenceStance.CONFLICTING)]
@@ -286,7 +341,7 @@ def _readings(summary: ClaimEvidenceSummary, own_stream: frozenset[str], own_clu
     return _Readings(
         undisputed=undisputed_count,
         disputed=disputed_count,
-        contradicting=summary.contradicting_independent_streams,
+        contradicting=max(0, summary.contradicting_independent_streams - len(unconfirmed)),
         disputed_contradictions=len(doubted),
         conflicting=len({_stream_key(edge) for edge in context if edge.stance is EvidenceStance.CONFLICTING}),
         partial=len(partial),
@@ -296,6 +351,11 @@ def _readings(summary: ClaimEvidenceSummary, own_stream: frozenset[str], own_clu
         second_stances=tuple(sorted({stance for edge in supporting if (stance := _opposing_stance(edge))})),
         opposing_stances=tuple(sorted({stance for edge in (*supporting, *context) if (stance := _opposing_stance(edge))})),
         disagreement=any(edge.checkers_disagree for edge in (*supporting, *context)),
+        unconfirmed=len(unconfirmed),
+        partly_against=len(partly_against),
+        other_counts=len({_stream_key(edge) for edge in counting}),
+        other_count_note=_other_count_note(counting),
+        rules_silent=sum(edge.second_checker_stance is EvidenceStance.INSUFFICIENT for edge in (*supporting, *against)),
     )
 
 
@@ -373,7 +433,7 @@ def _stream_rule(tally: _Tally, readings: _Readings) -> None:
             "R3_INDEPENDENT_STREAMS", "independent_streams", "disagreed",
             f"{_streams(readings.disputed)} in support, but the checkers disagree", "no points while the reading is disputed",
         )
-    elif readings.contradicting or readings.conflicting:
+    elif readings.contradicting or readings.conflicting or readings.partly_against or readings.unconfirmed:
         tally.chip("R3_INDEPENDENT_STREAMS", "independent_streams", "absent", "No independent stream in support", "no points added")
     else:
         _no_stream(tally, readings)
@@ -391,6 +451,8 @@ def _no_stream(tally: _Tally, readings: _Readings) -> None:
         )
     elif readings.partial:
         tally.reasons.append("No single passage outside the article's own stream supports or contradicts all of it.")
+    elif readings.other_counts:
+        tally.reasons.append("No passage outside the article's own stream settles it, but some give another count.")
     elif readings.related:
         tally.reasons.append("Passages outside the article's own stream are about the same subject, but none of them settles it.")
     else:
@@ -425,7 +487,7 @@ def _contradiction_rule(tally: _Tally, readings: _Readings) -> None:
                 f"The second checker read a passage as {' and '.join(readings.opposing_stances)}; the first checker did not",
                 "counted under R3_CHECKER_DISAGREEMENT",
             )
-        elif readings.conflicting:
+        elif readings.conflicting or readings.partly_against or readings.unconfirmed:
             return
         elif readings.disagreement:
             tally.chip(
@@ -447,6 +509,50 @@ def _contradiction_rule(tally: _Tally, readings: _Readings) -> None:
     )
     tally.reasons.append(f"{_streams(contradicting)} against, which lowers the point and widens the band.")
     tally.cues.append("A primary record that settles which account is right, or a correction from either side.")
+
+
+def _part_difference_rule(tally: _Tally, readings: _Readings) -> None:
+    if not readings.partly_against:
+        return
+    widening = PART_DIFFERENCE_WIDENING * min(readings.partly_against, MAX_WIDENING_STREAMS)
+    tally.cap("R3_PART_DIFFERENCE", PART_DIFFERENCE_CAP)
+    tally.half_width += widening
+    streams = _streams(readings.partly_against)
+    tally.chip(
+        "R3_PART_DIFFERENCE", "contradiction", "flagged", f"{streams} with a different figure for part of it",
+        f"cap {PART_DIFFERENCE_CAP:.2f}, no other points taken; {_widened(widening)}",
+    )
+    tally.reasons.append(f"{streams} with a different figure for part of it. That is not counted against the whole claim.")
+    tally.cues.append("A primary record of the figure that differs, or a later count that both sides accept.")
+
+
+def _unconfirmed_rule(tally: _Tally, readings: _Readings) -> None:
+    if not readings.unconfirmed:
+        return
+    widening = UNCONFIRMED_WIDENING * min(readings.unconfirmed, MAX_UNCONFIRMED_WIDENING_STREAMS)
+    tally.cap("R3_UNCONFIRMED_CONTRADICTION", UNCONFIRMED_CAP)
+    tally.half_width += widening
+    streams = _streams(readings.unconfirmed)
+    tally.chip(
+        "R3_UNCONFIRMED_CONTRADICTION", "contradiction", "flagged", f"{streams} possibly against, read that way only by the model",
+        f"cap {UNCONFIRMED_CAP:.2f}, no other points taken; {_widened(widening)}",
+    )
+    tally.reasons.append(
+        f"{streams} possibly against: only the model read a passage there as contradicting it, and the fixed rules found no "
+        "differing figure or date, denial or opposite action. The band is wider, but the point is not lowered for it."
+    )
+    tally.cues.append("A person reading the possibly contradicting passage next to the claim.")
+
+
+def _other_count_rule(tally: _Tally, readings: _Readings) -> None:
+    if not readings.other_count_note:
+        return
+    tally.chip(
+        "R3_OTHER_COUNT", "contradiction", "flagged", readings.other_count_note.rstrip("."),
+        "no points and no cap; it can be true together with the claim",
+    )
+    tally.reasons.append(f"{readings.other_count_note} That does not contradict the claim, so it is not counted for or against.")
+    tally.cues.append("The latest official count.")
 
 
 def _conflict_rule(tally: _Tally, readings: _Readings) -> None:
@@ -495,7 +601,7 @@ def _denominator_rule(tally: _Tally, claim: ExtractedClaim) -> None:
     tally.cues.append("The baseline, total or time period behind the figure.")
 
 
-def _disagreement_rule(tally: _Tally, summary: ClaimEvidenceSummary) -> None:
+def _disagreement_rule(tally: _Tally, summary: ClaimEvidenceSummary, readings: _Readings) -> None:
     if summary.any_checker_disagreement:
         tally.cap("R3_CHECKER_DISAGREEMENT", DISAGREEMENT_CAP)
         tally.half_width += DISAGREEMENT_WIDENING
@@ -509,7 +615,11 @@ def _disagreement_rule(tally: _Tally, summary: ClaimEvidenceSummary) -> None:
         return
     edges = [*summary.supporting_edges, *summary.contradicting_edges, *summary.context_edges]
     if any(edge.second_checker_stance is not None for edge in edges):
-        tally.chip("R3_CHECKER_DISAGREEMENT", "checker_agreement", "present", "The two checkers gave no opposite readings")
+        label = "The two checkers gave no opposite readings"
+        if readings.rules_silent:
+            passages = f"{readings.rules_silent} passage{'' if readings.rules_silent == 1 else 's'}"
+            label = f"{label}, but on {passages} for or against, the fixed rules reached no reading of their own"
+        tally.chip("R3_CHECKER_DISAGREEMENT", "checker_agreement", "present", label)
     else:
         tally.chip("R3_CHECKER_DISAGREEMENT", "checker_agreement", "not_applicable", "No passage was read by two checkers")
 
@@ -523,10 +633,13 @@ def _score_with_evidence(
     _partial_rule(tally, readings)
     _contradiction_rule(tally, readings)
     _conflict_rule(tally, readings)
+    _part_difference_rule(tally, readings)
+    _unconfirmed_rule(tally, readings)
+    _other_count_rule(tally, readings)
     _anonymity_rule(tally, claim, readings.primary_support)
     _denominator_rule(tally, claim)
-    _disagreement_rule(tally, summary)
-    if not readings.supporting and not readings.contradicting and not readings.conflicting:
+    _disagreement_rule(tally, summary, readings)
+    if not (readings.supporting or readings.contradicting or readings.conflicting or readings.partly_against or readings.unconfirmed):
         tally.cap("R3_INSUFFICIENT_EVIDENCE", INSUFFICIENT_EVIDENCE_CAP)
     _attribution_chip(tally, claim)
     _verifiability_chip(tally, claim)
@@ -536,6 +649,7 @@ def _score_with_evidence(
     status = status_for(
         band.point, readings.supporting, readings.contradicting, summary.any_checker_disagreement, readings.conflicting,
         bool(readings.opposing_stances), readings.partial, readings.disputed_contradictions,
+        readings.unconfirmed, readings.partly_against, readings.other_counts,
     )
     return status, band, tally
 
@@ -607,6 +721,8 @@ def _quoted(edges: list[EvidenceEdge], own_stream: frozenset[str], own_cluster: 
             "checkers_disagree": edge.checkers_disagree,
             "disagreement_note": edge.disagreement_note,
             "supported_part": edge.supported_part,
+            "difference": edge.difference,
+            "difference_note": edge.difference_note,
         }
         for edge in edges
     ]
@@ -689,7 +805,15 @@ def score_real_claims(
         partial = _distinct_wording(
             _one_stream_each_first(stating_a_part, own_stream, own_cluster)
         )
-        settled_nothing = [edge for edge in unsettled if not edge.checkers_disagree and edge not in stating_a_part]
+        other_count = _distinct_wording(
+            _one_stream_each_first([edge for edge in unsettled if _gives_another_count(edge)], own_stream, own_cluster)
+        )
+        part_against = [edge for edge in (summary.context_edges if summary else []) if edge.difference == "part"]
+        settled_nothing = [
+            edge
+            for edge in unsettled
+            if not edge.checkers_disagree and edge not in stating_a_part and not _gives_another_count(edge)
+        ]
         quiet = _distinct_wording(_one_stream_each_first(settled_nothing, own_stream, own_cluster))
         scored.append(
             ScoredClaim(
@@ -714,11 +838,17 @@ def score_real_claims(
                 disputed_supporting_streams=readings.disputed if readings else 0,
                 conflicting_independent_streams=readings.conflicting if readings else 0,
                 partial_independent_streams=readings.partial if readings else 0,
+                unconfirmed_contradicting_streams=readings.unconfirmed if readings else 0,
+                partly_contradicting_streams=readings.partly_against if readings else 0,
+                other_count_streams=readings.other_counts if readings else 0,
+                other_count_note=readings.other_count_note if readings else None,
                 prior_checks=summary.prior_checks if summary else [],
                 supporting_quotes=_quoted(summary.supporting_edges, own_stream, own_cluster) if summary else [],
                 contradicting_quotes=_quoted(summary.contradicting_edges, own_stream, own_cluster) if summary else [],
                 conflicting_quotes=_quoted(conflicting_edges, own_stream, own_cluster),
                 disputed_quotes=_quoted(disputed, own_stream, own_cluster),
+                partly_contradicting_quotes=_quoted(part_against, own_stream, own_cluster),
+                other_count_quotes=_quoted(other_count, own_stream, own_cluster),
                 partial_quotes=_quoted(partial[:MAX_PARTIAL_QUOTES], own_stream, own_cluster),
                 partial_quotes_total=len(partial),
                 related_quotes=_quoted(quiet[:MAX_RELATED_QUOTES], own_stream, own_cluster),

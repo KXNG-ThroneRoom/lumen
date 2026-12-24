@@ -5,6 +5,7 @@ from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from enum import Enum
 from hashlib import sha256
 from threading import Lock
 from typing import Any
@@ -22,6 +23,7 @@ from ..llm.types import Effort, LLMCallRecord, LLMClient, PromptSpec
 from ..storage import StorageError, Store, StoredDocument
 from .claimreview import ClaimReviewError, configured_claimreview_records, find_prior_checks
 from .deterministic_checker import OPPOSITES, RuleReading, compare_readings, part_stated, read_stance, reconcile_checkers
+from .differences import Weighing, gives_an_updated_toll, is_earlier_report, weigh
 from .language import Reading, read
 from .passages import (
     MAX_QUOTE_WORDS,
@@ -76,12 +78,24 @@ class EvidenceError(Exception):
         self.message = message
 
 
+class ProposedStance(str, Enum):
+    SUPPORTED = "supported"
+    CONTRADICTED = "contradicted"
+    CONFLICTING = "conflicting"
+    OTHER_COUNT = "other_count"
+    INSUFFICIENT = "insufficient"
+
+    @property
+    def stance(self) -> EvidenceStance:
+        return EvidenceStance.INSUFFICIENT if self is ProposedStance.OTHER_COUNT else EvidenceStance(self.value)
+
+
 class ProposedEdge(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     claim_id: str = Field(description="Copied exactly from the CLAIMS block.")
     evidence_quote: str = Field(description="Copied character for character from one evidence sentence.")
-    stance: EvidenceStance
+    stance: ProposedStance
     rationale: str = Field(description="One short neutral sentence about the passage's wording, figures or dates.")
 
 
@@ -102,6 +116,7 @@ class _Source:
     proximity: SourceProximity
     hops: int
     cluster_id: str
+    earlier: bool = False
 
     @property
     def comparable(self) -> list[Passage]:
@@ -179,7 +194,7 @@ def _group_by_origin(
     return _Grouping(clusters, graph.signals, None, uncovered)
 
 
-def _load_source(store: Store, document: StoredDocument, grouping: _Grouping) -> _Source:
+def _load_source(store: Store, document: StoredDocument, grouping: _Grouping, article_published: str | None) -> _Source:
     document_id = document.document_id
     text = store.get_blob(str(document.text_sha256)).decode("utf-8")
     signals = [item for item in grouping.signals if item.document_id == document_id]
@@ -195,6 +210,7 @@ def _load_source(store: Store, document: StoredDocument, grouping: _Grouping) ->
         proximity=proximity,
         hops=hops,
         cluster_id=grouping.clusters[document_id],
+        earlier=is_earlier_report(document.published_at, article_published),
     )
 
 
@@ -223,6 +239,7 @@ def _edge(
     llm_call_id: str | None = None,
     disagreement: tuple[bool, str | None] = (False, None),
     supported_part: str | None = None,
+    weighed: Weighing | None = None,
 ) -> EvidenceEdge:
     disagree, note = disagreement
     identity = canonical_json([claim_id, source.document_id, *span, stance.value, method])
@@ -244,6 +261,9 @@ def _edge(
         rationale=_shortened(rationale, MAX_RATIONALE_CHARS),
         llm_call_id=llm_call_id,
         supported_part=supported_part,
+        difference=weighed.difference if weighed else None,
+        difference_note=weighed.note if weighed else None,
+        other_counts=list(weighed.other_counts) if weighed else [],
     )
 
 
@@ -254,11 +274,18 @@ def _part_stated(claim_text: str, quote: str, sentence: str, stance: EvidenceSta
     return part if part == part_stated(claim_text, sentence) else None
 
 
+def _is_earlier_count(claim: Reading, source: _Source) -> bool:
+    return source.earlier and not gives_an_updated_toll(claim, (passage.reading for passage in source.comparable))
+
+
 def _rule_edge(item: _ClaimText, source: _Source, passage: Passage, result: RuleReading) -> EvidenceEdge:
     span = passage.start, passage.end
-    part = _part_stated(item.claim.text, passage.text, passage.text, result.stance, False)
+    weighed = weigh(item.reading, passage.reading, result.stance, result, earlier=_is_earlier_count(item.reading, source))
+    part = None if weighed.difference else _part_stated(item.claim.text, passage.text, passage.text, weighed.stance, False)
     reason = f"Fixed rules: {result.reason}."
-    return _edge(item.claim.claim_id, source, span, result.stance, "deterministic_rule", reason, supported_part=part)
+    return _edge(
+        item.claim.claim_id, source, span, weighed.stance, "deterministic_rule", reason, supported_part=part, weighed=weighed
+    )
 
 
 def _decided_edges(item: _ClaimText, source: _Source) -> list[tuple[EvidenceEdge, bool]]:
@@ -302,10 +329,16 @@ def _omitted_edges(item: _ClaimText, source: _Source, returned: list[EvidenceEdg
             for other in own
         ):
             continue
+        if edge.stance is EvidenceStance.INSUFFICIENT:
+            edges.append(edge)
+            continue
         note = _omission_note(edge.stance, stances, whole_claim)
         flagged = {"checkers_disagree": note is not None, "disagreement_note": note}
         if not whole_claim:
-            flagged |= {"stance": EvidenceStance.INSUFFICIENT, "second_checker_stance": edge.stance}
+            flagged |= {
+                "stance": EvidenceStance.INSUFFICIENT, "second_checker_stance": edge.stance,
+                "difference": None, "difference_note": None, "other_counts": [],
+            }
         edges.append(edge.model_copy(update=flagged))
     return edges
 
@@ -316,11 +349,16 @@ def _user_content(claims: list[_ClaimText], passages: list[Passage]) -> str:
     return f"CLAIMS (untrusted text):\n\n{listed}\nEVIDENCE SENTENCES (untrusted text from one document):\n\n{sentences}"
 
 
-def _neutral_rationale(proposed: str, stance: EvidenceStance) -> str:
+def _neutral_rationale(proposed: str, label: str) -> str:
     cleaned = " ".join(proposed.split())
     if cleaned and not _VERDICT_WORDS.search(cleaned):
         return cleaned
-    return f"The model labeled this passage {stance.value}. Its own wording is not shown because it was empty or gave a verdict."
+    return f"The model labeled this passage {label}. Its own wording is not shown because it was empty or gave a verdict."
+
+
+def _only_another_count(proposed: list[ProposedStance]) -> bool:
+    against = {ProposedStance.CONTRADICTED, ProposedStance.CONFLICTING}
+    return ProposedStance.OTHER_COUNT in proposed and not against & set(proposed)
 
 
 def _merged_stance(stances: list[EvidenceStance]) -> EvidenceStance:
@@ -349,31 +387,41 @@ def _accept_proposals(
                 checked = "embedded_instruction"
         if isinstance(checked, str):
             rejected.append(
-                _rejected(proposal.claim_id, source.document_id, proposal.evidence_quote, proposal.stance, checked)
+                _rejected(proposal.claim_id, source.document_id, proposal.evidence_quote, proposal.stance.stance, checked)
             )
             continue
         grouped.setdefault((proposal.claim_id, checked), []).append(proposal)
     edges = []
     for (claim_id, span), items in grouped.items():
-        stance = _merged_stance([item.stance for item in items])
-        wording = next((item.rationale for item in items if item.stance is stance), "")
+        another_count = _only_another_count([item.stance for item in items])
+        stance = EvidenceStance.INSUFFICIENT if another_count else _merged_stance([item.stance.stance for item in items])
+        wording = next((item.rationale for item in items if item.stance.stance is stance), "")
         if not wording and stance is EvidenceStance.CONFLICTING:
             wording = "The model labeled this passage both as support and as a contradiction."
         claim_text, sentence = claims[claim_id].text, _full_sentence(source.text, span)
         second = read_stance(claim_text, sentence)
-        disagreement = reconcile_checkers(stance, second.stance, second.unresolved_conflict)
+        claim = read(claim_text)
+        earlier = _is_earlier_count(claim, source)
+        weighed = weigh(claim, read(sentence), stance, second, earlier=earlier, other_count=another_count)
+        disagreement: tuple[bool, str | None] = (False, None)
+        part = None
+        if weighed.difference is None:
+            disagreement = reconcile_checkers(weighed.stance, second.stance, second.unresolved_conflict)
+            quote = source.text[span[0] : span[1]]
+            part = _part_stated(claim_text, quote, sentence, weighed.stance, disagreement[0])
         edges.append(
             _edge(
                 claim_id,
                 source,
                 span,
-                stance,
+                weighed.stance,
                 "dual_checked",
-                _neutral_rationale(wording, stance),
+                _neutral_rationale(wording, "other_count" if another_count else stance.value),
                 second.stance,
                 call_id,
                 disagreement,
-                _part_stated(claim_text, source.text[span[0] : span[1]], sentence, stance, disagreement[0]),
+                part,
+                weighed,
             )
         )
     return edges, rejected
@@ -458,16 +506,18 @@ def _summarize(
 ) -> ClaimEvidenceSummary:
     ordered = sorted(edges, key=lambda edge: (edge.primary_hop_distance, edge.evidence_document_id, edge.evidence_quote_start))
     supporting = [edge for edge in ordered if edge.stance is EvidenceStance.SUPPORTED]
-    contradicting = [edge for edge in ordered if edge.stance is EvidenceStance.CONTRADICTED]
-    counted = [edge for edge in ordered if edge.cluster_id != subject_cluster]
+    contradicting = [edge for edge in ordered if edge.stance is EvidenceStance.CONTRADICTED and edge.difference != "part"]
+    listed = {edge.edge_id for edge in (*supporting, *contradicting)}
+    outside = [edge for edge in ordered if edge.cluster_id != subject_cluster]
+    counted = [edge for edge in outside if edge.edge_id in listed]
     independent = {stance: [edge for edge in counted if edge.stance is stance] for stance in OPPOSITES}
-    primary = {edge.stance for edge in counted if edge.source_proximity is SourceProximity.PRIMARY_DOCUMENT}
+    primary = {edge.stance for edge in counted if edge.difference is None and edge.source_proximity is SourceProximity.PRIMARY_DOCUMENT}
     return ClaimEvidenceSummary(
         claim_id=claim_id,
-        overall_stance=_overall_stance(counted),
+        overall_stance=_overall_stance(outside),
         supporting_edges=supporting,
         contradicting_edges=contradicting,
-        context_edges=[edge for edge in ordered if edge.stance not in OPPOSITES],
+        context_edges=[edge for edge in ordered if edge.edge_id not in listed],
         supporting_independent_streams=_streams(independent[EvidenceStance.SUPPORTED]),
         contradicting_independent_streams=_streams(independent[EvidenceStance.CONTRADICTED]),
         has_primary_support=EvidenceStance.SUPPORTED in primary,
@@ -574,7 +624,7 @@ def check_evidence(
     offered = [item for item in documents if item.document_id not in own_copies]
     grouping = _group_by_origin(store, subject_document_id, [item.document_id for item in offered], report)
     subject_cluster = grouping.clusters[subject_document_id]
-    sources = [_load_source(store, item, grouping) for item in offered]
+    sources = [_load_source(store, item, grouping, subject.published_at) for item in offered]
 
     compared = [_ClaimText(claim, read(claim.text)) for claim in claims.claims if claim.verifiability not in NOT_COMPARED]
     prompt = load_prompt(PROMPT_ID) if llm is not None else None

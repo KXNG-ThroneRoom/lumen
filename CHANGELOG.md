@@ -17,6 +17,18 @@ Found by using Lumen on three real articles and one screenshot. Grouping rules a
 - **A citation can now move an article.** More AFP and AP stories are recognized, so an article that quotes one of them joins its source, as the rules already said.
 - **Checked on the same four inputs,** which were in view while the rules were written, and on five new articles, searched by headline only. Of those, a court ruling found ten more reports and a spacewalk two. A vet costs story found one copy, and an obituary and a short radio page found nothing. That is too few to give an error rate.
 
+## 2026-12-24 — Counts that can both be true are not contradictions
+
+Found on a real article whose first claim, "at least" one number killed, was shown as "Contradicted by sources" because other reports said "at least" a higher number. Rules are now `lumen.evidence.v0.6`, `lumen.rules.v0.5` and `lumen.matrix.v0.3`, and the prompt `evidence_stance` is version 3, so stored evidence is made again on the next analysis.
+
+- **Another count is shown as another count.** The claim row says, for example, "other reports give a higher count: at least 20 killed", and the status is "Other counts reported" if nothing else speaks to the claim. The same goes for a lower toll in a report published up to seven days before the article. New status `other_count`.
+- **One differing figure of several is not held against the whole claim.** The claim shows "Reports differ on part", with both figures. The point is capped at 0.50 and the band widens 0.04 per source. New status `partly_contradicted`. Two figures that rule each other out, such as "more than 60" and "about 15", still contradict a claim that gives only that figure.
+- **Telling of one person does not deny a second.** Such a passage is listed as related.
+- **A contradiction that only the model read counts for less.** If the fixed rules find no differing figure or date, no denial and no opposite action, the source is shown as "possibly against". It caps the point at 0.60 and widens the band 0.08 per source, up to three, but takes no points and cannot make a claim "Contradicted" or "Contested". Before, it counted in full, and the page said the two checkers gave no opposite readings. That line now also says on how many passages the fixed rules reached no reading.
+- **Higher tolls no longer count as support.** The fixed rules read "at least 20 killed" as support for "at least 12 killed".
+- **Checked on the four stored test inputs with `claude-haiku-5-5`:** no claim lost a real contradiction, and time and cost stayed the same. The rules were written with these inputs in view.
+- **Not fixed:** a real contradiction in other words is shown only as possible, and support that only the model read still counts in full.
+
 ## 2026-12-24 — History that bears on the story, and a shorter top of the page
 
 Found by reading three new articles. Rules are now `lumen.background.v0.4` and the prompt `background_topics` is version 3, so stored background is looked up again on the next analysis. No score, status or band changed.

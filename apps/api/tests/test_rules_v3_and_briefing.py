@@ -23,6 +23,7 @@ from app.coverage import analyze_coverage
 from app.coverage.matrix import MIXED_STREAM, CoverageSignal, build_coverage_matrix, require_neutral
 from app.evidence import ClaimEvidenceSummary, EvidenceEdge, EvidenceRun, EvidenceStance, SourceProximity, check_evidence
 from app.evidence.claimreview import INDEX_ENV_VAR
+from app.evidence.types import OtherCount
 from app.fetch import clear_robots_cache
 from app.ingest import ingest_text
 from app.llm import FakeLLM, LLMError
@@ -491,7 +492,7 @@ def test_analyze_and_briefing_routes_end_to_end(store, client):
     made = len(llm.calls)
     assert made > 1
     assert body["schema_version"] == "lumen.briefing.v1"
-    assert body["rule_version"] == RULE_VERSION_V3 == "lumen.rules.v0.4"
+    assert body["rule_version"] == RULE_VERSION_V3 == "lumen.rules.v0.5"
     assert body["model_assisted"] is True and "fake-model" in " ".join(body["model_disclosures"])
     assert body["ledger_verified"] is True
     assert body["limitations"] and not any("No claim has been checked" in item for item in body["limitations"])
@@ -914,14 +915,14 @@ def test_conflicting_evidence_reaches_the_briefing_and_the_grid(store):
     assert (cells[(related[0],)].state, cells[(related[0],)].conflicting_passages) == ("mentioned", 1)
 
 
-def grid(store: Store, texts: list[str], found: dict[int, list[EvidenceStance]]):
+def grid(store: Store, texts: list[str], found: dict[int, list[EvidenceStance]], difference: str | None = None):
     subject = add(store, SUBJECT)
     run = extract(store, subject, CLOSED)
     related = [add(store, text) for text in texts]
     report = analyze_coverage(subject, related, store)
     base = check_evidence(subject, related, store)
     made = [
-        edge.model_copy(update={"evidence_document_id": related[number]})
+        edge.model_copy(update={"evidence_document_id": related[number], "difference": difference})
         for number, stances in found.items()
         for stance in stances
         for edge in edges(stance, 1)
@@ -949,6 +950,13 @@ def test_insufficient_passages_alone_stay_not_mentioned(store):
     cells, signals = grid(store, UNRELATED, {0: [EvidenceStance.INSUFFICIENT], 1: [EvidenceStance.INSUFFICIENT]})
     assert [cell.state for cell in cells] == ["not_mentioned", "not_mentioned"]
     assert signals == [("omission", "Mentioned in this account; not present in 2 of 2 other independent streams.")]
+
+
+@pytest.mark.parametrize("difference", ["part", "unconfirmed"])
+def test_part_and_unconfirmed_contradictions_count_as_mentions_not_divergence(store, difference):
+    cells, signals = grid(store, UNRELATED, {0: [EvidenceStance.CONTRADICTED], 1: [EvidenceStance.CONTRADICTED]}, difference)
+    assert [(cell.state, cell.contradicting_passages) for cell in cells] == [("mentioned", 0), ("mentioned", 0)]
+    assert signals == []
 
 
 BOTH = [EvidenceStance.SUPPORTED, EvidenceStance.CONTRADICTED]
@@ -1126,14 +1134,61 @@ def test_a_contradiction_the_checkers_read_in_opposite_ways_picks_no_side(second
     assert scored_with(doubted[0], edges(EvidenceStance.CONTRADICTED, 2, dual=True)[1]).status == "contradicted"
 
 
+def differing(kind: str, count: int = 1, stance: EvidenceStance = EvidenceStance.CONTRADICTED) -> list[EvidenceEdge]:
+    return [
+        edge.model_copy(update={"difference": kind, "edge_id": f"edge-{kind}-{number}", "cluster_id": f"{kind}-{number}"})
+        for number, edge in enumerate(edges(stance, count, dual=True))
+    ]
+
+
+def with_context(run: EvidenceRun, *context: EvidenceEdge) -> EvidenceRun:
+    summary = run.claim_summaries[0]
+    return run.model_copy(update={"claim_summaries": [summary.model_copy(update={"context_edges": [*summary.context_edges, *context]})]})
+
+
+def test_a_part_difference_caps_and_widens_but_takes_no_points():
+    supported = edges(EvidenceStance.SUPPORTED, 3)
+    plain = score_real_claims(extraction_of(claim_of()), run_with(*supported), None)[0]
+    scored = score_real_claims(extraction_of(claim_of()), with_context(run_with(*supported), *differing("part", 2)), None)[0]
+    assert (plain.status, scored.status) == ("plausible", "partly_contradicted")
+    assert scored.confidence_band.point == 0.50 and scored.confidence_band.width == pytest.approx(plain.confidence_band.width + 0.16)
+    assert "different figure for part of it" in unresolved_questions([scored])[0]
+    firm = score_real_claims(extraction_of(claim_of()), with_context(run_with(*edges(EvidenceStance.CONTRADICTED, 1)), *differing("part")), None)[0]
+    assert firm.status == "contradicted"
+
+
+def test_unconfirmed_contradictions_cap_and_widen_without_lowering_the_point():
+    for supporting, primary, status, point in ((0, False, "unresolved", 0.20), (1, False, "unresolved", 0.38), (3, True, "plausible", 0.60)):
+        scored = scored_with(*edges(EvidenceStance.SUPPORTED, supporting), *differing("unconfirmed"), primary=primary)
+        assert (scored.status, scored.confidence_band.point) == (status, point)
+        assert NO_CONTRADICTION not in wording(scored) and NOTHING_FOUND not in wording(scored)
+        assert any("possibly against" in question for question in unresolved_questions([scored]))
+    both = scored_with(*edges(EvidenceStance.CONTRADICTED, 1), *differing("unconfirmed"))
+    assert (both.status, both.contradicting_independent_streams, both.unconfirmed_contradicting_streams) == ("contradicted", 2, 1)
+
+
+def test_passages_the_fixed_rules_could_not_read_are_named_beside_the_agreement():
+    silent = [edge.model_copy(update={"second_checker_stance": EvidenceStance.INSUFFICIENT}) for edge in edges(EvidenceStance.SUPPORTED, 2, dual=True)]
+    assert "on 2 passages for or against, the fixed rules reached no reading" in chip(scored_with(*silent), "R3_CHECKER_DISAGREEMENT").label
+    agreed = scored_with(*edges(EvidenceStance.SUPPORTED, 2, dual=True))
+    assert chip(agreed, "R3_CHECKER_DISAGREEMENT").label == "The two checkers gave no opposite readings"
+
+
 def test_every_open_claim_has_a_question():
-    still_open = {"unchecked", "unknown", "partly_supported", "unresolved", "contradicted", "contested"}
+    still_open = {"unchecked", "unknown", "other_count", "partly_supported", "unresolved", "partly_contradicted", "contradicted", "contested"}
     seen = set()
     for claim, evidence in every_combination():
         scored = score(claim, **evidence)
         seen.add(scored.status)
         assert scored.status not in still_open or unresolved_questions([scored]), evidence
-    assert {"unknown", "unresolved", "contradicted", "contested"} <= seen
+    counted = edges(EvidenceStance.INSUFFICIENT, 1, dual=True)[0]
+    other = OtherCount(direction="higher", figure="at least 9", claim_figure="at least 4", counted="killed")
+    another = counted.model_copy(update={"difference": "other_count", "other_counts": [other]})
+    for context in (differing("part"), [another]):
+        scored = score_real_claims(extraction_of(claim_of()), with_context(run_with(), *context), None)[0]
+        seen.add(scored.status)
+        assert len(unresolved_questions([scored])) == 1
+    assert {"unknown", "unresolved", "contradicted", "contested", "partly_contradicted", "other_count"} <= seen
 
 
 def test_checker_disagreement_on_a_future_claim_is_disclosed_without_a_band():
@@ -1228,7 +1283,7 @@ def test_evidence_recorded_under_older_rules_is_kept_but_not_replayed(store, mon
 
     assert len(llm.calls) == 1
     runs = [EvidenceRun.model_validate(item) for item in store.list_records("evidence_run", subject_id=subject)]
-    assert [item.rule_version for item in runs] == ["lumen.evidence.v0.2", "lumen.evidence.v0.5"]
+    assert [item.rule_version for item in runs] == ["lumen.evidence.v0.2", "lumen.evidence.v0.6"]
 
 
 def test_a_lettered_name_before_a_full_stop_counts_as_a_mention_in_the_grid(store):
@@ -1238,5 +1293,5 @@ def test_a_lettered_name_before_a_full_stop_counts_as_a_mention_in_the_grid(stor
 
     matrix = build_coverage_matrix(run, analyze_coverage(subject, [notice], store), None, store)
 
-    assert matrix.rule_version == "lumen.matrix.v0.2"
+    assert matrix.rule_version == "lumen.matrix.v0.3"
     assert [cell.state for cell in matrix.rows[0].cells] == ["mentioned", "mentioned"]

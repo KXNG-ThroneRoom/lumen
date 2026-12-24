@@ -297,13 +297,20 @@ def unresolved_questions(claims: list[ScoredClaim]) -> list[str]:
             continue
         flagged = {chip.dimension for chip in claim.evidence_state_vector if chip.state in ("flagged", "disagreed")}
         label = f"Claim {number}"
-        if claim.supporting_independent_streams and claim.contradicting_independent_streams:
+        confirmed_against = claim.contradicting_independent_streams - claim.unconfirmed_contradicting_streams
+        if claim.supporting_independent_streams and confirmed_against > 0:
             questions.append(f"{label}: independent sources point both ways. What explains the difference?")
         elif claim.status == "contested":
             questions.append(f"{label}: an independent source has a passage that points both ways. What does it say in full?")
         elif claim.status == "contradicted":
             none = "none supports all of it" if claim.partial_independent_streams else "none supports it"
             questions.append(f"{label}: independent sources contradict it and {none}. Is there a primary record?")
+        elif claim.status == "partly_contradicted":
+            questions.append(f"{label}: other reports give a different figure for part of it. Which figure is current, and who counted?")
+        elif claim.unconfirmed_contradicting_streams:
+            questions.append(f"{label}: the model read a passage as possibly against it. What does the passage say in context?")
+        elif claim.status == "other_count":
+            questions.append(f"{label}: other reports give another count, which can also be true. What is the latest count?")
         elif claim.status == "partly_supported":
             questions.append(f"{label}: other sources support only part of it. Does any source cover all of it?")
         elif claim.status == "unknown":
