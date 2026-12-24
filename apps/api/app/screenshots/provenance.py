@@ -152,6 +152,7 @@ def _parse_png(raw: bytes) -> _Found:
             if kind != b"IHDR" or length != 13:
                 raise _corrupt("the PNG header is missing")
             found.width, found.height = struct.unpack_from(">II", data)
+            _check_pixels(found.width, found.height)
             first = False
         elif kind == b"IHDR":
             raise _corrupt("the PNG header is repeated")
@@ -259,6 +260,7 @@ def _parse_webp(raw: bytes) -> _Found:
                 raise _corrupt("the WebP header is too short")
             found.width = int.from_bytes(data[4:7], "little") + 1
             found.height = int.from_bytes(data[7:10], "little") + 1
+            _check_pixels(found.width, found.height)
         elif kind in (b"VP8 ", b"VP8L"):
             size = _webp_frame_size(kind, data)
             _check_pixels(*size)
