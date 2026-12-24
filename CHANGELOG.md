@@ -21,6 +21,14 @@ A trial on seven real articles listed nine passages "Against" a claim. Seven wer
 - New briefing fields `disputed_quotes`, `related_quotes` and `related_quotes_total`. The `evidence_stance` prompt is version 2, with only the word limit changed. Scoring rules are unchanged. Stored runs under older rules are kept but not reused, so the next analysis of an article calls the model again.
 - **Same trial claims, run again:** nine passages "Against" became two, and none of the seven wrong ones remained. The model was called again, so some other readings also changed.
 
+## 2026-12-24 — Fixes found on real articles
+
+- **Linked words are no longer cut out of sentences on some sites.** A span marked with the class `link` was treated as page clutter, so "his tariffs have resulted in higher fertilizer" was read as "his tariffs have fertilizer". The words are now kept when the link sits inside a sentence and nothing about it says it is hidden.
+- **A fact is no longer marked as a forecast because its sentence goes on to one,** as in "The party does not have a majority and will need support".
+- **Some reported forecasts can be checked as what was said,** such as "Trump said both sides will avoid further escalation". It is still labeled a prediction. This needs a speaker with a name and a word for speaking such as "said", "announced" or "warned". Forecasts from groups ("officials", "lawmakers", "aides"), from stand-ins ("the Kremlin") or from a title alone ("the minister") stay not checkable.
+- **Numbers stay whole in search words.** "275,000" was searched as "275" and "000".
+- **A site's toolbar is no longer read as a screenshot's headline.**
+
 ## 2026-12-24 — History and context from Wikipedia
 
 - **The briefing gives background on up to four people, organisations, issues or deals in the article.** Each topic shows up to three sentences in Wikipedia's own words, with the page link, the date it was last edited and the license. A reader can open more of the introduction and, if the page has one, part of its history section.

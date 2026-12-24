@@ -13,7 +13,7 @@ from functools import partial
 from threading import RLock
 from xml.etree import ElementTree
 
-from .similarity import split_words
+from .similarity import join_digit_groups, split_words
 
 FEEDS_ENV_VAR = "LUMEN_NEWS_FEEDS"
 FEEDS_SERVICE = "Public news feeds"
@@ -122,7 +122,7 @@ def stem(word: str) -> str:
 
 
 def _words(text: str) -> frozenset[str]:
-    return frozenset(stem(word.value) for word in split_words(text))
+    return frozenset(stem(word.value) for word in split_words(join_digit_groups(text)))
 
 
 def feed_items(root: ElementTree.Element) -> tuple[FeedItem, ...]:
