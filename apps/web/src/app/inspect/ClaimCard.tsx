@@ -154,7 +154,7 @@ export function ClaimCard({
 
       {forecast && compared && quoteCount > 0 ? (
         <p className={styles.muted}>
-          This is a forecast, so no report can settle it. Software sorted the passages below, and they may not really agree
+          This is a forecast, so the articles compared cannot settle it. Software sorted the passages below, and they may not really agree
           or differ. Read them.
         </p>
       ) : null}
@@ -162,14 +162,14 @@ export function ClaimCard({
         <div className={styles.sides}>
           <Passages
             title={`${forecast ? 'Says the same' : 'For'}: ${countOf(claim.supporting_independent_streams, 'independent source', 'independent sources')}`}
-            tone={styles.toneGood}
+            tone={forecast ? styles.toneMiddle : styles.toneGood}
             quotes={claim.supporting_quotes}
             empty={`No ${forecast ? 'matching' : 'supporting'} passage was found in the articles compared.`}
             related={related}
           />
           <Passages
             title={`${forecast ? 'May differ' : 'Against'}: ${countOf(claim.contradicting_independent_streams, 'independent source', 'independent sources')}`}
-            tone={styles.toneBad}
+            tone={forecast ? styles.toneMiddle : styles.toneBad}
             quotes={claim.contradicting_quotes}
             empty={`No ${forecast ? 'differing' : 'contradicting'} passage was found in the articles compared.`}
             related={related}
