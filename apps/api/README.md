@@ -22,7 +22,7 @@ Real-article routes:
 - `GET /documents/{document_id}/evidence` — the most recently stored evidence run.
 - `POST /documents/{document_id}/framing` — lists persuasive wording and headline differences, labeled "analysis, not fact". Never affects scoring.
 - `GET /documents/{document_id}/framing` — the most recently stored framing run.
-- `POST /documents/{document_id}/analyze` — runs every stage and returns a briefing with a status and confidence band for each claim.
+- `POST /documents/{document_id}/analyze` — runs every stage and returns a briefing with a status and confidence band for each claim, and details other reports have that this article does not.
 - `GET /documents/{document_id}/briefing` — the briefing for the newest stored stages. No network or model calls.
 - `POST /challenges` — files a challenge to an output or rule, or a publisher's reply.
 - `GET /challenges` — lists challenges with their current status and every decision. Filter with `document_id` and `target_id`.
@@ -41,6 +41,7 @@ curl -X POST http://127.0.0.1:8000/documents/<document_id>/analyze \
 
 - This calls the selected model, which may cost money. Add `"deterministic_only": true` to use fixed rules alone; claims must already have been extracted.
 - Repeating the same request returns the same briefing without new model calls.
+- `unmentioned_details` lists sentences from other reports with something this article does not mention. It takes one extra model call, which runs beside the evidence check. In live runs with the default model it took 4 to 10 seconds and cost about $0.002 or less. Without a model, the briefing says the comparison was not made.
 - Without related articles, checkable claims stay `unchecked` with a wide band.
 - Bands and statuses come only from the rules in `app/scoring_v3.py`, listed in `docs/architecture/API_CONTRACT.md`.
 

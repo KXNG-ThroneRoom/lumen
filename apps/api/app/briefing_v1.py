@@ -20,6 +20,8 @@ from .ingest import TEXT_PROVENANCE_NOTICE
 from .screenshots import OCR_MODEL_DISAGREEMENT_WARNING, PROVENANCE_LABEL, SCREENSHOT_NOTICE, lookup_provenance
 from .scoring_v3 import RULE_VERSION_V3, ScoredClaim, score_real_claims
 from .storage import StorageError, Store, StoredDocument
+from .unmentioned import RECORD_KIND as UNMENTIONED_RECORD_KIND
+from .unmentioned import UnmentionedDetails, UnmentionedRun, has_other_reports, latest_run, not_compared
 
 SCHEMA_VERSION = "lumen.briefing.v1"
 RECORD_KIND = "briefing_v1"
@@ -95,6 +97,7 @@ class DocumentBriefing(_Strict):
     independence_summary: IndependenceSummary
     scored_claims: list[ScoredClaim]
     coverage_matrix: CoverageMatrix | None
+    unmentioned_details: UnmentionedDetails | None = None
     unresolved_questions: list[str]
     model_assisted: bool
     model_disclosures: list[str]
@@ -110,6 +113,7 @@ class _Stages:
     evidence: EvidenceRun | None
     coverage: IndependenceReport | None
     notes: list[str]
+    unmentioned: UnmentionedRun | None = None
 
     @property
     def compared(self) -> bool:
@@ -124,6 +128,7 @@ class _Stages:
         found = [(CLAIMS_RECORD_KIND, self.claims.run_id)] if self.claims else []
         found.extend([(COVERAGE_RECORD_KIND, self.coverage.report_id)] if self.coverage else [])
         found.extend([(EVIDENCE_RECORD_KIND, self.evidence.run_id)] if self.evidence else [])
+        found.extend([(UNMENTIONED_RECORD_KIND, self.unmentioned.run_id)] if self.unmentioned else [])
         return found
 
 
@@ -147,7 +152,12 @@ def _latest_evidence(store: Store, document_id: str, claims: ExtractionRun) -> E
 
 
 def _load_stages(
-    store: Store, document_id: str, claims_run_id: str | None, evidence_run_id: str | None, coverage_report_id: str | None
+    store: Store,
+    document_id: str,
+    claims_run_id: str | None,
+    evidence_run_id: str | None,
+    coverage_report_id: str | None,
+    unmentioned_run_id: str | None,
 ) -> _Stages:
     if claims_run_id is None:
         claims = latest_claims(store, document_id)
@@ -176,7 +186,22 @@ def _load_stages(
     if not compared and evidence is not None and coverage is not None and evidence.coverage_report_id != coverage.report_id:
         evidence = None
     outdated = evidence_run_id is None and compared and newest is not None and newest != chosen
-    return _Stages(claims, evidence, coverage, [NEWER_COVERAGE] if outdated else [])
+    unmentioned = None
+    if unmentioned_run_id is not None:
+        unmentioned = UnmentionedRun.model_validate(
+            _record(store, UNMENTIONED_RECORD_KIND, unmentioned_run_id, document_id, "subject_document_id")
+        )
+        if coverage is None or unmentioned.coverage_report_id != coverage.report_id:
+            raise BriefingError("stage_mismatch", "The comparison with other reports used a different independence report.")
+    elif evidence_run_id is None and coverage is not None and evidence is not None and evidence.method == "model_assisted":
+        unmentioned = latest_run(store, document_id, coverage.report_id)
+    return _Stages(claims, evidence, coverage, [NEWER_COVERAGE] if outdated else [], unmentioned)
+
+
+def _unmentioned(document_id: str, stages: _Stages) -> UnmentionedDetails:
+    if stages.unmentioned is not None:
+        return stages.unmentioned.result
+    return not_compared("no_model" if has_other_reports(document_id, stages.coverage) else "no_other_reports")
 
 
 def _is_screenshot(document: StoredDocument) -> bool:
@@ -277,6 +302,13 @@ def _model_disclosures(stages: _Stages) -> list[str]:
             )
         else:
             found.append("Evidence passages were compared by fixed rules only. No model was called for that step.")
+    if stages.unmentioned is not None and stages.unmentioned.result.model:
+        result = stages.unmentioned.result
+        found.append(
+            f"Model-assisted: which sentences from other reports state something this article does not was proposed by "
+            f"{result.model} (prompt {result.prompt_id}, version {result.prompt_version}). It returned sentence numbers only. "
+            "Fixed rules chose the sentences offered and the order shown."
+        )
     found.append(f"Confidence bands and statuses were set by fixed rules ({RULE_VERSION_V3}), never by a model.")
     return found
 
@@ -333,12 +365,13 @@ def build_document_briefing(
     claims_run_id: str | None = None,
     evidence_run_id: str | None = None,
     coverage_report_id: str | None = None,
+    unmentioned_run_id: str | None = None,
     persist: bool = False,
 ) -> DocumentBriefing:
     document = store.get_document(document_id)
     if document is None:
         raise BriefingError("not_found", "No such document.")
-    stages = _load_stages(store, document_id, claims_run_id, evidence_run_id, coverage_report_id)
+    stages = _load_stages(store, document_id, claims_run_id, evidence_run_id, coverage_report_id, unmentioned_run_id)
     scored = score_real_claims(stages.claims, stages.evidence, stages.coverage) if stages.claims else []
     matrix, problems = _coverage_grid(store, stages)
     briefing = DocumentBriefing(
@@ -348,6 +381,7 @@ def build_document_briefing(
         independence_summary=_independence(stages),
         scored_claims=scored,
         coverage_matrix=matrix,
+        unmentioned_details=_unmentioned(document_id, stages),
         unresolved_questions=unresolved_questions(scored),
         model_assisted="model_assisted" in {run.method for run in (stages.claims, stages.evidence) if run is not None},
         model_disclosures=_model_disclosures(stages),

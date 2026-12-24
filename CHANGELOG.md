@@ -2,6 +2,17 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-24 — Details other reports have and this article does not
+
+- **The briefing lists details found in other reports but not in the inspected article.** Each one shows the exact sentence, the outlet, its link and how many independent sources have it. A detail from one source is labeled "From one source only."
+- **Fixed rules pick up to 36 sentences, then one model call returns sentence numbers only.** The model writes nothing a reader sees. Rules drop what the article already states, split sentences that do not state the same detail, and put details from more sources first, then wire reports.
+- **At most six details are listed.** `/inspect` shows two and opens for the rest.
+- **It says nothing about why a detail is missing,** and it changes no claim's status or band.
+- **Without a model it is not guessed.** The page says the comparison was not made. If the model fails, the rest of the briefing still appears and the next analysis tries again.
+- **Cost and time:** in live runs with the default model the call took 4 to 10 seconds and cost about $0.002 or less. It runs beside the evidence check, which took longer.
+- New field `unmentioned_details`, record kind `unmentioned_details`, rules `lumen.unmentioned.v0.1`, and ledger events `other_reports_compared` and `other_reports_comparison_failed`.
+- **Known gaps:** a paraphrase can be missed, and accuracy has only been checked by hand on a few articles.
+
 ## 2026-12-24 — Related coverage without a search server
 
 - **Public news feeds are searched by default.** Lumen reads the RSS feeds of 45 publisher sections, matches headlines and summaries on your machine, and needs no key and no install. No search words are sent to those publishers.

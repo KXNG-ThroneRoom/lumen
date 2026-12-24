@@ -28,6 +28,7 @@ Evidence comparison (`apps/api/app/evidence/`):
 - reads only documents already stored and makes no fetches or searches;
 - unless `deterministic_only` is set, sends the claims and the closest sentences from each evidence document to the same model provider;
 - treats evidence text and model output as untrusted. Code rejects any quote that is not in the document, and a model cannot set a status, a confidence or an overall stance;
+- treats sentences from other reports the same way when it lists details an article does not mention. Sentences that read like instructions to a model are withheld, the model returns only sentence numbers, and code drops any number it did not offer. Hidden wording the fixed rules do not know could still sway which sentences are picked, but every sentence shown is an exact quote with its source;
 - reads one optional local file, named by the operator in `LUMEN_CLAIMREVIEW_INDEX`. A request cannot choose it.
 
 Coverage search (`apps/api/app/coverage/`):

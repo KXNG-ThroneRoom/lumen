@@ -652,7 +652,7 @@ Returns `analysis_label` (`"analysis, not fact"`), `latest`, `run_count` and `li
 
 ### POST /documents/{document_id}/analyze
 
-Runs the stages in order and returns a `DocumentBriefing`: claims, coverage, evidence, scoring under `lumen.rules.v0.3`, then the briefing. The body is optional.
+Runs the stages in order and returns a `DocumentBriefing`: claims, coverage, evidence, a comparison with details in other reports, scoring under `lumen.rules.v0.3`, then the briefing. The body is optional.
 
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -667,6 +667,7 @@ Runs the stages in order and returns a `DocumentBriefing`: claims, coverage, evi
 | Claims | The latest stored claim list is reused, whatever model made it. If there is none, a model extracts one. To get a new list, call the claims route first. |
 | Coverage | Runs only if related documents, links or `discover` are given. Otherwise the latest stored report is used, if there is one. |
 | Evidence | Compares the claims with every other document in that report. With no other documents, no model is called. |
+| Details in other reports | Runs beside the evidence stage if the report has another independent stream. Makes at most one model call, at `low` effort unless `effort` is given. A failure here does not fail the analysis. Described under "Unmentioned details". |
 | Scoring and briefing | Fixed rules over the records above. No network and no model. |
 
 **Replay.** Repeating an analysis with the same inputs returns the same stored briefing, makes no new model call and adds no analysis event to the ledger. `related_urls` and `discover` do contact the network again, so their inputs can change. If a matching earlier claim has since been stored, or the local fact-check index has changed, the evidence record is rebuilt from the recorded model calls.
@@ -692,6 +693,7 @@ It uses the newest claim list, the newest evidence run made for that list, and t
 | `independence_summary` | `report_id`, `total_articles`, `independent_evidence_streams`, `warnings`. The stream total is null when no stored report covers every evidence document. |
 | `scored_claims[]` | Described below. There is no article-level status or score. |
 | `coverage_matrix` | Described below. Null when there is nothing to compare, no covering report, or a stored text that cannot be read. |
+| `unmentioned_details` | Details in other reports that were not found in this article. Described below. Null only in briefings stored before this field existed. |
 | `unresolved_questions[]` | Built by code from contested, contradicted, unknown and unchecked claims, unnamed sources, missing comparison bases and checker disagreements. Claims are named by their position in `scored_claims`, starting at 1. |
 | `model_assisted`, `model_disclosures` | Which steps used a model, and which model and prompt. |
 | `rule_version` | `lumen.rules.v0.3`. |
@@ -699,6 +701,32 @@ It uses the newest claim list, the newest evidence run made for that list, and t
 | `ledger_verified` | Whether the whole ledger verified when this response was made. |
 
 `POST /documents/{document_id}/analyze` stores the briefing as a `briefing_v1` record with a `briefing_generated` ledger event that references every record it used. Reading a briefing stores nothing.
+
+**Unmentioned details (`lumen.unmentioned.v0.1`).** Sentences from other reports that state something this article does not. They never affect a claim's status or band.
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `compared` or `not_compared`. |
+| `reason` | Null when compared. Otherwise `no_model`, `model_failed`, `no_other_reports`, `unclear_event` (no other report clearly covers the same event) or `nothing_stood_out` (no sentence passed the fixed rules, so no model was asked). |
+| `summary` | A fixed sentence to show with the result. |
+| `details[]` | At most 6. Each has `detail_id`, `independent_sources`, `source_note` ("From one source only." or "Reported by N independent sources.") and `quotes[]`. |
+| `quotes[]` | At most 3, one per independent stream: `document_id`, `outlet`, `url` (null for pasted text), `published_at`, exact `quote` with `quote_start` and `quote_end`, `cluster_id` and `wire_services`. |
+| `details_not_listed` | Details found beyond the first 6. |
+| `reports_compared`, `sentences_compared` | Other reports read, and sentences the model was offered. |
+| `instruction_like_skipped` | Sentences withheld from the model because they read like instructions to one, in the other reports or in this article. |
+| `run_id`, `model`, `prompt_id`, `prompt_version`, `model_latency_ms`, `model_cost_usd` | The stored run and its model call. Null when there was none. The cost is an estimate, and null if unknown. |
+| `rule_version`, `limitations` | Shown with the details. |
+
+How it works:
+
+1. Streams that contain the article, and reports that do not clearly share its event, are left out.
+2. Fixed rules keep sentences that share a word with the article and add a name or figure it lacks, or have little wording in common with any one of its sentences. They drop sentences that the article already states, that repeat eight or more of its words in a row, that read like instructions to a model, that are quoted speech with no speaker, a report's opening sentence if at least 40% of its key words are in the article, and page furniture such as bylines. A calendar date or a dateline alone does not count as new. This happens before the model call, so the model cannot bring a dropped sentence back.
+3. Up to 36 sentences, at most 12 per stream, go to the model with up to 20,000 characters of the article. Wire reports take the first turn.
+4. The model returns groups of sentence numbers and nothing else. Unknown and repeated numbers are dropped and counted in the stored run and the ledger.
+5. Code splits a group unless its sentences share a new word and do not differ in figures or contradict each other. Nearly identical sentences count as one source.
+6. Details from more independent streams come first, then those from streams that credit a wire service.
+
+Each run is stored as an `unmentioned_details` record with an `other_reports_compared` ledger event. A matching run is reused without a new call. A model failure adds `other_reports_comparison_failed`, and the next analysis tries again. With `deterministic_only`, nothing is stored and `reason` is `no_model`, or `no_other_reports` if there is no other independent report. `GET /documents/{document_id}/briefing` shows the newest finished run for the coverage report in use, if the evidence run was model-assisted.
 
 **Scored claim.** Repeats the claim's text, quote, offsets, kind, verifiability and speaker, then adds:
 

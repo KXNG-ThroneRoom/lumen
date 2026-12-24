@@ -18,6 +18,7 @@ from ..evidence import RULE_VERSION as EVIDENCE_RULE_VERSION
 from ..rhetoric import RECORD_KIND as FRAMING_RECORD_KIND
 from ..rhetoric import RULE_VERSION as FRAMING_RULE_VERSION
 from ..scoring_v3 import RULE_VERSION_V3
+from ..unmentioned import RULE_VERSION as UNMENTIONED_RULE_VERSION
 from ..storage import StorageError, Store
 from .types import (
     ChallengeRecord,
@@ -42,6 +43,7 @@ KNOWN_RULE_VERSIONS = frozenset(
         INDEPENDENCE_RULE_VERSION,
         MATRIX_RULE_VERSION,
         FRAMING_RULE_VERSION,
+        UNMENTIONED_RULE_VERSION,
     }
 )
 _VERSIONED_RECORD_KINDS = (EVIDENCE_RECORD_KIND, COVERAGE_RECORD_KIND, FRAMING_RECORD_KIND, BRIEFING_RECORD_KIND)
