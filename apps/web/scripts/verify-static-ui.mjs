@@ -409,7 +409,7 @@ if (alwaysShown !== '2,3,5,6,7') {
 }
 const worded = [
   ['The mayor likes tulips.', 'checkable', 'unknown'],
-  ['Ferry fares will double next year.', 'not_checkable_future', 'not_checkable'],
+  ['Oslo harbour ferry fares will rise again.', 'not_checkable_future', 'not_checkable'],
   ['The mayor spoke at noon.', 'checkable', 'unknown'],
   ['Harbour ferry fares rose 12% in Oslo.', 'checkable', 'unknown'],
   ['The ferry company carried fewer riders.', 'checkable', 'unknown'],
@@ -454,11 +454,31 @@ const told = differences(
   5,
 );
 const differencesMismatch = summarizeMismatch(told, [
-  { claim: 'Harbour ferry fares rose 12% in Oslo.', passage: 'Fares rose 8%.', documentId: 'doc-c', bothWays: false, forecast: false },
-  { claim: 'The mayor spoke at noon.', passage: 'At noon, and also at one.', documentId: 'doc-b', bothWays: true, forecast: false },
+  { claim: 'Harbour ferry fares rose 12% in Oslo.', passage: 'Fares rose 8%.', documentId: 'doc-c', bothWays: false, sharedOrigin: false, forecast: false },
+  { claim: 'The mayor spoke at noon.', passage: 'At noon, and also at one.', documentId: 'doc-b', bothWays: true, sharedOrigin: false, forecast: false },
 ]);
 if (differencesMismatch) {
   throw new Error(`the summary does not say what differs: ${differencesMismatch}`);
+}
+
+const origins = differences(
+  [
+    sampleClaim('contested', {
+      text: 'Fares rose.',
+      contradicting_quotes: [{ quote: 'A copy says no.', document_id: 'doc-a', same_stream_as_article: true }],
+      conflicting_quotes: [{ quote: 'Another says both.', document_id: 'doc-b', same_stream_as_article: false }],
+    }),
+    sampleClaim('contested', {
+      text: 'Riders fell.',
+      contradicting_quotes: [{ quote: 'A copy says they rose.', document_id: 'doc-a', same_stream_as_article: true }],
+    }),
+  ],
+  '',
+  5,
+);
+const originsShown = origins.map((item) => `${item.documentId}:${item.bothWays}:${item.sharedOrigin}`).join(' ');
+if (originsShown !== 'doc-b:true:false doc-a:false:true') {
+  throw new Error(`a passage that shares the article's origin must be passed over or named: ${originsShown}`);
 }
 
 const openMismatch = summarizeMismatch(

@@ -82,7 +82,7 @@ export function byImportance(ordered: NumberedClaim[], headline: string): Number
     const stated = headlineWords(claim.text ?? '');
     const shared = wanted.filter((word) => stated.has(word)).length;
     const checkable = claim.status !== 'not_checkable' && !claim.verifiability?.startsWith('not_checkable');
-    return (wanted.length > 0 ? (2 * shared) / wanted.length : 0) + (checkable ? 1 : 0);
+    return (wanted.length > 0 ? shared / wanted.length : 0) + (checkable ? 2 : 0);
   };
   return [...ordered].sort((left, right) => weight(right) - weight(left) || left.number - right.number);
 }
@@ -105,6 +105,7 @@ export type Difference = {
   passage: string | null;
   documentId: string | null;
   bothWays: boolean;
+  sharedOrigin: boolean;
   forecast: boolean;
 };
 
@@ -113,13 +114,14 @@ export function differences(claims: ScoredClaim[], headline: string, limit: numb
   return byImportance(differing, headline)
     .slice(0, limit)
     .map(({ claim }) => {
-      const against = claim.contradicting_quotes[0];
-      const passage = against ?? claim.conflicting_quotes[0];
+      const found = [...claim.contradicting_quotes, ...claim.conflicting_quotes];
+      const passage = found.find((item) => !item.same_stream_as_article) ?? found[0];
       return {
         claim: shortened(claim.text),
         passage: passage ? shortened(passage.quote) : null,
         documentId: passage?.document_id ?? null,
-        bothWays: !against && Boolean(passage),
+        bothWays: passage ? claim.conflicting_quotes.includes(passage) : false,
+        sharedOrigin: Boolean(passage?.same_stream_as_article),
         forecast: isForecast(claim),
       };
     });

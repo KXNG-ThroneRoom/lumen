@@ -40,8 +40,9 @@ function differPoint(item: Difference, related: Record<string, StoredDocument>):
   const lead = `${item.forecast ? 'Forecast' : 'This article'}: \u201c${item.claim}\u201d`;
   if (!item.passage) return lead;
   const outlet = (item.documentId ? related[item.documentId]?.site_name : null) ?? 'Another report';
+  const origin = item.sharedOrigin ? ', which shares an origin with this article' : '';
   const how = item.bothWays ? ', in a passage that points both ways' : '';
-  return `${lead} ${outlet}${how}: \u201c${item.passage}\u201d`;
+  return `${lead} ${outlet}${origin}${how}: \u201c${item.passage}\u201d`;
 }
 
 function openPoints(briefing: DocumentBriefing, glance: Glance): string[] {

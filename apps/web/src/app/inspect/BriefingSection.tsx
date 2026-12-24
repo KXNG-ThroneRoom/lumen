@@ -73,7 +73,7 @@ export function BriefingSection({
           <p className={styles.muted}>
             {`${statusCounts(briefing)}. `}
             Claims are in the article&apos;s order.
-            {firstHidden >= 0 ? ' Those shown first are checkable and closest to the headline.' : ''}
+            {firstHidden >= 0 ? ' Shown first: claims that can be checked before others, then those closest to the headline.' : ''}
             {alwaysShown ? ' Those where reports differ, or may differ, always show.' : ''}{' '}
             “For” and “against” count independent sources.
           </p>

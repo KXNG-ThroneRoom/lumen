@@ -739,11 +739,14 @@ def _sentences_of(lines: list[str]) -> tuple[list[_Sentence], int]:
     joined = PARAGRAPH_SEPARATOR.join(line for line in lines if line.strip())
     instructions = instruction_spans(joined)
     kept, skipped = [], 0
+    paragraph, counted = 0, 0
     for start, end in sentence_spans(joined):
+        while (found := joined.find(PARAGRAPH_SEPARATOR, counted, start)) >= 0:
+            paragraph, counted = paragraph + 1, found + len(PARAGRAPH_SEPARATOR)
         if touches_instruction(instructions, start, end):
             skipped += 1
         else:
-            kept.append(_Sentence(joined.count(PARAGRAPH_SEPARATOR, 0, start), joined[start:end]))
+            kept.append(_Sentence(paragraph, joined[start:end]))
     return kept, skipped
 
 
@@ -854,7 +857,7 @@ def _bearing_passages(passages: list[_Passage], weights: dict[str, float], artic
     size = 0
     while left and len(chosen) < HISTORY_PASSAGES:
         left = [item for item in left if size + len(item.text) + 1 <= MAX_HISTORY_CHARS]
-        left = [item for item in left if all(item.block != other.block for other in chosen)]
+        left = [item for item in left if all(item.block != other.block and item.text != other.text for other in chosen)]
         if not left:
             break
         best = max(left, key=lambda item: (weight(item, covered) * _recency(item.year, article_year), -item.block, -item.at))
@@ -867,9 +870,8 @@ def _bearing_passages(passages: list[_Passage], weights: dict[str, float], artic
 def _headings(names: list[str]) -> str:
     kept: list[str] = []
     for name in dict.fromkeys(names):
-        if len("; ".join([*kept, name])) > MAX_TITLE_CHARS:
-            break
-        kept.append(name)
+        if len("; ".join([*kept, name])) <= MAX_TITLE_CHARS:
+            kept.append(name)
     return "; ".join(kept) or names[0][:MAX_TITLE_CHARS]
 
 
@@ -896,7 +898,7 @@ def _latest_of_history(blocks: list[_Block], sentences: list[_Sentence]) -> tupl
         told, _ = _paragraphs([item for item in within if item.paragraph == last], MAX_HISTORY_CHARS)
         return (heading[:MAX_TITLE_CHARS], told, True) if told else None
     told, _ = _paragraphs(within[first:], MAX_HISTORY_CHARS)
-    return heading[:MAX_TITLE_CHARS], told, first > 0
+    return (heading[:MAX_TITLE_CHARS], told, first > 0) if told else None
 
 
 def _history(text: str, page: _Page, article: _Article, shown: str) -> tuple[tuple[str, list[str], bool] | None, int]:
