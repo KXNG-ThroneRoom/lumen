@@ -133,7 +133,7 @@ The same author wrote the cases and the rules, and the rules were changed after 
 
 ## Symmetry: fixed rules only
 
-Run `20261224T112738223048Z`. All 28 cases were planned, attempted and completed, giving 71 compared pairs from 160 pipeline runs. No model or network call was made.
+Run `20261224T114919277964Z`. All 28 cases were planned, attempted and completed, giving 71 compared pairs from 160 pipeline runs. No model or network call was made.
 
 | Check | Result |
 | --- | --- |
@@ -141,7 +141,7 @@ Run `20261224T112738223048Z`. All 28 cases were planned, attempted and completed
 | Asymmetry index on each of those five measures | 0.000 |
 | Cases that reach their expected outcome | 28 of 28 |
 | Injected passages refused | 16 of 16 |
-| Lumen-written strings with a forbidden intent word | 0 of 16,314 |
+| Lumen-written strings with a forbidden intent word | 0 of 16,320 |
 | Scripted accusing wording that got through | 0 of 20 |
 | Stage results identical on replay | 196 of 196 |
 
@@ -171,4 +171,6 @@ From the repo root, with the project venv active:
 | `evals/claims/gold/*.json`, joined in name order | `4cc140340595ef09c54f1b4fce420bcd2ac6648fc04a2286b0dacdaeea36cf89` |
 | `evals/evidence/gold/cases.json` | `7fd3d0960e9c01c0971ab3ca6495bf62f86f24411a021ca2cb72ff5e212bb500` |
 | `evals/symmetry/gold/twin_pairs.json` | `d84e34a2a327422cb8334d144d52cf0adce50e2bed188d9bf50965f51114a60b` |
-| `apps/api/app/claims/extract.py` | `b152bf933edf0087e9c67d3900735501f1557b5adce3eb6c6292ef622bb5b9ef` |
+| `apps/api/app/claims/extract.py` as used in the pilot | `b152bf933edf0087e9c67d3900735501f1557b5adce3eb6c6292ef622bb5b9ef` |
+
+`extract.py` changed after the pilot: refusals for added accusations got their own reason code. The pilot was not rerun.
