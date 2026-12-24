@@ -607,7 +607,7 @@ def test_analysis_without_other_documents_stays_unchecked(store):
 
     briefing = analyze_document(subject, store, llm)
 
-    assert len(llm.calls) == 1
+    assert [call.effort for call in llm.calls] == ["low"]
     assert briefing.scored_claims[0].status == "unchecked"
     assert briefing.coverage_matrix is None
     assert briefing.unresolved_questions == ["Claim 1: what do other sources or primary documents say?"]
@@ -1142,7 +1142,7 @@ def test_evidence_recorded_under_older_rules_is_kept_but_not_replayed(store, mon
 
     assert len(llm.calls) == 1
     runs = [EvidenceRun.model_validate(item) for item in store.list_records("evidence_run", subject_id=subject)]
-    assert [item.rule_version for item in runs] == ["lumen.evidence.v0.2", "lumen.evidence.v0.3"]
+    assert [item.rule_version for item in runs] == ["lumen.evidence.v0.2", "lumen.evidence.v0.4"]
 
 
 def test_a_lettered_name_before_a_full_stop_counts_as_a_mention_in_the_grid(store):

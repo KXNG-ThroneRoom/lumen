@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
@@ -47,9 +48,12 @@ from .types import (
 )
 from .wording import adds_accusation
 
-CHUNK_WORDS = 1200
+DEFAULT_EFFORT: Effort = "low"
+CHUNK_WORDS = 600
+CHUNKS_AT_ONCE = 4
 MAX_QUOTE_WORDS = 50
 MAX_REJECTED_CHARS = 300
+_pool = ThreadPoolExecutor(CHUNKS_AT_ONCE, thread_name_prefix="lumen-claims")
 
 EXTRACTION_LIMITATIONS: list[str] = [
     "Claims were proposed by a language model and may miss claims the article makes or state some of them imperfectly.",
@@ -266,13 +270,15 @@ def _paragraphs(text: str) -> list[tuple[int, str]]:
 
 
 def _chunks(paragraphs: list[tuple[int, str]], limit: int = CHUNK_WORDS) -> list[list[tuple[int, str]]]:
-    """Group paragraphs into chunks of up to `limit` words, never splitting a paragraph."""
+    """Group paragraphs into chunks of similar size, up to `limit` words, never splitting a paragraph."""
+    total = sum(len(para.split()) for _, para in paragraphs)
+    target = total / max(1, -(-total // limit))
     chunks: list[list[tuple[int, str]]] = []
     current: list[tuple[int, str]] = []
     words = 0
     for number, para in paragraphs:
         n = len(para.split())
-        if current and words + n > limit:
+        if current and (words + n > limit or words + n / 2 > target):
             chunks.append(current)
             current, words = [], 0
         current.append((number, para))
@@ -472,7 +478,7 @@ def extract_claims(
     document_id: str,
     llm: LLMClient,
     model: str | None = None,
-    effort: Effort = "medium",
+    effort: Effort = DEFAULT_EFFORT,
     prompt: PromptSpec | None = None,
     store: Any | None = None,
     headline_only: bool = False,
@@ -497,19 +503,26 @@ def extract_claims(
 
     # 1. Model proposals, one call per chunk. Any LLMError propagates before anything is stored.
     first = paragraphs[0]
-    proposals: list[ProposedClaim] = []
-    records: list[LLMCallRecord] = []
-    for chunk in _chunks(paragraphs):
+
+    def propose(chunk: list[tuple[int, str]]) -> tuple[ClaimProposals, LLMCallRecord]:
         context = first if chunk[0][0] != first[0] else None
-        output, record = llm.structured(
+        return llm.structured(
             prompt=prompt,
             user_content=_user_content(chunk, context, headline_only),
             schema=ClaimProposals,
             model=model,
             effort=effort,
         )
-        proposals.extend(output.claims)
-        records.append(record)
+
+    running = [_pool.submit(propose, chunk) for chunk in _chunks(paragraphs)]
+    try:
+        answers = [item.result() for item in running]
+    finally:
+        for item in running:
+            item.cancel()
+        wait(running)
+    proposals = [claim for output, _ in answers for claim in output.claims]
+    records = [record for _, record in answers]
 
     # 2. Deterministic acceptance. Every field the model returns is checked or recomputed here.
     accepted: list[_Accepted] = []

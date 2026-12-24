@@ -1,10 +1,24 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 
 from ..claims.matching import tolerant_normalize
-from .language import POUND_MASS, POUND_WORD, AxisWord, DatePart, Quantity, Reading, is_past_form, read
+from .language import (
+    ACCUSATIONS,
+    ASSERTIONS,
+    POUND_MASS,
+    POUND_WORD,
+    AxisWord,
+    DatePart,
+    Quantity,
+    Reading,
+    Term,
+    is_past_form,
+    read,
+    stem,
+)
 from .types import EvidenceStance
 
 MIN_MATCHED_UNITS = 2
@@ -16,6 +30,9 @@ CONVERSION_TOLERANCE = 0.03
 DEGREE_TOLERANCE = 1.0
 EXTENTS = frozenset("tall wide long deep high thick".split())
 CALLED_FALSE = "one of the two calls the statement false"
+OPPOSITE_ACTION = "the passage describes the opposite action or direction"
+HALF_A_YEAR = 6
+MONTH_ORDER = "january february march april may june july august september october november december".split()
 OPPOSITES = frozenset({EvidenceStance.SUPPORTED, EvidenceStance.CONTRADICTED})
 
 
@@ -24,6 +41,8 @@ class RuleReading:
     stance: EvidenceStance
     reason: str
     unresolved_conflict: bool = False
+    whole_claim: bool = False
+    set_aside: bool = False
 
 
 @dataclass
@@ -32,6 +51,8 @@ class _Signals:
     unclear: list[str] = field(default_factory=list)
     differing_figure: str | None = None
     differing_date: str | None = None
+    figures_confirmed: bool = False
+    set_aside: bool = False
 
 
 def _insufficient(reason: str) -> RuleReading:
@@ -41,11 +62,14 @@ def _insufficient(reason: str) -> RuleReading:
 def _resolve_refusals(reading: Reading, other: Reading) -> tuple[Reading, dict[int, str]]:
     axes, negators, kinds = list(reading.axes), list(reading.negators), {}
     other_decides = bool(other.refusals) or any(item.axis == "approval" for item in other.axes)
+    known = reading.action_keys | other.action_keys
+    counted = {key for item in reading.quantities for key in reading.governing_actions(item, known)}
     for at in reading.refusals:
         followed = any(item.axis == "approval" and item.index > at for item in reading.axes)
-        if other_decides and not followed:
+        counts_things = stem(reading.pieces[at].raw) in counted
+        if other_decides and (counts_things or not followed):
             axes.append(AxisWord("approval", -1, at, reading.pieces[at].clause))
-        else:
+        elif not counts_things:
             negators.append(at)
             kinds[at] = "refusal"
     resolved = replace(reading, axes=sorted(axes, key=lambda item: item.index), negators=sorted(negators), refusals=[])
@@ -65,7 +89,10 @@ def _name_matches(name: tuple[str, ...], evidence: Reading) -> bool:
 
 def _same_arguments(claim: Reading, left: AxisWord | Quantity, evidence: Reading, right: AxisWord | Quantity) -> int:
     wanted = claim.arguments(left.index, left.clause)
-    shared = wanted & evidence.arguments(right.index, right.clause)
+    given = evidence.arguments(right.index, right.clause)
+    if isinstance(right, Quantity) and right.elided:
+        given |= right.nouns | evidence.arguments(-1, right.clause)
+    shared = wanted & given
     return len(shared) if wanted and len(shared) >= MIN_ARGUMENT_OVERLAP * len(wanted) else 0
 
 
@@ -165,7 +192,7 @@ def _compare_axes(claim: Reading, evidence: Reading, negated: tuple[set[int], se
         if any(item.sign != scored[0][1].sign and not _has_other_subject(claim, evidence, item) for item in elsewhere):
             verdicts.add("unclear")
         if verdicts == {"opposed"}:
-            signals.opposed.append("the passage describes the opposite action or direction")
+            signals.opposed.append(OPPOSITE_ACTION)
         elif verdicts != {"aligned"}:
             signals.unclear.append("the passage describes the action in more than one way")
     return matched, clauses
@@ -189,7 +216,31 @@ def _compare_actions(claim: Reading, evidence: Reading) -> tuple[bool, set[int]]
     return True, clauses
 
 
-def _compare_negation(claim: Reading, evidence: Reading, negated: tuple[set[int], set[int]], signals: _Signals) -> None:
+def _is_adverb(reading: Reading, term: Term) -> bool:
+    return not term.named and reading.pieces[term.index].lower.endswith("ly")
+
+
+def _someone_else_speaks(denial: Reading, account: Reading) -> bool:
+    for at, piece in enumerate(account.pieces):
+        if piece.lower in ASSERTIONS | ACCUSATIONS:
+            head = account.subject_head(at, piece.clause)
+            if head is not None and head.key not in denial.keys:
+                return True
+    return False
+
+
+def _negates_shared_wording(reading: Reading, reached: set[int], other: Reading) -> bool:
+    for at in reading.negators:
+        denied = (term for term in reading.terms if term.index > at and term.index in reached)
+        first = next((term for term in denied if not _is_adverb(reading, term)), None)
+        if first is not None and first.key in other.keys:
+            return True
+    return not any(term.index > at for at in reading.negators for term in reading.terms if term.index in reached)
+
+
+def _compare_negation(
+    claim: Reading, evidence: Reading, negated: tuple[set[int], set[int]], denies: tuple[bool, bool], signals: _Signals
+) -> None:
     def keys(reading: Reading, reached: set[int]) -> set[str]:
         plain = {term.key for term in reading.terms if term.index not in reached}
         return {term.key for term in reading.terms if term.index in reached} - plain
@@ -197,6 +248,15 @@ def _compare_negation(claim: Reading, evidence: Reading, negated: tuple[set[int]
     shared = claim.keys & evidence.keys
     in_claim, in_evidence = keys(claim, negated[0]) & shared, keys(evidence, negated[1]) & shared
     if bool(in_claim) != bool(in_evidence):
+        reading, reached, other = (claim, negated[0], evidence) if in_claim else (evidence, negated[1], claim)
+        if not _negates_shared_wording(reading, reached, other):
+            signals.set_aside = True
+            signals.unclear.append("what one of the two denies is not mentioned in the other")
+            return
+        if denies[0 if in_claim else 1] and _someone_else_speaks(reading, other):
+            signals.set_aside = True
+            signals.unclear.append("one of the two is a denial, and the other gives another speaker's account")
+            return
         signals.opposed.append("one of the two is negated and the other is not")
     elif in_claim and not in_claim & in_evidence:
         signals.unclear.append("the two are negated in different ways")
@@ -239,6 +299,11 @@ def _comparable(claim: Reading, wanted: Quantity, evidence: Reading, item: Quant
     return (len(roles) == 1 or roles == {"to", "level"}) and bool(_same_arguments(claim, wanted, evidence, item))
 
 
+def _counts_something_else(claim: Reading, wanted: Quantity, evidence: Reading, item: Quantity) -> bool:
+    known = claim.action_keys | evidence.action_keys
+    return claim.governing_actions(wanted, known) != evidence.governing_actions(item, known)
+
+
 def _figure_result(wanted: Quantity, item: Quantity) -> str:
     if wanted.unit.startswith("pair:"):
         return "same" if wanted.unit == item.unit else "different"
@@ -279,25 +344,73 @@ def _rounds_to(wanted: Quantity, item: Quantity) -> bool:
 
 
 def _compare_figures(claim: Reading, evidence: Reading, signals: _Signals) -> int:
-    compared = 0
+    compared, confirmed = 0, 0
     for wanted in claim.quantities:
-        results = {
-            _figure_result(left, right): right
-            for left, right in (_aligned(wanted, item) for item in evidence.quantities)
-            if _comparable(claim, left, evidence, right)
-        }
+        results: dict[str, Quantity] = {}
+        skipped = False
+        for left, right in (_aligned(wanted, item) for item in evidence.quantities):
+            if not _comparable(claim, left, evidence, right):
+                continue
+            result = _figure_result(left, right)
+            if _counts_something_else(claim, left, evidence, right):
+                skipped = True
+                continue
+            results[result] = right
+        signals.set_aside |= skipped and not results
         compared += bool(results)
         if "same" in results:
+            confirmed += bool(claim.governing_actions(wanted, claim.action_keys))
             continue
         if "different" in results and "loose" not in results:
             signals.differing_figure = f"{wanted.shown} in the claim, {results['different'].shown} in the passage"
         else:
             signals.unclear.append(f"the passage does not clearly give the claim's figure {wanted.shown}")
+    signals.figures_confirmed = bool(confirmed) and confirmed == len(claim.quantities)
     return compared
 
 
 def _date_values(items: list[DatePart], unit: str) -> set[str]:
     return {item.value for item in items if item.unit == unit}
+
+
+def _date_order(item: DatePart) -> int:
+    return MONTH_ORDER.index(item.value) if item.unit == "month" else int(item.value)
+
+
+def _date_span(item: DatePart) -> tuple[float, float]:
+    at = _date_order(item)
+    return {
+        None: (at, at),
+        "since": (at, math.inf),
+        "after": (at, math.inf),
+        "until": (-math.inf, at),
+        "before": (-math.inf, at - 1),
+    }.get(item.bound, (-math.inf, math.inf))
+
+
+def _cannot_both_hold(first: DatePart, second: DatePart, same_year: bool) -> bool:
+    if first.bound == second.bound and first.bound in {None, "since", "until"}:
+        return True
+    (low, high), (found_low, found_high) = _date_span(first), _date_span(second)
+    if high >= found_low and found_high >= low:
+        return False
+    return first.unit != "month" or same_year or abs(_date_order(first) - _date_order(second)) <= HALF_A_YEAR
+
+
+def _dates_exclude(claim: list[DatePart], evidence: list[DatePart], unit: str) -> bool:
+    years = _date_values(claim, "year"), _date_values(evidence, "year")
+    same_year = bool(years[0] & years[1])
+    pairs = [
+        (first, second)
+        for first in claim
+        for second in evidence
+        if first.unit == second.unit == unit and not first.labels and not second.labels
+    ]
+    if any(first.bound is None and second.bound is None for first, second in pairs):
+        return True
+    if unit != "year" and all(years) and not same_year:
+        return False
+    return bool(pairs) and all(_cannot_both_hold(first, second, same_year) for first, second in pairs)
 
 
 def _compare_dates(claim: Reading, evidence: Reading, event_clauses: set[int], signals: _Signals) -> None:
@@ -311,9 +424,10 @@ def _compare_dates(claim: Reading, evidence: Reading, event_clauses: set[int], s
         if unit == "weekday":
             if given:
                 signals.unclear.append("the passage names a different day of the week")
-        elif given and not wanted & given:
+        elif given and not wanted & given and _dates_exclude(claim.dates, near, unit):
             signals.differing_date = f"{shown} in the claim, {' and '.join(sorted(given))} in the passage"
         else:
+            signals.set_aside |= bool(given) and not wanted & given
             signals.unclear.append(f"the passage does not clearly give the claim's date {shown}")
 
 
@@ -335,7 +449,7 @@ def read_stance(claim_text: str, evidence_quote: str) -> RuleReading:
 def compare_readings(first: Reading, second: Reading) -> RuleReading:
     if tolerant_normalize(first.text).casefold().rstrip(".") == tolerant_normalize(second.text).casefold().rstrip("."):
         if first.pieces and not first.unsettled:
-            return RuleReading(EvidenceStance.SUPPORTED, "the passage states the claim in the same words")
+            return RuleReading(EvidenceStance.SUPPORTED, "the passage states the claim in the same words", whole_claim=True)
         return _insufficient("the passage does not settle the claim")
     claim, claim_kinds = _resolve_refusals(first, second)
     evidence, evidence_kinds = _resolve_refusals(second, first)
@@ -354,6 +468,9 @@ def compare_readings(first: Reading, second: Reading) -> RuleReading:
     signals = _Signals()
     axis_matches, axis_clauses = _compare_axes(claim, evidence, negated, signals)
     figures = _compare_figures(claim, evidence, signals)
+    if OPPOSITE_ACTION in signals.opposed and signals.figures_confirmed and not (claim.negators or evidence.negators):
+        signals.opposed.remove(OPPOSITE_ACTION)
+        signals.unclear.append("the passage gives the claim's figure for the same action, beside an opposite one")
     units = list(_units(claim, evidence))
     matched, total = sum(units) + axis_matches, len(units) + len(claim.axes)
     if not matched or matched + figures < MIN_MATCHED_UNITS or matched < MIN_ALIGNMENT * total or axis_matches < len(claim.axes):
@@ -366,7 +483,7 @@ def compare_readings(first: Reading, second: Reading) -> RuleReading:
     changed = _meaning_changed(claim, evidence, shared_clauses)
     if changed:
         return _insufficient(changed)
-    _compare_negation(claim, evidence, negated, signals)
+    _compare_negation(claim, evidence, negated, (bool(claim_kinds), bool(evidence_kinds)), signals)
     denied = claim.denied(claim), evidence.denied(claim)
     if None in denied:
         return _insufficient("the passage calls something false, but it is not clear that it means this claim")
@@ -375,7 +492,9 @@ def compare_readings(first: Reading, second: Reading) -> RuleReading:
             return _insufficient("the claim is about what someone said, and the passage says the statement itself is false")
         signals.opposed.append(CALLED_FALSE)
     _compare_dates(claim, evidence, axis_clauses | action_clauses or shared_clauses, signals)
-    return _decide(claim, signals, bool(negated[0] or negated[1]), matched / total)
+    reading = _decide(claim, signals, bool(negated[0] or negated[1]), matched / total)
+    set_aside = signals.set_aside and reading.stance is EvidenceStance.INSUFFICIENT
+    return replace(reading, whole_claim=matched == total and not claim_kinds, set_aside=set_aside)
 
 
 def _decide(claim: Reading, signals: _Signals, any_negation: bool, alignment: float) -> RuleReading:

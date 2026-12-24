@@ -249,32 +249,33 @@ def _rule_edge(item: _ClaimText, source: _Source, passage: Passage, result: Rule
     return _edge(item.claim.claim_id, source, span, result.stance, "deterministic_rule", f"Fixed rules: {result.reason}.")
 
 
-def _decided_edges(item: _ClaimText, source: _Source) -> list[EvidenceEdge]:
-    kept: dict[EvidenceStance, list[EvidenceEdge]] = {EvidenceStance.SUPPORTED: [], EvidenceStance.CONTRADICTED: []}
+def _decided_edges(item: _ClaimText, source: _Source) -> list[tuple[EvidenceEdge, bool]]:
+    kept: dict[EvidenceStance, list[tuple[EvidenceEdge, bool]]] = {EvidenceStance.SUPPORTED: [], EvidenceStance.CONTRADICTED: []}
     for passage in relevant_passages(item.reading, source.comparable):
         result = compare_readings(item.reading, passage.reading)
         if result.stance in kept and len(kept[result.stance]) < PASSAGES_PER_CLAIM:
-            kept[result.stance].append(_rule_edge(item, source, passage, result))
+            kept[result.stance].append((_rule_edge(item, source, passage, result), result.whole_claim))
     return [edge for edges in kept.values() for edge in edges]
 
 
 def _rule_edges(item: _ClaimText, source: _Source) -> list[EvidenceEdge]:
-    decided = _decided_edges(item, source)
+    decided = [edge for edge, _ in _decided_edges(item, source)]
     if decided:
         return decided
     nearest = closest_passages(item.reading, source.comparable, 1)
     return [_rule_edge(item, source, passage, compare_readings(item.reading, passage.reading)) for passage in nearest]
 
 
-def _omission_note(stance: EvidenceStance, returned: set[EvidenceStance]) -> str | None:
+def _omission_note(stance: EvidenceStance, returned: set[EvidenceStance], counted: bool) -> str | None:
     against = {EvidenceStance.CONFLICTING, *(OPPOSITES - {stance})}
     if stance is not EvidenceStance.CONTRADICTED and not returned & against:
         return None
     others = ", ".join(sorted(item.value for item in returned))
     answer = f"it labeled other passages in this document {others}" if others else "it returned nothing from this document"
+    uncounted = "" if counted else " It is not counted, because the fixed rules alone are not enough for this wording."
     return (
         f"checkers disagree: the fixed-rule checker read this passage as {stance.value}, "
-        f"but the first checker did not return it; {answer}. Neither reading was discarded."
+        f"but the first checker did not return it; {answer}. Neither reading was discarded.{uncounted}"
     )
 
 
@@ -283,14 +284,17 @@ def _omitted_edges(item: _ClaimText, source: _Source, returned: list[EvidenceEdg
     own = [edge for edge in returned if edge.claim_id == claim_id]
     stances = {edge.stance for edge in own}
     edges = []
-    for edge in _decided_edges(item, source):
+    for edge, whole_claim in _decided_edges(item, source):
         if any(
             other.evidence_quote_start < edge.evidence_quote_end and edge.evidence_quote_start < other.evidence_quote_end
             for other in own
         ):
             continue
-        note = _omission_note(edge.stance, stances)
-        edges.append(edge.model_copy(update={"checkers_disagree": note is not None, "disagreement_note": note}))
+        note = _omission_note(edge.stance, stances, whole_claim)
+        flagged = {"checkers_disagree": note is not None, "disagreement_note": note}
+        if not whole_claim:
+            flagged |= {"stance": EvidenceStance.INSUFFICIENT, "second_checker_stance": edge.stance}
+        edges.append(edge.model_copy(update=flagged))
     return edges
 
 

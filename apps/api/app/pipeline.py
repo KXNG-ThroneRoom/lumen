@@ -19,6 +19,7 @@ from .background import (
 )
 from .briefing_v1 import DocumentBriefing, build_document_briefing, latest_claims
 from .claims import extract_claims
+from .claims.extract import DEFAULT_EFFORT as EXTRACTION_EFFORT
 from .claims.types import ExtractionRun
 from .coverage import (
     CoverageError,
@@ -110,7 +111,7 @@ def _claims_stage(
             document_id=document.document_id,
             llm=llm,
             model=model,
-            effort=effort or DEFAULT_EFFORT,
+            effort=effort or EXTRACTION_EFFORT,
             store=store,
             headline_only=shows_only_a_headline(document),
         )
