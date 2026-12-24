@@ -715,7 +715,7 @@ It uses the newest claim list, the newest evidence run made for that list, and t
 
 `POST /documents/{document_id}/analyze` stores the briefing as a `briefing_v1` record with a `briefing_generated` ledger event that references every record it used. Reading a briefing stores nothing.
 
-**Unmentioned details (`lumen.unmentioned.v0.1`).** Sentences from other reports that state something this article does not. They never affect a claim's status or band.
+**Unmentioned details (`lumen.unmentioned.v0.2`).** Sentences from other reports that state something this article does not. They never affect a claim's status or band.
 
 | Field | Meaning |
 | --- | --- |
@@ -733,7 +733,7 @@ It uses the newest claim list, the newest evidence run made for that list, and t
 How it works:
 
 1. Streams that contain the article, and reports that do not clearly share its event, are left out.
-2. Fixed rules keep sentences that share a word with the article and add a name or figure it lacks, or have little wording in common with any one of its sentences. They drop sentences that the article already states, that repeat eight or more of its words in a row, that read like instructions to a model or open by directing a reader to select or skip sentences (fixed English wordings only), that are quoted speech with no speaker, a report's opening sentence, or a headline above it, if at least 40% of its key words are in the article, and page furniture such as bylines. A calendar date or a dateline alone does not count as new. This happens before the model call, so the model cannot bring a dropped sentence back.
+2. Fixed rules keep sentences that share a word with the article and add a name or figure it lacks, or have little wording in common with any one of its sentences. They drop sentences that the article already states, that repeat eight or more of its words in a row, that read like instructions to a model or open by directing a reader to select or skip sentences (fixed English wordings only), that are quoted speech with no speaker, a report's opening sentence, or a headline above it, if at least 40% of its key words are in the article, and page furniture such as bylines. A calendar date or a dateline alone does not count as new. Neither does "US" for "U.S.", the full form of a short name the article uses, or a closing "which is" or "who are" description without a new name or a word that signals news. A denial is dropped if the article reports the same denial by one of the same names. This happens before the model call, so the model cannot bring a dropped sentence back.
 3. Up to 36 sentences, at most 12 per stream, go to the model with up to 20,000 characters of the article. The model is told whether that text is complete. Wire reports take the first turn.
 4. The model returns groups of sentence numbers and nothing else. Unknown and repeated numbers are dropped and counted in the stored run and the ledger.
 5. Code splits a group unless its sentences share a new word and do not differ in figures or contradict each other. Nearly identical sentences count as one source.
@@ -741,7 +741,7 @@ How it works:
 
 Each run is stored as an `unmentioned_details` record with an `other_reports_compared` ledger event. A matching run is reused without a new call. Any failure in this step adds `other_reports_comparison_failed`, naming the model and prompt tried, and the next analysis tries again. If a matching run is reused after a different outcome, one more `other_reports_compared` event marks it as current. With `deterministic_only`, nothing is stored and `reason` is `no_model`, or `no_other_reports` if there is no other independent report. `GET /documents/{document_id}/briefing` shows the outcome of the newest attempt for the coverage report in use, including a failure, if the evidence run was model-assisted. It never falls back to an older list.
 
-**Background (`lumen.background.v0.2`).** Extracts from English Wikipedia about people, organisations and issues in the article. They never affect a claim's status or band.
+**Background (`lumen.background.v0.3`).** Extracts from English Wikipedia about people, organisations and issues in the article. They never affect a claim's status or band.
 
 | Field | Meaning |
 | --- | --- |
@@ -773,10 +773,10 @@ Each run is stored as an `unmentioned_details` record with an `other_reports_com
 How it works:
 
 1. The model reads up to 8,000 characters of the article, without sentences that read like instructions, and returns up to six page titles, each with the words in the article that name the topic.
-2. Code drops a title unless those words are in the article, at least half of the title's words are too, and a proper name is among them. Whole countries are dropped, as is an election or other repeating event from a year the article does not mention.
-3. Wikipedia is asked for all titles at once, and then searched for any title without a usable page. A search result must have a closely matching title.
-4. A page is kept only if it is not a list of same-name entries and its description and introduction share at least three names or role words with the article, not counting the topic's own name. Two are enough if the page's full title, of two or more words, is in the article. Country words alone are not enough.
-5. Up to two issues come first, then the model's order. Repeats and topics beyond the fourth are dropped.
+2. Code drops a title unless those words are in the article (an issue is also kept if every word of its title is), at least half of the title's words are too, and a proper name is among them. Whole countries are dropped, as is an election or other repeating event from a year the article does not mention.
+3. Wikipedia is asked for all titles at once, and then searched for any title without a usable page. A search result must have a closely matching title and must not name a country that was not asked for. If Wikipedia answers 429 or 503, the request is repeated up to twice, after at most 3 seconds each time.
+4. A page is kept only if it is not a list of same-name entries and its description and introduction share at least three names or role words with the article, not counting the topic's own name. Two are enough if the page's full title, of two or more words, is in the article. Country words alone are not enough. If the page has exactly the proposed title, two cases need less. An organisation needs one shared word that is not a country word or a general one such as "company", if its name is in the first 400 characters after the headline or in the headline, and at least three times in the article. An issue needs none if its title is a country in that opening plus ordinary lower-case words the article uses, and none of them is a broad subject such as law or politics.
+5. The main subject comes first: the issue that shares most words with the headline, if at least half of its title does, or else the model's first topic if the headline names it. Then come issues, up to two including the first, and then the model's order, with people and organisations last if the headline does not name them and no name in their title is in the article three times. Repeats and topics beyond the fourth are dropped.
 6. Extracts are whole sentences, unchanged except that invisible characters, extra spaces and line breaks inside a sentence are removed. A first sentence over 700 characters is cut and ends with "…".
 7. Archive links are counted under their original address. Library sites, Wikipedia's own sites and archive links that hide the original address are left out of both numbers.
 
@@ -855,7 +855,7 @@ Files a challenge to an output or a rule, or a publisher's reply. This is the AP
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `target_kind` | string | yes | `claim`, `evidence_edge`, `coverage_report`, `framing_detection`, `rule_version` or `briefing`. |
-| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version must be one Lumen uses now (`lumen.rules.v0.2`, `lumen.rules.v0.3`, `lumen.evidence.v0.3`, `lumen.independence.v0.2`, `lumen.matrix.v0.2`, `lumen.framing.v0.3`, `lumen.unmentioned.v0.1`, `lumen.background.v0.2`) or one recorded in the store. |
+| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version must be one Lumen uses now (`lumen.rules.v0.2`, `lumen.rules.v0.3`, `lumen.evidence.v0.3`, `lumen.independence.v0.2`, `lumen.matrix.v0.2`, `lumen.framing.v0.3`, `lumen.unmentioned.v0.2`, `lumen.background.v0.3`) or one recorded in the store. |
 | `subject_document_id` | string/null | unless `rule_version` | The document the output belongs to. |
 | `quoted_text` | string | yes | Up to 300 characters. |
 | `failure_mode`, `proposed_correction` | string | yes | Up to 1,000 characters each. |

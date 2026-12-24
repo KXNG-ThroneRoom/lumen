@@ -18,7 +18,7 @@ from .coverage import IndependenceReport, load_document
 from .coverage.documents import CoverageDocument, share_event
 from .coverage.similarity import split_words
 from .evidence.deterministic_checker import compare_readings
-from .evidence.language import Reading, read
+from .evidence.language import Reading, read, stem
 from .evidence.passages import Passage, closest_passages, quote_size_problem
 from .evidence.types import EvidenceStance
 from .llm.prompts import load_prompt
@@ -29,7 +29,7 @@ RECORD_KIND = "unmentioned_details"
 EVENT_OPERATION = "other_reports_compared"
 FAILED_OPERATION = "other_reports_comparison_failed"
 PROMPT_ID = "unmentioned_details"
-RULE_VERSION = "lumen.unmentioned.v0.1"
+RULE_VERSION = "lumen.unmentioned.v0.2"
 DEFAULT_EFFORT: Effort = "low"
 
 MAX_CANDIDATES = 36
@@ -109,6 +109,19 @@ _MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|a
 _CALENDAR_DAY = re.compile(rf"\b(?:{_MONTH}\.?\s+\d{{1,2}}(?:,\s*\d{{4}})?|\d{{1,2}}\s+{_MONTH}(?:\s+\d{{4}})?)\b", re.I)
 _DATELINE = re.compile(r"\A[A-Z][A-Z .'/-]+(?:,\s*[\w. ]{2,30})?(?:\s*\([A-Za-z]+\))?\s*(?:-{1,2}|–|—)\s+")
 _SENTENCE_END = re.compile(r"[.!?][\"'\u201d\u2019)\]]*\Z")
+_DOTTED_INITIALS = re.compile(r"\b(?:[A-Z]\.){2,}")
+_SHORT_FORM = re.compile(r"\s\(([A-Z]{2,8})\)")
+_LETTERS = re.compile(r"[^\W\d_]+")
+_DESCRIPTIVE_ASIDE = re.compile(r",\s+(?:which|who)\s+(?:is|are)\s+([^,;:]+)\Z")
+_NEWS_IN_ASIDE = re.compile(
+    r"\A\W*\d|\b(?:was|were|has|had|have|will|would|could|may|might|must|said|now|set|due|to|likely|unlikely|under|about|not|no|"
+    r"still|also|already|\w+ed|\w+en)\b|\A\W*\w+ing\b",
+    re.I,
+)
+_AS_WELL_AS = re.compile(r"\bas\s+well\s+as\b", re.I)
+_EVENT_WORDS = frozenset(stem(word) for word in "incident attack bombing blast explosion shooting strike event assault".split())
+_DENIALS = frozenset("deny denies denied denying".split())
+_YEAR = re.compile(r"\b(?:1[5-9]|20)\d\d\b")
 _QUOTE_MARKS = frozenset("\"\u201c\u201d")
 _persist_lock = Lock()
 
@@ -257,20 +270,74 @@ def _without_speaker(text: str, passages: list[Passage]) -> set[int]:
     return found
 
 
+def _initials(text: str) -> frozenset[str]:
+    return frozenset(stem(found.replace(".", "")) for found in _DOTTED_INITIALS.findall(text))
+
+
+def _spelled_out_names(text: str, article: _Article) -> frozenset[str]:
+    found: set[str] = set()
+    for match in _SHORT_FORM.finditer(text):
+        short = match[1]
+        capitals = [word for word in _LETTERS.findall(text[: match.start()]) if word[0].isupper()][-len(short) :]
+        if stem(short) in article.keys and "".join(word[0] for word in capitals) == short:
+            found |= {stem(word) for word in capitals}
+    return frozenset(found)
+
+
+def _marked(text: str, article: _Article) -> frozenset[str]:
+    undated = read(_CALENDAR_DAY.sub(" ", _DATELINE.sub("", text)))
+    names = undated.name_keys - article.keys - _spelled_out_names(text, article)
+    return names | (_figures(undated) - article.figures)
+
+
+def _main_part(text: str, article: _Article) -> str:
+    aside = _DESCRIPTIVE_ASIDE.search(text)
+    if aside and not _NEWS_IN_ASIDE.search(aside[1]) and not read(aside[1]).name_keys - article.keys:
+        text = text[: aside.start()]
+    return _AS_WELL_AS.sub("and", text)
+
+
+def _denied_by_and_what(reading: Reading) -> tuple[frozenset[str], frozenset[str]] | None:
+    at = [index for index in reading.refusals if reading.pieces[index].lower in _DENIALS]
+    if len(at) != 1 or len(reading.refusals) != 1 or reading.negators or reading.quantities:
+        return None
+    who = frozenset(term.key for term in reading.terms if term.named and term.index < at[0])
+    what = frozenset(term.key for term in reading.terms if term.index > at[0])
+    return who, what - _EVENT_WORDS
+
+
+def _repeats_a_denial(passage: Passage, article: _Article) -> bool:
+    told = _denied_by_and_what(passage.reading)
+    if told is None or set(_YEAR.findall(passage.text)) - set(_YEAR.findall(article.text)):
+        return False
+    who, what = told
+    before = {term.key for term in passage.reading.terms if term.key not in who | what | _EVENT_WORDS and not term.key.endswith("ly")}
+    if before - article.keys:
+        return False
+    for item in article.passages:
+        known = _denied_by_and_what(item.reading)
+        if known is not None and who & known[0] and what and what <= known[1]:
+            return True
+    return False
+
+
 def _read_article(subject: CoverageDocument) -> _Article:
     passages = _sentences(subject.text)
     readings = [item.reading for item in passages] + ([read(subject.title)] if subject.title else [])
     return _Article(
         text=subject.text,
         passages=passages,
-        keys=frozenset(key for item in readings for key in item.keys),
+        keys=frozenset(key for item in readings for key in item.keys) | _initials(f"{subject.title or ''} {subject.text}"),
         figures=frozenset(figure for item in readings for figure in _figures(item)),
         runs=_word_runs(subject.text),
     )
 
 
 def _already_stated(passage: Passage, article: _Article, marked: frozenset[str]) -> bool:
-    if article.runs & _word_runs(passage.text):
+    if article.runs & _word_runs(passage.text) or _repeats_a_denial(passage, article):
+        return True
+    main = _main_part(passage.text, article)
+    if main != passage.text and _already_stated(Passage(main, 0, len(main)), article, _marked(main, article)):
         return True
     keys = passage.reading.keys
     closest = closest_passages(passage.reading, article.passages)
@@ -315,8 +382,7 @@ def _candidates_from(document: CoverageDocument, stream: _Stream, article: _Arti
             continue
         if passage.start in opening and len(reading.keys & article.keys) >= OPENING_OVERLAP * len(reading.keys):
             continue
-        undated = read(_CALENDAR_DAY.sub(" ", _DATELINE.sub("", passage.text)))
-        marked = (undated.name_keys - article.keys) | (_figures(undated) - article.figures)
+        marked = _marked(passage.text, article)
         if _already_stated(passage, article, marked):
             continue
         found.append(_Candidate(document, stream, passage, words, (reading.keys - article.keys) | marked, marked))

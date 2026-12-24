@@ -226,6 +226,165 @@ def test_disambiguation_page_is_refused_and_search_must_pass_the_same_checks(sto
     assert titles(look_up(store, wiki, person())) == ["John Carver (senator)"]
 
 
+TRUCE_TITLE = "U.S., China extend trade truce by six months as Trump weighs AI chip export bill"
+TRUCE = (
+    "The U.S. and China agreed Wednesday to extend their trade truce by six months, as President Donald Trump weighs a bill "
+    "tightening export controls on advanced chips.\n\n"
+    "The truce, struck by Trump and Chinese President Xi Jinping, followed a trade war that saw U.S. tariffs on Chinese imports "
+    "climb to 145%. Nvidia customer Megaspeed, a Singapore-based company, is suspected of diverting Nvidia chips to China."
+)
+TRADE_WAR = "China\u2013United States trade war"
+TRADE_WAR_LEAD = (
+    "An economic conflict between China and the United States began in 2018, when US president Donald Trump imposed tariffs on "
+    "China. Xi Jinping's administration answered with tariffs of its own."
+)
+META_TITLE = "Dutch court orders Meta to halt sales of smart glasses"
+META = (
+    "A Dutch court has ordered US tech giant Meta to halt sales of its smart glasses in the Netherlands.\n\n"
+    "The ruling could encourage tougher enforcement of privacy rules against Meta as it seeks to sell the technology. "
+    "Meta said it would appeal."
+)
+META_LEAD = (
+    "Meta Platforms, Inc. (doing business as Meta) is an American multinational technology company based in Menlo Park, "
+    "California. It owns Facebook, Instagram and WhatsApp."
+)
+REMOVALS = (
+    "Nearly 11,000 Indians face removal proceedings in Canada this year\n\n"
+    "The removals come as Canada has been cracking down on immigration to curb the housing crisis."
+)
+IMMIGRATION_LEAD = "According to the 2021 census, 8.3 million residents, almost one in four, were or had ever been landed immigrants."
+SECURITY_LAW = (
+    "A Hong Kong court on Monday jailed six activists under the national security law that Beijing imposed in 2020. The Security "
+    "Bureau said the police and the courts acted under the law of Hong Kong. Scholars said the decision by the National People's "
+    "Congress had changed the city's common law system."
+)
+
+
+def organisation(title: str, mention: str) -> dict:
+    return {"title": title, "mention": mention, "kind": "organisation"}
+
+
+def test_the_main_dispute_is_found_and_listed_before_a_minor_company(store, wiki):
+    wiki.add("Megaspeed", "Megaspeed is a company in Singapore. It bought Nvidia chips and has a Chinese parent.", "Singaporean company")
+    wiki.add(TRADE_WAR, TRADE_WAR_LEAD, "Economic conflict since 2018")
+    wiki.found = [TRADE_WAR]
+    asked = [
+        organisation("Megaspeed", "Megaspeed"),
+        deal("Export controls on advanced chips to China", "export controls on advanced chips"),
+        deal("Trade war between the United States and China", "a trade war"),
+    ]
+    document = add(store, TRUCE, title=TRUCE_TITLE)
+    run = look_up_background(document, store, naming(*asked), client=wiki.client)
+    assert titles(run) == [TRADE_WAR, "Megaspeed"]
+
+
+def test_a_company_named_in_passing_comes_after_people_named_often(store, wiki):
+    wiki.add("Megaspeed", "Megaspeed is a company in Singapore. It bought Nvidia chips and has a Chinese parent.", "Singaporean company")
+    wiki.add("Scott Bessent", "Scott Bessent is the treasury secretary under Donald Trump and leads talks with China.", "American official")
+    text = f"{TRUCE} Treasury Secretary Scott Bessent announced it. Bessent said it avoids disruption. Bessent met Trump on Friday."
+    document = add(store, text, title=TRUCE_TITLE)
+    asked = [organisation("Megaspeed", "Megaspeed"), person("Scott Bessent", "Scott Bessent")]
+    run = look_up_background(document, store, naming(*asked), client=wiki.client)
+    assert titles(run) == ["Scott Bessent", "Megaspeed"]
+
+
+def test_a_dispute_with_another_country_is_refused(store, wiki):
+    other = "2025\u20132026 Mexico\u2013United States trade war"
+    wiki.add(other, TRADE_WAR_LEAD.replace("China", "Mexico"), "Ongoing economic conflict")
+    wiki.found = [other]
+    document = add(store, TRUCE, title=TRUCE_TITLE)
+    run = look_up_background(document, store, naming(deal(TRADE_WAR, "a trade war")), client=wiki.client)
+    assert (titles(run), reasons(run)) == ([], ["no_matching_page"])
+
+
+def test_a_company_in_the_headline_is_found_by_its_short_name(store, wiki):
+    wiki.add("Meta Platforms", META_LEAD, "American multinational technology conglomerate")
+    document = add(store, META, title=META_TITLE)
+    run = look_up_background(document, store, naming(organisation("Meta Platforms", "Meta")), client=wiki.client)
+    assert titles(run) == ["Meta Platforms"] and "technology" in run.result.topics[0].matched_words
+
+
+@pytest.mark.parametrize(
+    ("title", "lead", "description", "text"),
+    [
+        ("Meta Platforms", "Meta Platforms is a Finnish company that builds scaffolding.", "Finnish company", META),
+        ("Meta (surname)", META_LEAD, "American multinational technology conglomerate", META),
+        ("Meta Platforms", META_LEAD, "American technology conglomerate", META.replace("Meta said it", "The firm said it")
+         .replace("against Meta as", "against it as")),
+    ],
+)
+def test_a_short_name_alone_does_not_let_a_page_through(store, wiki, title, lead, description, text):
+    wiki.add(title, lead, description)
+    wiki.found = [title]
+    document = add(store, text, title=META_TITLE)
+    run = look_up_background(document, store, naming(organisation("Meta Platforms", "Meta")), client=wiki.client)
+    assert (titles(run), reasons(run)) == ([], ["no_matching_page"])
+
+
+def test_a_plain_subject_in_a_named_country_is_found_from_a_short_screenshot(store, wiki):
+    wiki.add("Immigration to Canada", IMMIGRATION_LEAD)
+    wiki.add("Indian Canadians", "Indian Canadians are citizens of Indian descent.", "Community of Canadians of Indian descent")
+    wiki.found = ["Indian Canadians"]
+    asked = [deal("Immigration to Canada", "Canada has been cracking down on immigration"), deal("Indians in Canada", "Indians")]
+    run = look_up(store, wiki, *asked, text=REMOVALS)
+    assert titles(run) == ["Immigration to Canada"] and run.result.topics[0].matched_words == ["immigration", "canada"]
+
+
+def test_an_issue_with_every_title_word_in_the_article_survives_a_miscopied_mention(store, wiki):
+    wiki.add("Immigration to Canada", IMMIGRATION_LEAD)
+    assert titles(look_up(store, wiki, deal("Immigration to Canada", "crackdown on immigration"), text=REMOVALS)) == ["Immigration to Canada"]
+    assert reasons(look_up(store, wiki, deal("Immigration to Australia", "crackdown on immigration"), text=REMOVALS)) == ["not_in_article"]
+
+
+@pytest.mark.parametrize("title", ["Immigration to Australia", "Politics of Canada", "History of immigration to Canada"])
+def test_another_country_or_a_broad_subject_is_not_let_through(store, wiki, title):
+    wiki.add(title, IMMIGRATION_LEAD)
+    wiki.found = [title]
+    run = look_up(store, wiki, deal("Immigration to Canada", "immigration"), deal(title, "Canada"), text=REMOVALS)
+    assert titles(run) == []
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    ["Law of Hong Kong", "Security Bureau (Hong Kong)",
+     "National People's Congress decision on Hong Kong national security legislation"],
+)
+def test_pages_near_the_hong_kong_security_law_stay_refused(store, wiki, wrong):
+    lead = "It concerns Hong Kong, its police, courts, activists, common law system, Beijing and the National People's Congress."
+    asked = deal("Hong Kong national security law", "national security law")
+    wiki.add(wrong, lead)
+    wiki.found = [wrong]
+    assert titles(look_up(store, wiki, asked, text=SECURITY_LAW)) == []
+    right = "2020 Hong Kong national security law"
+    wiki.add(right, lead)
+    wiki.found = [wrong, right]
+    assert titles(look_up(store, wiki, asked, text=f"{SECURITY_LAW} It was the third such trial.")) == [right]
+
+
+def test_a_page_about_a_persons_wealth_stays_refused(store, wiki):
+    text = "Elon Musk said on Monday that Tesla will build a cheaper car. The billionaire executive also runs SpaceX. Musk's fortune rose."
+    lead = "Elon Musk is a billionaire executive who leads Tesla and SpaceX."
+    wiki.add("Wealth of Elon Musk", lead, "Fortune of the billionaire")
+    wiki.found = ["Wealth of Elon Musk"]
+    assert titles(look_up(store, wiki, person("Elon Musk", "Elon Musk"), text=text)) == []
+    wiki.add("Elon Musk", lead, "Billionaire executive (born 1971)")
+    assert titles(look_up(store, wiki, person("Elon Musk", "Elon Musk"), text=f"{text} Shares climbed.")) == ["Elon Musk"]
+
+
+def test_a_busy_wikipedia_is_asked_again(store, wiki, monkeypatch):
+    waits: list[float] = []
+    monkeypatch.setattr(background.time, "sleep", waits.append)
+    busy = [httpx.Response(429, headers={"retry-after": "60"}), httpx.Response(503)]
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return busy.pop(0) if busy else wiki(request)
+
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    run = look_up_background(add(store, ARTICLE), store, naming(person()), client=client)
+    assert titles(run) == ["John Carver"] and not run.result.incomplete
+    assert waits == [background.MAX_RETRY_SECONDS, background.RETRY_SECONDS]
+
+
 @pytest.mark.parametrize("description", ["Topics referred to by the same term", "Surname list", "Name list"])
 def test_name_lists_are_refused_by_their_description(store, wiki, description):
     wiki.add("John Carver", SENATOR, description)
