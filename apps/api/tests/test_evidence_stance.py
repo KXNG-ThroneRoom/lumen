@@ -1168,3 +1168,27 @@ def test_repeated_runs_do_not_keep_opening_database_connections(store):
         check_evidence(subject, others, store, llm=answering(store=store))
 
     assert len(store._connections) <= 1 + check_module.SOURCES_AT_ONCE
+
+
+FORECAST = "The Salt Point ferry terminal will reopen on Monday."
+ASIDE = "Officials said the braces were not a factor in when the Salt Point ferry terminal will reopen."
+DENIAL = "The Salt Point ferry terminal will not reopen on Monday."
+
+
+@pytest.mark.parametrize("sentence,against", [(ASIDE, False), (DENIAL, True)])
+def test_a_forecast_is_listed_as_disputed_only_when_the_rules_agree(store, sentence, against):
+    subject = add(store, f"{FORECAST}\n\nTravelers near Brindle Harbor were told to expect delays.")
+    claim = extract(store, subject, FORECAST, kind="prediction").claims[0]
+    other = add(store, f"Our reporter spoke to the pier office. {sentence} Sailings ran at half past every hour.")
+
+    run = check_evidence(
+        subject, [other], store, llm=answering(proposal(claim.claim_id, sentence, "contradicted"), store=store)
+    )
+
+    summary = run.claim_summaries[0]
+    assert claim.verifiability.value == "not_checkable_future"
+    assert bool(summary.contradicting_edges) is against
+    if not against:
+        (edge,) = summary.context_edges
+        assert edge.stance is INSUFFICIENT
+        assert edge.rationale == edge.disagreement_note == check_module.FUTURE_NOTE

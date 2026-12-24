@@ -2,6 +2,11 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-24 — Fewer wrong "against" passages on claims about the future
+
+- **New rule version `lumen.evidence.v0.4`.** For a claim about something that has not happened yet, the model's reading alone no longer lists a passage against it. The fixed-rule checker must read a contradiction too; otherwise the passage is listed as related, with that reason.
+- Found on a live article, where two forecasts were shown as contradicted by sentences that did not deny them.
+
 ## 2026-12-24 — Faster evidence comparison
 
 - **Up to four articles are compared at once** instead of one after another. Results, their order and the run ID are unchanged. Ledger events for the model calls can now be recorded in a different order.

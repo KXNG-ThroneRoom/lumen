@@ -465,7 +465,7 @@ Response: an `EvidenceRun`. Each evidence quote is one passage of at most 50 wor
 | `subject_cluster_id` | The article's own stream in this run. Passages from it are never counted. Null on runs stored before this field existed. |
 | `method`, `deterministic` | `model_assisted` and `false`, or `deterministic_rule` and `true`. |
 | `model`, `prompt_id`, `prompt_version` | Null when no model was used. |
-| `rule_version` | `lumen.evidence.v0.3`. A run stored under older rules is never reused by an analysis. It can still be read back, with its own version, and stays in the briefing until the document is analyzed again. |
+| `rule_version` | `lumen.evidence.v0.4`. For a claim about the future, a passage the model reads as disagreeing is listed as related only, unless the fixed-rule checker also reads a contradiction. A run stored under older rules is never reused by an analysis. It can still be read back, with its own version, and stays in the briefing until the document is analyzed again. |
 | `claim_summaries[]` | One per claim, described below. |
 | `rejected_edges[]` | Proposals code refused: `claim_id`, `evidence_document_id`, `proposed_quote` (cut to 300 characters), `proposed_stance`, `reason`. |
 | `llm_calls`, `limitations`, `created_at` | As for claim extraction. `limitations` ends with notes specific to the run. |
@@ -778,7 +778,7 @@ Files a challenge to an output or a rule, or a publisher's reply. This is the AP
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `target_kind` | string | yes | `claim`, `evidence_edge`, `coverage_report`, `framing_detection`, `rule_version` or `briefing`. |
-| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version must be one Lumen uses now (`lumen.rules.v0.2`, `lumen.rules.v0.3`, `lumen.evidence.v0.3`, `lumen.independence.v0.1`, `lumen.matrix.v0.2`, `lumen.framing.v0.3`) or one recorded in the store. |
+| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version must be one Lumen uses now (`lumen.rules.v0.2`, `lumen.rules.v0.3`, `lumen.evidence.v0.4`, `lumen.independence.v0.1`, `lumen.matrix.v0.2`, `lumen.framing.v0.3`) or one recorded in the store. |
 | `subject_document_id` | string/null | unless `rule_version` | The document the output belongs to. |
 | `quoted_text` | string | yes | Up to 300 characters. |
 | `failure_mode`, `proposed_correction` | string | yes | Up to 1,000 characters each. |

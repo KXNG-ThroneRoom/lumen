@@ -57,6 +57,11 @@ PROMPT_ID = "evidence_stance"
 CLAIMS_PER_CALL = 20
 SOURCES_AT_ONCE = 4
 DEFAULT_EFFORT: Effort = "medium"
+UNCONFIRMED_AGAINST = frozenset({EvidenceStance.CONTRADICTED, EvidenceStance.CONFLICTING})
+FUTURE_NOTE = (
+    "The model read this passage as disagreeing, but the claim is about something that has not happened yet and the "
+    "fixed-rule checker did not find a contradiction, so it is listed as related only."
+)
 NOT_COMPARED = frozenset({VerifiabilityKind.NOT_CHECKABLE_OPINION, VerifiabilityKind.NOT_CHECKABLE_UNFALSIFIABLE})
 
 _VERDICT_WORDS = re.compile(
@@ -346,6 +351,14 @@ def _accept_proposals(
         if not wording and stance is EvidenceStance.CONFLICTING:
             wording = "The model labeled this passage both as support and as a contradiction."
         second = read_stance(claims[claim_id].text, _full_sentence(source.text, span))
+        rationale = _neutral_rationale(wording, stance)
+        disagreement = reconcile_checkers(stance, second.stance, second.unresolved_conflict)
+        if (
+            claims[claim_id].verifiability is VerifiabilityKind.NOT_CHECKABLE_FUTURE
+            and stance in UNCONFIRMED_AGAINST
+            and second.stance is not EvidenceStance.CONTRADICTED
+        ):
+            stance, rationale, disagreement = EvidenceStance.INSUFFICIENT, FUTURE_NOTE, (True, FUTURE_NOTE)
         edges.append(
             _edge(
                 claim_id,
@@ -353,10 +366,10 @@ def _accept_proposals(
                 span,
                 stance,
                 "dual_checked",
-                _neutral_rationale(wording, stance),
+                rationale,
                 second.stance,
                 call_id,
-                reconcile_checkers(stance, second.stance, second.unresolved_conflict),
+                disagreement,
             )
         )
     return edges, rejected
