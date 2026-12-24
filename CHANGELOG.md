@@ -2,6 +2,18 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-24 — History that bears on the story, and a shorter top of the page
+
+Found by reading three new articles. Rules are now `lumen.background.v0.4` and the prompt `background_topics` is version 3, so stored background is looked up again on the next analysis. No score, status or band changed.
+
+- **History comes from the parts of a page that bear on the article.** Before, it was the first 800 characters of the history section, which is the oldest part, and pages about people, which rarely have such a section, gave none. Now up to three passages are picked from anywhere on the page by the words they share with the article, favouring later years.
+- **More issue pages are found.** A dated event can be asked for in other words than the article's, "UK" can stand for "United Kingdom", and a page with another word for the same kind of event, such as "insurgency" for "conflict", can match. The model is asked for pages on two countries' relations, an economy, or an earlier event the story follows from. The page checks against unrelated pages are unchanged.
+- **The claims shown first are the checkable ones closest to the headline,** not the first five in the article. The list keeps the article's order, and every claim is one button away.
+- **A repeated open question is shown once,** with a count and the claim numbers. The number of open questions is now the number of different questions. The briefing's `unresolved_questions` field is unchanged.
+- **"At a glance" says what differs and what is missing,** with up to two examples a line, taken from the stored briefing by fixed rules.
+- **Not fixed:** the number of claims listed for an article is unchanged. A passage can be picked for a word it shares by coincidence.
+- **Checked on the trial articles,** which were in view while the rules were written, so this does not show how they do on new articles.
+
 ## 2026-12-24 — The result page says what the sources show
 
 Found by using Lumen on one real article and one screenshot of made-up news. Rules are now `lumen.rules.v0.4`, `lumen.evidence.v0.5` and `lumen.unmentioned.v0.3`, and the prompt `unmentioned_details` is version 2, so stored evidence and details are made again on the next analysis. No point value, cap or width changed.

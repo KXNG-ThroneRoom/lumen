@@ -58,7 +58,7 @@ function Topic({ topic, context }: { topic: BackgroundTopic; context: Background
             {` · page last edited ${formatPublished(topic.last_edited)}`}
           </p>
           <p className={styles.muted}>{topic.reference_note}</p>
-          {topic.history.length > 0 ? <Extract label={`${topic.history_heading}, from the page`} texts={topic.history} /> : null}
+          {topic.history.length > 0 ? <Extract label={`History from the page: ${topic.history_heading}`} texts={topic.history} /> : null}
           <details>
             <summary className={styles.techSummary}>{`More about ${topic.title}`}</summary>
             <Quoted texts={topic.more} />

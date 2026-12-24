@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -36,7 +38,7 @@ RECORD_KIND = "background_context"
 EVENT_OPERATION = "background_looked_up"
 FAILED_OPERATION = "background_lookup_failed"
 PROMPT_ID = "background_topics"
-RULE_VERSION = "lumen.background.v0.3"
+RULE_VERSION = "lumen.background.v0.4"
 DEFAULT_EFFORT: Effort = "low"
 
 WIKIPEDIA_HOST = "en.wikipedia.org"
@@ -55,6 +57,20 @@ MAX_SUMMARY_CHARS = 320
 MAX_SENTENCE_CHARS = 700
 MAX_MORE_CHARS = 800
 MAX_HISTORY_CHARS = 800
+HISTORY_PASSAGES = 3
+PASSAGE_CHARS = 400
+MIN_BEARING_WORDS = 3
+MIN_BEARING_WEIGHT = 2.5
+HEADLINE_BONUS = 3.0
+BASE_WORD_WEIGHT = 0.25
+NAME_WEIGHT = 1.5
+REPEATED_WORD_SHARE = 0.25
+MIN_SHARE_OF_BEST = 0.25
+RECENT_YEARS = 8
+RECENCY_WEIGHT = 1.5
+OLD_YEARS = 30
+INTRODUCTION = "Introduction"
+DESCRIBED_CLOSENESS = 0.5
 MIN_LINE_CHARS = 12
 MATCH_CHARS = 1500
 MAX_WORDS_LISTED = 8
@@ -101,6 +117,8 @@ LIMITATIONS: list[str] = [
     "Fixed rules match a page to the article by shared words. They can still pick the wrong page, such as one about someone "
     "with the same name.",
     "At most four topics are shown, so a person or side that matters can be missing.",
+    "History passages are picked by the words a page shares with the article, favouring later years. An event that "
+    "matters can be left out, and a passage read alone can lose its context.",
     "The count of government sites covers all links from a page to outside sites, not only its references. Links to "
     "libraries, to Wikipedia's own sites and to archive copies that do not show the original address are left out of both numbers.",
     "Government sites are recognized by web address and a short list of state news agencies and broadcasters, so some are missed.",
@@ -146,6 +164,28 @@ _TITLE_FILLERS = frozenset("use role issue case affair situation story".split())
 _DISAMBIGUATION = re.compile(r"\btopics referred to by the same term\b|\b(?:sur|given |family |last )?name list\b|\bdisambiguation\b", re.I)
 _TITLE_REFUSED = re.compile(r"[|#<>\[\]{}\\\x00-\x1f\x7f]")
 _HEADING = re.compile(r"^(={2,6})\s*(.+?)\s*\1$")
+_SKIPPED_SECTION = re.compile(
+    r"\b(?:references?|notes?|footnotes|citations|sources|see also|further reading|external links|bibliography|works|"
+    r"publications|honou?rs?|awards|popular culture|electoral|personal life|early life|education|gallery|filmography|"
+    r"discography|staff|branches|locations|data|charts|statistics)\b",
+    re.I,
+)
+_LEANS_BACK = re.compile(
+    r"(?:he|she|they|it|this|these|those|his|her|their|its|however|but|also|meanwhile|then|such|since then|consequently|"
+    r"following this|in response|as a result|according to them|by contrast|similarly|instead|additionally|furthermore|"
+    r"in addition|nevertheless|thus|therefore|as a side effect)\b",
+    re.I,
+)
+_SENTENCE_END = re.compile(r"[.!?][\"'\u201d\u2019)\]]*\Z")
+_POINTS_ELSEWHERE = re.compile(r"\b(?:following (?:table|chart|list)|(?:table|chart|list|graph) (?:below|above|shows))\b", re.I)
+_SAME_EVENT = {
+    "conflict": "war",
+    "insurgency": "war",
+    "uprising": "revolution",
+    "revolt": "revolution",
+    "rebellion": "revolution",
+    "ties": "relations",
+}
 _HISTORY_HEADING = re.compile(r"\b(?:history|background|origins?|timeline|context)\b", re.I)
 _OTHER_HISTORY = re.compile(r"\b(?:electoral|voting|version|release|publication|format|chart)\b", re.I)
 _BROKEN_LINE = re.compile(r"(?<=[\w,;])\n+(?=[a-z])")
@@ -253,11 +293,13 @@ class _Article:
     document: CoverageDocument
     folded: str
     words: frozenset[str]
+    spelled: frozenset[str]
     stems: frozenset[str]
     names: frozenset[str]
     years: frozenset[str]
     headline: tuple[str, ...]
     opening: frozenset[str]
+    year: int
 
 
 @dataclass(frozen=True)
@@ -311,6 +353,7 @@ def _read_article(document: CoverageDocument) -> _Article:
         document=document,
         folded=" ".join(word.value for word in words),
         words=frozenset(word.value for word in words),
+        spelled=frozenset(word.value for word in split_words(_spelled_out(text))),
         stems=frozenset(stem(word.value) for word in words),
         names=frozenset(
             stem(word.value) for word in words if text[word.start].isupper() and word.value not in lowered | FUNCTION_WORDS
@@ -318,6 +361,7 @@ def _read_article(document: CoverageDocument) -> _Article:
         years=frozenset(_YEAR.findall(f"{text} {document.published.moment or ''}")),
         headline=tuple(_key_words(_spelled_out(document.title or ""))),
         opening=frozenset(stem(word) for word in _key_words(_spelled_out(text[: len(document.title or "") + OPENING_CHARS]))),
+        year=(document.published.moment or datetime.now(timezone.utc)).year,
     )
 
 
@@ -371,6 +415,11 @@ def _is_another_year(title: str, article: _Article) -> bool:
     return bool(_REPEATS.search(title)) and any(year not in article.years for year in _YEAR.findall(title))
 
 
+def _is_dated_event(title: str, title_words: list[str], article: _Article) -> bool:
+    years = _YEAR.findall(title)
+    return bool(years) and article.years.issuperset(years) and any(stem(word) in article.names for word in title_words)
+
+
 def _is_grounded(topic: ProposedTopic, article: _Article) -> bool:
     title = topic.title
     if not 0 < len(title) <= MAX_TITLE_CHARS or len(topic.mention) > MAX_TITLE_CHARS:
@@ -384,9 +433,10 @@ def _is_grounded(topic: ProposedTopic, article: _Article) -> bool:
         return False
     if not any(stem(word) in article.names for word in (*mention_words, *title_words)):
         return False
-    share = _share(title_words, article.words)
-    if not any(_found_in(word, mention_words) for word in title_words) and (topic.kind != "issue" or share < 1):
-        return False
+    share = 1.0 if _share(title_words, article.spelled) == 1 else _share(title_words, article.words)
+    if not any(_found_in(word, mention_words) for word in title_words):
+        if topic.kind != "issue" or (share < 1 and not _is_dated_event(title, title_words, article)):
+            return False
     if topic.kind == "person" and not _found_in(title_words[-1], mention_words):
         return False
     return share >= MIN_TITLE_SHARE and not _is_another_year(title, article)
@@ -583,10 +633,28 @@ def _pages_by_search(lookup: _Lookup, title: str) -> list[_Page]:
     return [page for page in map(_page, ranked) if page]
 
 
+def _compared_words(topic: ProposedTopic, text: str) -> list[str]:
+    words = set(_key_words(text)) - _TITLE_FILLERS
+    if topic.kind == "issue":
+        words = {_SAME_EVENT.get(word, word) for word in words}
+    return sorted(words)
+
+
+def _described_as_asked(topic: ProposedTopic, page: _Page, asked: list[str]) -> bool:
+    years = _YEAR.findall(topic.title)
+    told = f"{page.title} {page.description or ''}"
+    return (
+        topic.kind == "issue"
+        and bool(years)
+        and set(years) <= set(_YEAR.findall(told))
+        and _share(asked, _compared_words(topic, told)) == 1
+    )
+
+
 def _title_closeness(topic: ProposedTopic, page: _Page) -> float:
-    asked = sorted(set(_key_words(topic.title)) - _TITLE_FILLERS)
+    asked = _compared_words(topic, topic.title)
     name = _QUALIFIER.sub("", page.title) if topic.kind == "person" else page.title
-    titled = sorted(set(_key_words(name)) - _TITLE_FILLERS)
+    titled = _compared_words(topic, name)
     if any(word in _COUNTRY_WORDS and not _found_in(word, asked) for word in titled):
         return 0.0
     covered, wanted = _share(asked, titled), _share(titled, asked)
@@ -594,7 +662,9 @@ def _title_closeness(topic: ProposedTopic, page: _Page) -> float:
         needed = 1.0
     else:
         needed = MIN_BROADER_SHARE if wanted == 1 else MIN_SEARCH_SHARE
-    return min(covered, wanted) if min(covered, wanted) >= needed else 0.0
+    if min(covered, wanted) >= needed:
+        return min(covered, wanted)
+    return DESCRIBED_CLOSENESS if _described_as_asked(topic, page, asked) else 0.0
 
 
 def _search_match(lookup: _Lookup, topic: ProposedTopic, article: _Article) -> tuple[_Page, list[str]] | None:
@@ -614,7 +684,7 @@ def _references(client: httpx.Client, page: _Page) -> ReferenceCount | None:
     return count_references(links) if isinstance(links, list) else None
 
 
-def _history(client: httpx.Client, page: _Page) -> tuple[str, str] | None:
+def _page_text(client: httpx.Client, page: _Page) -> str:
     try:
         found = _query(
             _ask(
@@ -628,20 +698,31 @@ def _history(client: httpx.Client, page: _Page) -> tuple[str, str] | None:
             )
         )
         raw = found["pages"][0]
-        text = _clean(raw["extract"]) if raw["revisions"][0]["revid"] == page.revision_id else ""
+        return _clean(raw["extract"]) if raw["revisions"][0]["revid"] == page.revision_id else ""
     except (KeyError, IndexError, TypeError, AttributeError):
         raise WikipediaError("unexpected response") from None
-    heading, lines = None, []
-    for line in text.split("\n"):
+
+
+@dataclass(frozen=True)
+class _Block:
+    path: tuple[str, ...]
+    text: str
+
+
+def _blocks(text: str) -> list[_Block]:
+    found: list[_Block] = []
+    open_headings: list[tuple[int, str]] = []
+    for line in _BROKEN_LINE.sub(" ", text).split("\n"):
         mark = _HEADING.match(line)
-        if mark and len(mark[1]) == 2:
-            if heading is not None:
-                break
-            usable = _HISTORY_HEADING.search(mark[2]) and not _OTHER_HISTORY.search(mark[2]) and not instruction_spans(mark[2])
-            heading = mark[2] if usable else None
-        elif heading is not None and not mark and len(line) >= MIN_LINE_CHARS:
-            lines.append(line)
-    return (heading[:MAX_TITLE_CHARS], "\n".join(lines)) if heading and any(lines) else None
+        if mark:
+            while open_headings and open_headings[-1][0] >= len(mark[1]):
+                open_headings.pop()
+            open_headings.append((len(mark[1]), mark[2]))
+        elif len(line) >= MIN_LINE_CHARS:
+            path = tuple(heading for _, heading in open_headings)
+            if not any(_SKIPPED_SECTION.search(heading) or instruction_spans(heading) for heading in path):
+                found.append(_Block(path, line))
+    return found
 
 
 @dataclass(frozen=True)
@@ -651,8 +732,11 @@ class _Sentence:
 
 
 def _usable_sentences(text: str) -> tuple[list[_Sentence], int]:
-    whole = _BROKEN_LINE.sub(" ", text)
-    joined = PARAGRAPH_SEPARATOR.join(line for line in whole.split("\n") if line.strip())
+    return _sentences_of(_BROKEN_LINE.sub(" ", text).split("\n"))
+
+
+def _sentences_of(lines: list[str]) -> tuple[list[_Sentence], int]:
+    joined = PARAGRAPH_SEPARATOR.join(line for line in lines if line.strip())
     instructions = instruction_spans(joined)
     kept, skipped = [], 0
     for start, end in sentence_spans(joined):
@@ -687,6 +771,150 @@ def _short_summary(sentences: list[_Sentence]) -> tuple[str, int]:
     return " ".join(sentence.text for sentence in sentences[:used]), used
 
 
+def _terms(text: str) -> set[str]:
+    return {
+        stem(word.value)
+        for word in split_words(_POSSESSIVE.sub("", text))
+        if len(word.value) >= 3 and not word.value.isdigit() and word.value not in FUNCTION_WORDS
+    } - _WEAK_WORDS
+
+
+@dataclass(frozen=True)
+class _Passage:
+    block: int
+    at: int
+    text: str
+    terms: frozenset[str]
+    year: int | None
+
+
+def _latest_year(text: str, ceiling: int) -> int | None:
+    return max((int(year) for year in _YEAR.findall(text) if int(year) <= ceiling), default=None)
+
+
+def _recency(year: int | None, article_year: int) -> float:
+    if year is None:
+        return 1.0
+    return 1.0 + RECENCY_WEIGHT * max(0.0, 1.0 - max(0, article_year - year) / RECENT_YEARS)
+
+
+def _stands_alone(sentence: str) -> bool:
+    return bool(_SENTENCE_END.search(sentence)) and not _POINTS_ELSEWHERE.search(sentence)
+
+
+def _passages(blocks: list[_Block], sentences: list[_Sentence], bearing: set[str], article_year: int) -> list[_Passage]:
+    found = []
+    grouped: dict[int, list[str]] = {}
+    for sentence in sentences:
+        grouped.setdefault(sentence.paragraph, []).append(sentence.text)
+    reached: dict[str, int] = {}
+    for number, lines in grouped.items():
+        section = next(iter(blocks[number].path), "")
+        headed = _latest_year(" ".join(blocks[number].path).replace("present", str(article_year)), article_year)
+        for at in range(len(lines)):
+            if (at and _LEANS_BACK.match(lines[at])) or not _stands_alone(lines[at]):
+                continue
+            text = lines[at]
+            for line in lines[at + 1 :]:
+                if len(text) + len(line) + 1 > PASSAGE_CHARS or not _stands_alone(line):
+                    break
+                text = f"{text} {line}"
+            if len(text) > MAX_HISTORY_CHARS:
+                continue
+            earlier = _latest_year(" ".join(lines[:at]), article_year) or headed or reached.get(section)
+            year = _latest_year(text, article_year) or earlier
+            found.append(_Passage(number, at, text, frozenset(_terms(text) & bearing), year))
+        last = _latest_year(" ".join(lines), article_year)
+        if section and last:
+            reached[section] = last
+    return found
+
+
+def _word_weights(blocks: list[_Block], bearing: set[str], article: _Article) -> dict[str, float]:
+    spread = Counter(term for block in blocks for term in _terms(block.text) & bearing)
+    headline = {stem(word) for word in article.headline}
+    return {
+        term: (math.log((len(blocks) + 1) / (count + 1)) + BASE_WORD_WEIGHT) * (NAME_WEIGHT if term in article.names else 1.0)
+        + (HEADLINE_BONUS if term in headline else 0.0)
+        for term, count in spread.items()
+    }
+
+
+def _bearing_passages(passages: list[_Passage], weights: dict[str, float], article_year: int) -> list[_Passage]:
+    def weight(passage: _Passage, covered: set[str]) -> float:
+        return sum(weights.get(term, 0.0) * (REPEATED_WORD_SHARE if term in covered else 1.0) for term in passage.terms)
+
+    left = [item for item in passages if len(item.terms) >= MIN_BEARING_WORDS and weight(item, set()) >= MIN_BEARING_WEIGHT]
+    if any(item.year is not None and article_year - item.year < RECENT_YEARS for item in left):
+        left = [item for item in left if item.year is None or article_year - item.year < OLD_YEARS]
+    best_score = max((weight(item, set()) * _recency(item.year, article_year) for item in left), default=0.0)
+    left = [item for item in left if weight(item, set()) * _recency(item.year, article_year) >= MIN_SHARE_OF_BEST * best_score]
+    chosen: list[_Passage] = []
+    covered: set[str] = set()
+    size = 0
+    while left and len(chosen) < HISTORY_PASSAGES:
+        left = [item for item in left if size + len(item.text) + 1 <= MAX_HISTORY_CHARS]
+        left = [item for item in left if all(item.block != other.block for other in chosen)]
+        if not left:
+            break
+        best = max(left, key=lambda item: (weight(item, covered) * _recency(item.year, article_year), -item.block, -item.at))
+        chosen.append(best)
+        covered |= best.terms
+        size += len(best.text) + 1
+    return sorted(chosen, key=lambda item: (item.block, item.at))
+
+
+def _headings(names: list[str]) -> str:
+    kept: list[str] = []
+    for name in dict.fromkeys(names):
+        if len("; ".join([*kept, name])) > MAX_TITLE_CHARS:
+            break
+        kept.append(name)
+    return "; ".join(kept) or names[0][:MAX_TITLE_CHARS]
+
+
+def _is_history_section(heading: str) -> bool:
+    return bool(_HISTORY_HEADING.search(heading)) and not _OTHER_HISTORY.search(heading)
+
+
+def _latest_of_history(blocks: list[_Block], sentences: list[_Sentence]) -> tuple[str, list[str], bool] | None:
+    heading = next((block.path[0] for block in blocks if block.path and _is_history_section(block.path[0])), None)
+    if heading is None:
+        return None
+    within = [item for item in sentences if blocks[item.paragraph].path[:1] == (heading,)]
+    if not within:
+        return None
+    first, size = len(within), 0
+    for number in reversed(list(dict.fromkeys(item.paragraph for item in within))):
+        lines = [at for at, item in enumerate(within) if item.paragraph == number]
+        size += sum(len(within[at].text) + 1 for at in lines)
+        if size > MAX_HISTORY_CHARS:
+            break
+        first = lines[0]
+    if first == len(within):
+        last = within[-1].paragraph
+        told, _ = _paragraphs([item for item in within if item.paragraph == last], MAX_HISTORY_CHARS)
+        return (heading[:MAX_TITLE_CHARS], told, True) if told else None
+    told, _ = _paragraphs(within[first:], MAX_HISTORY_CHARS)
+    return heading[:MAX_TITLE_CHARS], told, first > 0
+
+
+def _history(text: str, page: _Page, article: _Article, shown: str) -> tuple[tuple[str, list[str], bool] | None, int]:
+    blocks = _blocks(text)
+    sentences, _ = _sentences_of([block.text for block in blocks if not block.path])
+    body_sentences, skipped = _sentences_of([block.text for block in blocks if block.path])
+    lead = sum(not block.path for block in blocks)
+    sentences = [item for item in sentences if item.text not in shown]
+    sentences += [_Sentence(item.paragraph + lead, item.text) for item in body_sentences]
+    bearing = (set(article.stems) & _terms(article.folded)) - _terms(page.title)
+    passages = _passages(blocks, sentences, bearing, article.year)
+    chosen = _bearing_passages(passages, _word_weights(blocks, bearing, article), article.year)
+    if not chosen:
+        return _latest_of_history(blocks, sentences), skipped
+    names = [blocks[item.block].path[-1] if blocks[item.block].path else INTRODUCTION for item in chosen]
+    return (_headings(names), [item.text for item in chosen], True), skipped
+
+
 def reference_wording(count: ReferenceCount | None) -> tuple[str, str | None]:
     if count is None:
         return "Lumen could not count this page's links to outside sites.", None
@@ -705,18 +933,16 @@ def reference_wording(count: ReferenceCount | None) -> tuple[str, str | None]:
 
 
 def _topic(
-    kind: Kind, page: _Page, matched: list[str], count: ReferenceCount | None, history: tuple[str, str] | None
+    kind: Kind, page: _Page, matched: list[str], count: ReferenceCount | None, text: str | None, article: _Article
 ) -> BackgroundTopic | None:
     sentences, skipped = _usable_sentences(page.lead)
     if not sentences:
         return None
     summary, used = _short_summary(sentences)
     more, cut = _paragraphs(sentences[used:], MAX_MORE_CHARS)
-    heading, told = None, []
-    if history is not None:
-        usable, refused = _usable_sentences(history[1])
-        told, shortened = _paragraphs(usable, MAX_HISTORY_CHARS)
-        heading, cut, skipped = history[0] if told else None, cut or shortened, skipped + refused
+    history, refused = _history(text, page, article, " ".join([summary, *more])) if text else (None, 0)
+    heading, told, shortened = history or (None, [], False)
+    cut, skipped = cut or shortened, skipped + refused
     note, warning = reference_wording(count)
     return BackgroundTopic(
         kind=kind,
@@ -836,9 +1062,9 @@ def look_up_background(
         if wanted:
             chosen = _choose(lookup, _in_order(list(wanted.values()), article), article, rejected)
             counts = [_lookup_pool.submit(_references, lookup.client, page) for _, page, _ in chosen]
-            histories = [_lookup_pool.submit(_history, lookup.client, page) for _, page, _ in chosen]
-            for (kind, page, words), count, history in zip(chosen, counts, histories, strict=True):
-                found = _topic(kind, page, words, lookup.answer(count), lookup.answer(history))
+            texts = [_lookup_pool.submit(_page_text, lookup.client, page) for _, page, _ in chosen]
+            for (kind, page, words), count, text in zip(chosen, counts, texts, strict=True):
+                found = _topic(kind, page, words, lookup.answer(count), lookup.answer(text), article)
                 topics.extend([found] if found else [])
             reason = None if topics else "wikipedia_failed" if lookup.problems else "no_pages"
     except WikipediaError as exc:

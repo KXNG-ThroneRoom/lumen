@@ -49,8 +49,9 @@ The `/inspect` page has one main flow. Add an article link, pasted text or a scr
 
 The result opens with a short summary, and the rest unfolds from it:
 
-- **At a glance** gives the number of claims, articles read and independent sources, then one line each for where reports differ, what others add, what is still open, history, and gaps in the search. Each line links to its section. Fixed rules in `src/app/inspect/glance.ts` count these from the stored briefing. No model is called, and nothing rates the article as a whole.
-- **Claims** are closed rows: number, status, sources for and against, and up to two lines of the claim. They keep the article's order. The first five show at first, with any other where reports differ or may differ, and a button shows all.
+- **At a glance** gives the number of claims, articles read and independent sources, then one line each for where reports differ, what others add, what is still open, history, and gaps in the search. Under a line it gives up to two examples in plain words: the claim that differs and the passage against it, a detail another outlet adds, or the main claim left open and the most common reasons. The gaps line names what was missing from the search. Each line links to its section. Fixed rules in `src/app/inspect/glance.ts` take all of this from the stored briefing. No model is called, and nothing rates the article as a whole.
+- **Claims** are closed rows: number, status, sources for and against, and up to two lines of the claim. They keep the article's order. Five show at first, the checkable ones closest to the headline, with any other where reports differ or may differ, and a button shows all.
+- **A repeated open question shows once,** with the number of claims it applies to and their numbers.
 - **Limits stay in reach.** The briefing's notice, the caution about confidence bands and the main cautions are always visible, also while a run is in progress. The full list of limits, the notes on the search, and each claim's reasons are one tap away. If the ledger check fails, the warning is the first thing on the page.
 - **Light and dark** follow the device setting on this page. The home page is dark only.
 
@@ -58,7 +59,7 @@ The result opens with a short summary, and the rest unfolds from it:
 | --- | --- | --- |
 | Input | Article link, pasted text, or a PNG, JPEG or WebP image up to 7 MB | `POST /ingest/url`, `/ingest/text`, `/ingest/screenshot` |
 | In other reports, not found here | Up to six details from other reports, with exact quotes, links and the number of independent sources. Two are open, the rest unfold | `POST /documents/{id}/analyze`, `GET /documents/{id}/briefing` |
-| History and context | Up to four topics, closed at first. Each opens to Wikipedia's own words, with the page link, license, last edit and a count of government sites among its links to outside sites. A warning about one country's sites is always visible. The words sent to Wikipedia unfold too | `POST /documents/{id}/analyze`, `GET /documents/{id}/briefing` |
+| History and context | Up to four topics, closed at first. Each opens to Wikipedia's own words, with history passages that bear on the story, the page link, license, last edit and a count of government sites among its links to outside sites. A warning about one country's sites is always visible. The words sent to Wikipedia unfold too | `POST /documents/{id}/analyze`, `GET /documents/{id}/briefing` |
 | Claims and evidence | Closed rows that open to the exact quote, status, confidence band, passages for and against, reasons, what would change it, rule IDs and limits | `POST /documents/{id}/analyze`, `GET /documents/{id}/briefing` |
 | Independent sources | The count, then articles grouped by origin and notes on gaps, which unfold, the words sent out in each search, and a form to compare more links or text | `GET /documents/{id}/coverage` |
 | What Lumen did | The recorded steps and the ledger check | `GET /documents/{id}`, `GET /ledger/verify` |

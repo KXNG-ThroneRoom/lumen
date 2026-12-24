@@ -2,11 +2,12 @@
 
 import type { ReactNode } from 'react';
 import { claimStatus, countOf } from './format';
-import { summarize, type Glance } from './glance';
-import type { BackgroundContext, DocumentBriefing, UnmentionedDetails } from './types';
+import { differences, openSummary, searchGaps, shortened, summarize, type Difference, type Glance } from './glance';
+import type { BackgroundContext, DocumentBriefing, StoredDocument, UnmentionedDetails } from './types';
 import styles from './inspect.module.css';
 
 const TOPICS_NAMED = 2;
+const EXAMPLES = 2;
 
 function differText(glance: Glance): string {
   const parts: string[] = [];
@@ -35,6 +36,38 @@ function addedText(found: UnmentionedDetails, glance: Glance): string {
   return `${countOf(glance.detailsListed, 'detail', 'details')} not found here.${more}`;
 }
 
+function differPoint(item: Difference, related: Record<string, StoredDocument>): string {
+  const lead = `${item.forecast ? 'Forecast' : 'This article'}: \u201c${item.claim}\u201d`;
+  if (!item.passage) return lead;
+  const outlet = (item.documentId ? related[item.documentId]?.site_name : null) ?? 'Another report';
+  const how = item.bothWays ? ', in a passage that points both ways' : '';
+  return `${lead} ${outlet}${how}: \u201c${item.passage}\u201d`;
+}
+
+function openPoints(briefing: DocumentBriefing, glance: Glance): string[] {
+  if (glance.openQuestions === 0) return [];
+  const headline = briefing.document.title ?? '';
+  const found = openSummary(briefing.scored_claims, briefing.unresolved_questions, headline, EXAMPLES);
+  const reasons = found.reasons.map(
+    ({ reason, claims }) => `For ${countOf(claims, 'claim', 'claims')}: ${reason}`,
+  );
+  return found.claim ? [`Not settled: \u201c${found.claim}\u201d`, ...reasons] : reasons;
+}
+
+function addedPoints(found: UnmentionedDetails): string[] {
+  return found.details.slice(0, EXAMPLES).map((detail) => {
+    const words = detail.new_words ?? detail.quotes[0]?.quote ?? '';
+    const outlet = detail.quotes[0]?.outlet ?? 'Another report';
+    return `${outlet}: \u201c${shortened(words)}\u201d`;
+  });
+}
+
+function gapsText(briefing: DocumentBriefing, glance: Glance): string {
+  const gaps = searchGaps(briefing.independence_summary.warnings).join('; ');
+  const notes = `${countOf(glance.searchNotes, 'note', 'notes')} on the search and source count.`;
+  return gaps ? `${gaps.charAt(0).toUpperCase()}${gaps.slice(1)}. ${notes}` : notes;
+}
+
 function historyText(context: BackgroundContext): string {
   const named = context.topics.slice(0, TOPICS_NAMED).map((topic) => topic.title);
   const more = context.topics.length - named.length;
@@ -42,13 +75,20 @@ function historyText(context: BackgroundContext): string {
   return `${named.join('; ')}${more > 0 ? `; and ${more} more` : ''} (${context.source}).`;
 }
 
-function Row({ target, title, children }: { target: string; title: string; children: ReactNode }) {
+function Row({ target, title, points = [], children }: { target: string; title: string; points?: string[]; children: ReactNode }) {
   return (
     <li>
       <a href={`#${target}`} className={styles.glanceLink}>
         <span className={styles.glanceTitle}>{title}</span>:{' '}
         <span className={styles.glanceText}>{children}</span>
       </a>
+      {points.length > 0 ? (
+        <ul className={styles.glancePoints} aria-label={`${title}, in short`}>
+          {points.map((point, index) => (
+            <li key={index}>{point}</li>
+          ))}
+        </ul>
+      ) : null}
     </li>
   );
 }
@@ -98,10 +138,12 @@ export function Tally({ briefing }: { briefing: DocumentBriefing }) {
   );
 }
 
-export function GlanceSection({ briefing }: { briefing: DocumentBriefing }) {
+export function GlanceSection({ briefing, related }: { briefing: DocumentBriefing; related: Record<string, StoredDocument> }) {
   const glance = summarize(briefing);
   const found = briefing.unmentioned_details;
   const context = briefing.background;
+  const headline = briefing.document.title ?? '';
+  const differing = differences(briefing.scored_claims, headline, EXAMPLES).map((item) => differPoint(item, related));
   return (
     <section className={styles.card} aria-labelledby="glance-heading">
       <h2 id="glance-heading" className={styles.panelTitle}>
@@ -110,7 +152,7 @@ export function GlanceSection({ briefing }: { briefing: DocumentBriefing }) {
       <Tally briefing={briefing} />
       <ul className={styles.glanceList}>
         {glance.claims > 0 ? (
-          <Row target="claims-heading" title="Where reports differ">
+          <Row target="claims-heading" title="Where reports differ" points={differing}>
             {differText(glance)}
             {glance.checkersDisagree > 0
               ? ` Checkers disagree on a passage for ${countOf(glance.checkersDisagree, 'claim', 'claims')}.`
@@ -118,12 +160,16 @@ export function GlanceSection({ briefing }: { briefing: DocumentBriefing }) {
           </Row>
         ) : null}
         {found ? (
-          <Row target="unmentioned-heading" title="What others add">
+          <Row target="unmentioned-heading" title="What others add" points={addedPoints(found)}>
             {addedText(found, glance)}
           </Row>
         ) : null}
         {glance.claims > 0 ? (
-          <Row target={briefing.unresolved_questions.length > 0 ? 'open-heading' : 'claims-heading'} title="Still open">
+          <Row
+            target={briefing.unresolved_questions.length > 0 ? 'open-heading' : 'claims-heading'}
+            title="Still open"
+            points={openPoints(briefing, glance)}
+          >
             {openText(glance)}
           </Row>
         ) : null}
@@ -134,7 +180,7 @@ export function GlanceSection({ briefing }: { briefing: DocumentBriefing }) {
         ) : null}
         {glance.searchNotes > 0 ? (
           <Row target="sources-heading" title="Gaps">
-            {`${countOf(glance.searchNotes, 'note', 'notes')} on the search and source count.`}
+            {gapsText(briefing, glance)}
           </Row>
         ) : null}
       </ul>
