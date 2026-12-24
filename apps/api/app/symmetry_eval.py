@@ -15,8 +15,8 @@ from .audit import canonical_json
 from .claims import extract_claims
 from .claims.extract import EXTRACTION_LIMITATIONS
 from .claims.types import ExtractionRun
+from .coverage import current_coverage_report
 from .evidence import check_evidence
-from .evidence.check import latest_coverage_report
 from .evidence.claimreview import INDEX_ENV_VAR
 from .evidence.types import EvidenceRun
 from .ingest import ingest_text
@@ -459,7 +459,7 @@ def _run(case: TwinCase, store: Store, canary: Canary | None = None) -> _Run:
     extraction = _extract(case, store, subject, canary.proposals if canary else [])
     briefing = analyze_document(subject, store, deterministic_only=True, related_document_ids=list(names))
     framing = analyze_framing(subject, store, deterministic_only=True)
-    evidence, coverage = _latest_evidence(store, subject), latest_coverage_report(store, subject)
+    evidence, coverage = _latest_evidence(store, subject), current_coverage_report(store, subject)
     if coverage is None:
         raise ValueError(f"{case.id}: no independence report was stored")
     named = {**names, subject: "article"}

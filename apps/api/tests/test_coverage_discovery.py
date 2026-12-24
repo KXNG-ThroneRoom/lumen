@@ -325,6 +325,21 @@ def test_failed_and_unrelated_results_are_passed_over_until_enough_are_read(stor
     assert any("share few names with the subject" in item for item in report.warnings)
 
 
+def test_pages_that_copy_narration_do_not_end_the_search_early(store, search_url):
+    subject = add(store, INDEPENDENT[0], title=TITLE)
+    narration = " ".join(retold(0).split()[:48])
+    longer = " ".join(f"other{item}" for item in range(120))
+    pages = {f"good{index}.example.com/x": page(f"Report {index}", retold(index)) for index in range(6)}
+    pages["copy.example.com/x"] = page("A longer report", f"{narration}\n\n{longer}")
+    order = ["good0", "copy", *(f"good{index}" for index in range(1, 6))]
+
+    report = discover(store, subject, search(hits(*(f"https://{name}.example.com/x" for name in order))), pages)
+
+    copied = [item for cluster in report.clusters for item in cluster.overlap_receipts if item.match_kind == "shared_narration"]
+    assert copied
+    assert report.total_articles == 2 + ENOUGH_RELATED
+
+
 def test_the_same_story_from_another_time_is_left_out(store, search_url):
     subject = fetch(store, "https://own.example.com/story", page(TITLE, INDEPENDENT[0], published="2026-03-13T09:00:00Z"))
     pages = {

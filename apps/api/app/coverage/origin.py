@@ -9,12 +9,20 @@ from hashlib import sha256
 from itertools import combinations
 
 from .documents import CoverageDocument, share_entities, share_subject, url_host, url_key
+from .publisher import publisher_domain, shared_publisher
+from .similarity import Fingerprint, containment, split_words
 from .social import handle_mentions, post_references, quoted_posts
 from .types import MAX_RECEIPT_CHARS, CoverageCluster, DependencySignal, OverlapReceipt, SignalKind
 
 BYLINE_WINDOW = timedelta(hours=48)
 HANDLE_WINDOW = timedelta(hours=72)
 COPY_KINDS = frozenset({"exact_copy", "near_duplicate", "trimmed_reprint"})
+JOINING_KINDS = COPY_KINDS | {"shared_narration"}
+MIN_HEADLINE_WORDS = 6
+MAX_CAPTION_WORDS = 40
+MIN_CAPTURE_CONTAINMENT = 0.20
+MIN_CAPTURE_RUNS = 10
+CAPTURE_WINDOW = timedelta(days=30)
 CREDIT_EDGE_CHARS = 300
 IMAGE_CREDIT_CHARS = 200
 _QUOTED_FROM = "the same words quoted from a "
@@ -506,16 +514,97 @@ def _streams(
     return [_Stream(roots[key], members) for key, members in gathered.items()]
 
 
+def _headlines(page: CoverageDocument) -> set[str]:
+    title = page.title or ""
+    shown = [title, *(title.rpartition(mark)[0] for mark in (" - ", " | ", " – ", " — "))]
+    found = {" ".join(word.value for word in split_words(item)) for item in shown}
+    return {item for item in found if len(item.split()) >= MIN_HEADLINE_WORDS}
+
+
+def _shown_headline(capture: CoverageDocument, page: CoverageDocument) -> str | None:
+    wanted = _headlines(page)
+    lines = [*capture.text.split("\n\n"), *capture.text.split("\n")]
+    shown = next((item for item in lines if " ".join(word.value for word in split_words(item)) in wanted), None)
+    if shown is None:
+        return None
+    rest = len(capture.fingerprint.words) - len(split_words(shown))
+    alike = containment(capture.fingerprint.shingles, page.fingerprint.shingles)
+    return shown if rest <= MAX_CAPTION_WORDS or alike >= MIN_CAPTURE_CONTAINMENT else None
+
+
+@dataclass(frozen=True)
+class _Capture:
+    capture: CoverageDocument
+    page: CoverageDocument
+    headline: str
+    joined: bool
+
+
+def _shares_body(capture: CoverageDocument, page: CoverageDocument, headline: str) -> bool:
+    title = Fingerprint(headline).shingles
+    body = capture.fingerprint.shingles - title
+    shared = body & page.fingerprint.shingles
+    return len(shared) >= MIN_CAPTURE_RUNS and len(shared) >= MIN_CAPTURE_CONTAINMENT * len(body)
+
+
+def _captured_pages(ordered: list[CoverageDocument]) -> list[_Capture]:
+    found = []
+    for capture in ordered:
+        if capture.host is not None:
+            continue
+        shown = [
+            (page, headline)
+            for page in ordered
+            if page.host is not None and (headline := _shown_headline(capture, page)) is not None
+        ]
+        same_text = [page for page, headline in shown if _shares_body(capture, page, headline)]
+        newest = [page for page, _ in shown if page.published.moment is not None][-1:]
+        anchors = same_text or newest
+        for page, headline in shown:
+            near = not anchors or any(
+                page is anchor or page.published.within(anchor.published, CAPTURE_WINDOW) is not False for anchor in anchors
+            )
+            found.append(_Capture(capture, page, headline, near))
+    return found
+
+
+def _outside_origins(document: CoverageDocument, evidence: list[OriginEvidence]) -> set[str]:
+    own = publisher_domain(document.host)
+    names = {_origin_key(item) for item in (document.site_name, document.source_label, document.host) if item}
+    domains = {wire.label: wire.domains for wire in WIRE_SERVICES}
+    found = set()
+    for item in evidence:
+        if item.signal_kind == "wire_credit":
+            outside = not _on_domain(document.host, domains[item.origin_label])
+        elif item.signal_kind == "syndication_notice":
+            linked = item.link_key.startswith("page:")
+            outside = publisher_domain(item.origin_label) != own if linked else item.link_key not in names
+        else:
+            outside = item.signal_kind == "press_release_origin" and item.link_key.startswith("origin:")
+        if outside:
+            found.add(item.link_key)
+    return found
+
+
+def _publisher_links(ordered: list[CoverageDocument], evidence: dict[str, list[OriginEvidence]]) -> list[_Link]:
+    origins = {item.document_id: _outside_origins(item, evidence[item.document_id]) for item in ordered}
+    return [
+        _Link(left.document_id, right.document_id, "same_publisher", f"the publisher {domain}")
+        for left, right in combinations(ordered, 2)
+        if origins[left.document_id] == origins[right.document_id] and (domain := shared_publisher(left, right)) is not None
+    ]
+
+
 def _reasons(members: list[str], links: list[_Link], receipts: list[OverlapReceipt]) -> list[str]:
     reasons = [
         f"{item.match_kind}: {item.target_doc_id} repeats text found in {item.source_doc_id} "
         f"(containment {item.containment_ratio:.2f}, Jaccard {item.shingle_jaccard:.2f})."
         for item in receipts
-        if item.match_kind in COPY_KINDS
+        if item.match_kind in JOINING_KINDS
     ]
     shared: dict[tuple[str, str], set[str]] = defaultdict(set)
     for link in links:
-        if link.kind not in COPY_KINDS:
+        if link.kind not in JOINING_KINDS:
             shared[(link.kind, link.detail)].update((link.left, link.right))
     for (kind, detail), holders in sorted(shared.items()):
         listed = ", ".join(item for item in members if item in holders)
@@ -553,6 +642,7 @@ def _stream_warnings(
     citations: Iterable[tuple[str, str]],
     unrelated: Iterable[tuple[str, str]],
     conflicts: Iterable[tuple[str, list[str]]],
+    captures: Iterable[_Capture],
 ) -> list[str]:
     warnings: list[str] = []
     undated = [item.document_id for item in ordered if item.published.moment is None]
@@ -614,6 +704,31 @@ def _stream_warnings(
                 f"{', '.join(sorted(members))} mention {origin} but link to different posts, so it is unclear which "
                 "post each one relies on. They were not grouped by it."
             )
+    shown_on: dict[str, list[str]] = defaultdict(list)
+    for item in captures:
+        if item.joined:
+            shown_on[item.capture.document_id].append(item.page.document_id)
+        elif stream_of[item.capture.document_id] != stream_of[item.page.document_id]:
+            warnings.append(
+                f"{item.capture.document_id} shows a headline that {item.page.document_id} also has, but that page was "
+                f"published more than {CAPTURE_WINDOW.days} days apart from the closest match, so it was not joined. If it is "
+                "the page shown, do not read it as independent support."
+            )
+    for capture_id, pages in shown_on.items():
+        if len(pages) > 1:
+            warnings.append(
+                f"{capture_id} shows a headline found on more than one page: {', '.join(pages)}. It is unclear which page "
+                "it came from, so all of them were counted as one stream. The stream count may be too low."
+            )
+    divided: dict[str, set[str]] = defaultdict(set)
+    for left, right in combinations(ordered, 2):
+        if stream_of[left.document_id] != stream_of[right.document_id] and (domain := shared_publisher(left, right)):
+            divided[domain].update((left.document_id, right.document_id))
+    for domain, holders in sorted(divided.items()):
+        warnings.append(
+            f"{', '.join(sorted(holders))} come from one publisher ({domain}) but are counted in more than one stream, "
+            "because they do not credit the same outside source, or only some of them credit one."
+        )
     for item in cross:
         warnings.append(
             f"{item.source_doc_id} and {item.target_doc_id} share a passage but were kept as separate streams. "
@@ -632,9 +747,16 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
     links = [
         _Link(item.source_doc_id, item.target_doc_id, item.match_kind, "")
         for item in receipts
-        if item.match_kind in COPY_KINDS
+        if item.match_kind in JOINING_KINDS
     ]
+    captures = _captured_pages(ordered)
+    joined_captures = [item for item in captures if item.joined]
+    for item in joined_captures:
+        detail = f"a headline from {item.page.host}, shown in text that Lumen did not read from a web address"
+        links.append(_Link(item.capture.document_id, item.page.document_id, "captured_page", detail))
     links.extend(_shared_origin_links(ordered, evidence))
+    publisher_links = _publisher_links(ordered, evidence)
+    links.extend(publisher_links)
     conflicts: list[tuple[str, list[str]]] = []
     for found, unclear in (_handle_links(ordered, evidence), _quote_links(ordered, evidence)):
         links.extend(found)
@@ -645,6 +767,15 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
         for document_id, items in evidence.items()
         for item in items
     }
+    first_from_publisher: dict[str, _Link] = {}
+    for link in publisher_links:
+        first_from_publisher.setdefault(link.right, link)
+    for link in first_from_publisher.values():
+        address = _receipt(by_id[link.right], by_id[link.right].final_url or "")
+        signals.add((link.right, "same_publisher", address, link.detail.removeprefix("the publisher "), link.left))
+    for item in joined_captures:
+        shown = _receipt(item.capture, item.headline)
+        signals.add((item.capture.document_id, "captured_page", shown, item.page.outlet, item.page.document_id))
     for earlier, later in combinations(ordered, 2):
         same_page = sorted(earlier.page_urls.keys() & later.page_urls.keys())
         if same_page:
@@ -711,6 +842,6 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
         ],
         cross_stream_overlaps=cross,
         warnings=_stream_warnings(
-            ordered, evidence, stream_of, cross, citations, unrelated, conflicts
+            ordered, evidence, stream_of, cross, citations, unrelated, conflicts, captures
         ),
     )

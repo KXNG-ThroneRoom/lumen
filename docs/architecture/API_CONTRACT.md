@@ -371,7 +371,7 @@ Compares a stored document with related articles and counts how many separate ev
 | `related_document_ids` | list of strings | `[]` | Up to 30 stored documents. |
 | `related_urls` | list of strings | `[]` | Up to 10. Each is fetched and stored as by `POST /ingest/url`. |
 | `discover` | boolean | `false` | Searches for related articles with built-in news feeds, GDELT, Google News and, if the operator set `LUMEN_SEARCH_URL`, a self-hosted Firecrawl server. |
-| `max_candidates` | integer | `10` | 1 to 10. The most search results Lumen will try to fetch. It stops earlier once six related articles that are not copies have been read. |
+| `max_candidates` | integer | `10` | 1 to 10. The most search results Lumen will try to fetch. It stops earlier once six related articles that neither copy another article nor repeat its narration have been read. |
 
 Response: an `IndependenceReport` plus `failed_urls`. It never includes full article text.
 
@@ -384,7 +384,7 @@ Response: an `IndependenceReport` plus `failed_urls`. It never includes full art
 | `cross_stream_overlaps[]` | Shared passages between articles that were kept in separate streams. |
 | `dependency_signals[]` | `document_id`, `signal_kind`, `matched_text`, `origin_label`, `target_document_id`. |
 | `warnings` | What the reader needs to know about this count. When there are more articles than streams, the first states both numbers. |
-| `rule_version` | `lumen.independence.v0.1`. |
+| `rule_version` | `lumen.independence.v0.2`. A report stored under older rules is never used by a new analysis or evidence check: its articles are grouped again first. It can still be read back, with its own version, and stays in the briefing, with a warning, until the document is analyzed again. |
 | `limitations`, `created_at` | As elsewhere. |
 | `metadata.discovery` | Null when no search was asked for. Otherwise `query` (the first search), `queries` (the title search and the claim searches), `claim_searches[]` (`claim_id` and the `query` made from it), `selected_urls` (the results Lumen tried to fetch) and `services[]`: `name`, `host`, `outcome` (`answered` if at least one search was answered, else `failed`), `sent_queries` (exactly what was sent to that service), `returned_urls`, and `hidden_links`, the number of links that did not reveal the publisher. |
 | `failed_urls[]` | `url`, `code`, `stage`, `message` for each entry in `related_urls` that could not be read. The rest of the analysis still runs. |
@@ -396,9 +396,10 @@ Response: an `IndependenceReport` plus `failed_urls`. It never includes full art
 | `exact_copy` | Same words, or Jaccard of at least 0.92 | yes |
 | `near_duplicate` | Jaccard of at least 0.45 | yes |
 | `trimmed_reprint` | Containment of at least 0.65 | yes |
+| `shared_narration` | Outside quotation marks: containment of at least 0.40, at least 30 shared runs of five words, and an unbroken run of at least 18 shared words | yes |
 | `shared_passage` | An unbroken run of at least 18 shared words | no, but disclosed |
 
-Unless the two texts are word for word the same, the first three also need at least 18 shared words. `shared_excerpt` is copied from the source document, at most 240 characters, and never more than half the words of the shorter article. `source_doc_id` is the earlier article.
+Unless the two texts are word for word the same, the first three also need at least 18 shared words. For `shared_narration`, `containment_ratio` and `shingle_jaccard` still describe the whole texts, quotations included. `shared_excerpt` is copied from the source document, at most 240 characters, and never more than half the words of the shorter article. `source_doc_id` is the earlier article.
 
 **Dependency signals.** `matched_text` is the credit, link or sentence that was found, cut to 120 characters and to half the length of the document's text, whichever is shorter.
 
@@ -406,12 +407,16 @@ Unless the two texts are word for word the same, the first three also need at le
 | --- | --- | --- |
 | `wire_credit` | Dateline, byline, "Reporting by" line, closing credit, copyright line or publisher naming Associated Press, Reuters, Agence France-Presse, Bloomberg News or Storyful. Photo and image credits such as "Credit: Reuters" do not count. | another article has the same credit and shares names |
 | `press_release_origin` | PR Newswire, Business Wire or GlobeNewswire credit, or a link to a press release | same credit and shared names, or the same link |
-| `syndication_notice` | "Originally published by", "Distributed by" and similar, a canonical link to another site, or two articles with the same address | same notice and shared names, the named outlet is in the set and shares names, or the same address |
+| `syndication_notice` | "Originally published by", "Distributed by" and similar, a canonical link to another site, or two fetched articles with the same address | same notice and shared names, the named outlet is in the set and shares names, or the same address |
 | `single_social_origin` | A link to a post, a handle next to wording such as "in a post on X", or words quoted from a post on a named platform | same post; or same handle, shared names and dates not known to be more than 72 hours apart; or same platform, a speaker name in common and the same quoted words |
 | `shared_byline_dateline` | The same named author on two articles that share names, published within 48 hours. Both dates must be known. | always |
 | `citation_link` | A link to another analyzed article on a related subject, or wording that credits its outlet or wire service | the citing article joins the stream it depends on, but never joins two streams to each other |
 | `circular_reference` | Citations that lead back to where they started | always |
+| `captured_page` | A page's headline of at least six words, standing on its own line in the words of a screenshot or pasted text that Lumen did not fetch. A title supplied separately does not count. If that text has more than 40 other words, the two must also have a containment of at least 0.20: shared five-word runs over the runs of whichever text is shorter. A link, outlet or date supplied by the user is not checked and never prevents the match. | the page shares text with the capture beyond the headline (at least 10 five-word runs making up 20% of the capture's own), or was published within 30 days of a page that does. If no page shares such text, pages within 30 days of the newest match join. Only the pages' own dates are used, and a page without a date joins. All pages that qualify join. `warnings` names them, and any matching page left out |
+| `same_publisher` | Two fetched articles with the same publisher | both credit the same outside origins, or none. Only each article's own address, site name and credits decide this, so no other page can prevent it |
 
+- **Publisher.** Two articles have the same publisher if they have the same host, or if they have the same registrable domain (such as `cnn.com`) and the same site name. Names alone never join: `abcnews.com` and `abc.net.au` stay separate. `bbc.co.uk` and `bbc.com` are treated as one, as are `abcnews.go.com` and `abcnews.com`. Sites on hosts such as `substack.com` are separate publishers. Platforms and aggregators such as `medium.com`, `msn.com` and `yahoo.com` are not publishers. Only addresses Lumen fetched count. An address supplied by the user with pasted text or a screenshot is shown to the reader but never joins anything, keeps anything apart or appears in a receipt. A canonical link is different: a fetched page states it about itself, Lumen does not check it, and it can join that page to the address it names.
+- **Outside origin.** A wire credit, a press release service credit, or a republication notice that names someone else. A wire story that carries its credit therefore stays out of its publisher's own stream. A copy without a credit counts with the publisher that printed it, and so links that publisher's other articles to the original. Articles by one publisher that remain in different streams are named in `warnings`.
 - "Shares names" means at least three capitalized names in common, making up at least 40% of the names in the article with fewer.
 - A link counts as a citation only if the two articles share at least three names making up 20% of the names in the article with fewer, or at least five longer words making up 30% of such words in the article with fewer. A link to a social post always counts. Links that fail this test are listed in `warnings`.
 - An article that cites several separate sources, such as a roundup, is placed with the earliest of them. The others stay separate, and `warnings` names them. If a group of articles joined by other signals contains a citation, the whole group depends on the cited source only when the group's own root cites it.
@@ -442,7 +447,7 @@ Failures: 404 for an unknown document, 422 with code `related_document_not_found
 
 ### GET /documents/{document_id}/coverage
 
-Returns `latest`, `report_count` and `limitations`. `latest` is null and `report_count` is 0 if no analysis has run. 404 if the document is unknown. `latest` is the report stored most recently. Repeating an older, already stored analysis does not make it the latest.
+Returns `latest`, `rules_outdated`, `report_count` and `limitations`. `rules_outdated` is true if `latest` was made under older independence rules. `latest` is null and `report_count` is 0 if no analysis has run. 404 if the document is unknown. `latest` is the report stored most recently. Repeating an older, already stored analysis does not make it the latest.
 
 ### POST /documents/{document_id}/evidence
 
@@ -526,7 +531,7 @@ Opinions and claims that nothing could settle are listed but not compared.
 
 The run is stored as an `evidence_run` record with an `evidence_checked` ledger event. Repeating an identical run returns the stored one, with `replayed: true` on its calls, and adds no `evidence_checked` event. A missing event from an interrupted run is added next time.
 
-Failures return `detail` with `code`, `stage: "evidence"` and `message`: 404 for an unknown document or `not_extracted`, 422 for `evidence_document_not_found` or a malformed request, and the same model errors as claim extraction. Model errors are recorded in the ledger as `evidence_check_failed`, and no run is stored.
+Failures return `detail` with `code`, `stage: "evidence"` and `message`: 404 for an unknown document or `not_extracted`, 422 for `evidence_document_not_found`, for `stored_text_unavailable` when a needed document's stored text is missing or damaged, or for a malformed request, and the same model errors as claim extraction. If that document is found while an older report is being regrouped, `stage` can be `"coverage"`. Model errors are recorded in the ledger as `evidence_check_failed`, and no run is stored.
 
 ### GET /documents/{document_id}/evidence
 
@@ -671,7 +676,7 @@ Runs the stages and returns a `DocumentBriefing`: claims, coverage with backgrou
 | Stage | What happens |
 | --- | --- |
 | Claims | The latest stored claim list is reused, whatever model made it. If there is none, a model extracts one. To get a new list, call the claims route first. |
-| Coverage | Runs only if related documents, links or `discover` are given. Otherwise the latest stored report is used, if there is one. |
+| Coverage | Runs only if related documents, links or `discover` are given. Otherwise the latest stored report is used, if there is one. If it was made under older rules, the same articles are grouped again without a new search, the new report is stored, and a warning names the earlier one. |
 | Evidence | Compares the claims with every other document in that report. With no other documents, no model is called. |
 | Details in other reports | Runs beside the evidence stage if the report has another independent stream. Makes at most one model call, at `low` effort unless `effort` is given. A failure here does not fail the analysis. Described under "Unmentioned details". |
 | Background | Runs beside coverage and evidence if `discover` is true, a model is in use and `LUMEN_BACKGROUND` is not `off`. Makes one model call, at `low` effort unless `effort` is given, then asks Wikipedia. A failure here does not fail the analysis. Described under "Background". |
@@ -850,7 +855,7 @@ Files a challenge to an output or a rule, or a publisher's reply. This is the AP
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `target_kind` | string | yes | `claim`, `evidence_edge`, `coverage_report`, `framing_detection`, `rule_version` or `briefing`. |
-| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version must be one Lumen uses now (`lumen.rules.v0.2`, `lumen.rules.v0.3`, `lumen.evidence.v0.3`, `lumen.independence.v0.1`, `lumen.matrix.v0.2`, `lumen.framing.v0.3`) or one recorded in the store. |
+| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version must be one Lumen uses now (`lumen.rules.v0.2`, `lumen.rules.v0.3`, `lumen.evidence.v0.3`, `lumen.independence.v0.2`, `lumen.matrix.v0.2`, `lumen.framing.v0.3`, `lumen.unmentioned.v0.1`, `lumen.background.v0.2`) or one recorded in the store. |
 | `subject_document_id` | string/null | unless `rule_version` | The document the output belongs to. |
 | `quoted_text` | string | yes | Up to 300 characters. |
 | `failure_mode`, `proposed_correction` | string | yes | Up to 1,000 characters each. |
