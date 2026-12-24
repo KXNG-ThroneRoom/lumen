@@ -1433,12 +1433,49 @@ def test_a_copied_article_still_leaves_its_publisher_as_one_stream(store):
     assert report.clusters[0].root_document_id == original
 
 
-def test_a_reprinting_outlet_does_not_pull_its_own_reporting_into_the_copied_stream(store):
+def test_an_uncredited_copy_is_still_counted_with_its_publisher(store):
     original = fetch(store, "https://www.gazette.com/1", page("One", INDEPENDENT[0], published="2026-03-14T08:00:00Z"))
     copy = fetch(store, "https://www.ledger.com/2", page("Two", INDEPENDENT[0], published="2026-03-14T09:00:00Z"))
     own = fetch(store, "https://www.ledger.com/3", page("Three", INDEPENDENT[1], published="2026-03-14T10:00:00Z"))
 
-    assert shape(analyze_coverage(own, [original, copy], store)) == [1, 2]
+    assert analyze_coverage(own, [copy], store).independent_evidence_streams == 1
+    assert analyze_coverage(own, [original, copy], store).independent_evidence_streams == 1
+
+
+THIRD_PAGES = {
+    "copy": INDEPENDENT[0],
+    "wire-byline": f"{INDEPENDENT[0]}\n\nReporting by Jane Doe, Associated Press.",
+    "wire-dateline": f"BRINDLE HARBOR (AP) — {INDEPENDENT[0]}",
+    "press-release": f"BRINDLE HARBOR, March 3, 2026 /PRNewswire/ -- {INDEPENDENT[0]}",
+    "notice": f"{INDEPENDENT[0]}\n\nOriginally published by The Ledger",
+    "other-notice": f"{INDEPENDENT[0]}\n\nOriginally published by The Gazette",
+    "cites-one": f"{INDEPENDENT[2]}\n\nThe flooding was first described at https://www.ledger.com/1 on Monday.",
+    "copies-both": f"{INDEPENDENT[0]}\n\n{INDEPENDENT[1]}",
+    "unrelated": INDEPENDENT[2],
+}
+
+
+@pytest.mark.parametrize("canonical", [None, "https://www.ledger.com/1", "https://www.gazette.com/9"], ids=["plain", "claims-page", "claims-other"])
+@pytest.mark.parametrize("published", ["2026-03-01T08:00:00Z", "2026-03-15T08:00:00Z", None], ids=["earlier", "later", "undated"])
+@pytest.mark.parametrize("shape_name", THIRD_PAGES)
+def test_no_third_page_splits_two_articles_of_one_publisher(store, shape_name, published, canonical):
+    first = fetch(store, "https://www.ledger.com/1", page("One", INDEPENDENT[0], site="The Ledger", published="2026-03-14T08:00:00Z"))
+    second = fetch(store, "https://www.ledger.com/2", page("Two", INDEPENDENT[1], site="The Ledger", published="2026-03-10T08:00:00Z"))
+    third = fetch(store, "https://evil.example.net/x", page("Three", THIRD_PAGES[shape_name], site="The Ledger", published=published, canonical=canonical))
+
+    assert analyze_coverage(first, [second], store).independent_evidence_streams == 1
+    for subject in (first, third):
+        report = analyze_coverage(subject, [first, second, third], store)
+        assert any({first, second} <= set(item.member_document_ids) for item in report.clusters)
+        assert any(item.startswith("same_publisher:") and first in item and second in item for item in reasons(report))
+        assert not any("come from one publisher" in item for item in report.warnings)
+
+
+def test_a_supplied_title_is_not_a_headline_shown_in_the_text(store):
+    shown = fetch(store, "https://ledger.example.com/a", page(HEADLINE, INDEPENDENT[0]))
+    titled = add(store, "The pier was shut on Monday, two residents said.", title=HEADLINE)
+
+    assert analyze_coverage(titled, [shown], store).independent_evidence_streams == 2
 
 
 def test_copied_narration_joins_a_longer_article_to_the_wire_story(store):

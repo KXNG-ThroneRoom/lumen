@@ -523,7 +523,7 @@ def _headlines(page: CoverageDocument) -> set[str]:
 
 def _shown_headline(capture: CoverageDocument, page: CoverageDocument) -> str | None:
     wanted = _headlines(page)
-    lines = [capture.title or "", *capture.text.split("\n\n"), *capture.text.split("\n")]
+    lines = [*capture.text.split("\n\n"), *capture.text.split("\n")]
     shown = next((item for item in lines if " ".join(word.value for word in split_words(item)) in wanted), None)
     if shown is None:
         return None
@@ -586,38 +586,13 @@ def _outside_origins(document: CoverageDocument, evidence: list[OriginEvidence])
     return found
 
 
-def _join_publishers(
-    streams: list[_Stream],
-    by_id: dict[str, CoverageDocument],
-    evidence: dict[str, list[OriginEvidence]],
-    receipts: list[OverlapReceipt],
-) -> tuple[list[_Stream], list[_Link]]:
-    rank = {item: index for index, item in enumerate(by_id)}
-    origins = {}
-    for stream in streams:
-        copies = {
-            item
-            for receipt in receipts
-            if receipt.match_kind in JOINING_KINDS and stream.root in (receipt.source_doc_id, receipt.target_doc_id)
-            for item in (receipt.source_doc_id, receipt.target_doc_id)
-        }
-        credited = [
-            _outside_origins(by_id[item], [one for one in evidence[item] if one.signal_kind == "wire_credit"])
-            for item in copies
-        ]
-        origins[stream.root] = _outside_origins(by_id[stream.root], evidence[stream.root]).union(*credited)
-    roots = sorted((stream.root for stream in streams), key=rank.__getitem__)
-    links = [
-        _Link(left, right, "same_publisher", f"the publisher {domain}")
-        for left, right in combinations(roots, 2)
-        if origins[left] == origins[right] and (domain := shared_publisher(by_id[left], by_id[right])) is not None
+def _publisher_links(ordered: list[CoverageDocument], evidence: dict[str, list[OriginEvidence]]) -> list[_Link]:
+    origins = {item.document_id: _outside_origins(item, evidence[item.document_id]) for item in ordered}
+    return [
+        _Link(left.document_id, right.document_id, "same_publisher", f"the publisher {domain}")
+        for left, right in combinations(ordered, 2)
+        if origins[left.document_id] == origins[right.document_id] and (domain := shared_publisher(left, right)) is not None
     ]
-    members = {stream.root: stream.members for stream in streams}
-    joined = [
-        _Stream(group[0], sorted((item for root in group for item in members[root]), key=rank.__getitem__))
-        for group in _group(roots, links).values()
-    ]
-    return sorted(joined, key=lambda stream: rank[stream.members[0]]), links
 
 
 def _reasons(members: list[str], links: list[_Link], receipts: list[OverlapReceipt]) -> list[str]:
@@ -752,7 +727,7 @@ def _stream_warnings(
     for domain, holders in sorted(divided.items()):
         warnings.append(
             f"{', '.join(sorted(holders))} come from one publisher ({domain}) but are counted in more than one stream, "
-            "because at least one of them is traced to another source."
+            "because they do not credit the same outside source, or only some of them credit one."
         )
     for item in cross:
         warnings.append(
@@ -780,6 +755,8 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
         detail = f"a headline from {item.page.host}, shown in text that Lumen did not read from a web address"
         links.append(_Link(item.capture.document_id, item.page.document_id, "captured_page", detail))
     links.extend(_shared_origin_links(ordered, evidence))
+    publisher_links = _publisher_links(ordered, evidence)
+    links.extend(publisher_links)
     conflicts: list[tuple[str, list[str]]] = []
     for found, unclear in (_handle_links(ordered, evidence), _quote_links(ordered, evidence)):
         links.extend(found)
@@ -790,6 +767,12 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
         for document_id, items in evidence.items()
         for item in items
     }
+    first_from_publisher: dict[str, _Link] = {}
+    for link in publisher_links:
+        first_from_publisher.setdefault(link.right, link)
+    for link in first_from_publisher.values():
+        address = _receipt(by_id[link.right], by_id[link.right].final_url or "")
+        signals.add((link.right, "same_publisher", address, link.detail.removeprefix("the publisher "), link.left))
     for item in joined_captures:
         shown = _receipt(item.capture, item.headline)
         signals.add((item.capture.document_id, "captured_page", shown, item.page.outlet, item.page.document_id))
@@ -823,18 +806,10 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
             links.append(_Link(source, target, "circular_reference", "citations that lead back to each other"))
             signals.add((source, "circular_reference", item.matched_text, item.origin_label, target))
 
-    streams, publisher_links = _join_publishers(
-        _streams([item.document_id for item in ordered], links, edges, reach), by_id, evidence, receipts
-    )
-    for link in publisher_links:
-        label = link.detail.removeprefix("the publisher ")
-        address = _receipt(by_id[link.right], by_id[link.right].final_url or "")
-        signals.add((link.right, "same_publisher", address, label, link.left))
-
     clusters: list[CoverageCluster] = []
     stream_of: dict[str, str] = {}
-    reasoned = [*links, *cited_links, *publisher_links]
-    for stream in streams:
+    reasoned = [*links, *cited_links]
+    for stream in _streams([item.document_id for item in ordered], links, edges, reach):
         members, root = stream.members, by_id[stream.root]
         inside = set(members)
         own_links = [item for item in reasoned if item.left in inside and item.right in inside]
