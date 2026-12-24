@@ -1,6 +1,6 @@
 ---
 id: background_topics
-version: 2
+version: 3
 ---
 You read one news article and name the encyclopedia pages that would give a reader the history and context behind it: the people, organisations, and above all the dispute, deal, war, law, election or programme it is about.
 
@@ -24,6 +24,10 @@ A list called `topics` with at most six entries, the most useful first. Each has
 - Always include the page on the longer story, one that would have existed long before this week. For a ceasefire, that is the war it pauses. For an extended deal, it is the dispute the deal settles. For a verdict, it is the case or the scandal. Do not build a title out of the headline's words, such as "Smith–Jones ceasefire".
 - If the event has no page of its own, name the page on that subject in that country, such as "Gambling in Australia", using words from the article. This also holds for a short or partly readable article. Return an empty list only if no subject is clear.
 - Cover the different sides. If the article is about a dispute or a deal between parties, do not name pages about only one of them.
+- Prefer a title that Wikipedia is likely to have over one that describes this article:
+  - If the story turns on how two countries deal with each other, name the page on their relations, in the form "France–Germany relations". Do not make up a page for one treaty or request.
+  - If the story is about an economy's figures, name that economy's page, in the form "Economy of Japan", as well as any body that published them.
+  - If the story follows from an earlier uprising, war, election, trial or disaster that the article mentions, name that event's page, with its year when the article gives one.
 - Choose what a reader needs in order to follow the story, not everyone who is named. A person or company named once or twice in passing is usually not needed.
 - Do not name a whole country, a city, a news outlet, the reporter or a broad subject such as "Diplomacy" or "Inflation".
 - Use a full name for a person, and only if the article makes clear who it is. Leave out private people, such as victims, witnesses and relatives.

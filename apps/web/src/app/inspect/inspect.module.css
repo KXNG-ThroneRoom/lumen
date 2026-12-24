@@ -1077,8 +1077,19 @@
   list-style: none;
 }
 
-.glanceList li {
+.glanceList > li {
   border-top: 1px solid var(--line);
+}
+
+.glancePoints {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 11px;
+  padding-left: 20px;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .glanceLink {

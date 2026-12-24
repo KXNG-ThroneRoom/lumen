@@ -317,7 +317,7 @@ export function InspectResultView({
         </ErrorCallout>
       ) : null}
 
-      {briefing && !running ? <GlanceSection briefing={briefing} /> : null}
+      {briefing && !running ? <GlanceSection briefing={briefing} related={related} /> : null}
       {readFromImage && subject.reading ? (
         <ReadWords
           reading={subject.reading}

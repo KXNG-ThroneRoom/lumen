@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ClaimCard, type RelatedDocuments } from './ClaimCard';
 import { claimStatus, countOf } from './format';
 import { LimitsNote, Tally } from './GlanceSection';
-import { forecastMayDiffer, orderClaims, reportsDiffer, shownFirst } from './glance';
+import { forecastMayDiffer, groupQuestions, orderClaims, reportsDiffer, shownFirst, type OpenQuestion } from './glance';
 import type { ChallengeTarget, DocumentBriefing, ExtractionRun } from './types';
 import styles from './inspect.module.css';
 
@@ -38,7 +38,7 @@ export function BriefingSection({
   const toggle = useRef<HTMLButtonElement | null>(null);
   const toggled = useRef(false);
   const ordered = orderClaims(claims);
-  const first = shownFirst(ordered, CLAIMS_SHOWN);
+  const first = shownFirst(ordered, CLAIMS_SHOWN, briefing.document.title ?? '');
   const listed = showAll ? ordered : first;
   const firstHidden = ordered.findIndex((item) => !first.includes(item));
   const alwaysShown = ordered.some(({ claim }) => reportsDiffer(claim) || forecastMayDiffer(claim));
@@ -72,7 +72,9 @@ export function BriefingSection({
         <>
           <p className={styles.muted}>
             {`${statusCounts(briefing)}. `}
-            Claims are in the article&apos;s order.{alwaysShown ? ' Those where reports differ, or may differ, always show.' : ''}{' '}
+            Claims are in the article&apos;s order.
+            {firstHidden >= 0 ? ' Shown first: claims that can be checked before others, then those closest to the headline.' : ''}
+            {alwaysShown ? ' Those where reports differ, or may differ, always show.' : ''}{' '}
             “For” and “against” count independent sources.
           </p>
           <ul className={styles.claimRows} ref={list}>
@@ -121,7 +123,24 @@ export function BriefingSection({
   );
 }
 
-export function OpenQuestions({ questions }: { questions: string[] }) {
+function named(numbers: number[]): string {
+  return `${numbers.slice(0, -1).join(', ')} and ${numbers[numbers.length - 1]}`;
+}
+
+function Question({ question: { ask, claims } }: { question: OpenQuestion }) {
+  if (claims.length === 0) return <li>{ask}</li>;
+  if (claims.length === 1) return <li>{`Claim ${claims[0]}: ${ask}`}</li>;
+  return (
+    <li>
+      <strong>{`${countOf(claims.length, 'claim', 'claims')}: `}</strong>
+      {ask}
+      <span className={styles.muted}>{` (Claims ${named(claims)}.)`}</span>
+    </li>
+  );
+}
+
+export function OpenQuestions({ questions: asked }: { questions: string[] }) {
+  const questions = groupQuestions(asked);
   if (questions.length === 0) return null;
   return (
     <section className={styles.section} aria-labelledby="open-heading">
@@ -133,7 +152,7 @@ export function OpenQuestions({ questions }: { questions: string[] }) {
         <div className={styles.panelBody}>
           <ul className={styles.plainList}>
             {questions.map((question) => (
-              <li key={question}>{question}</li>
+              <Question key={question.ask} question={question} />
             ))}
           </ul>
         </div>
