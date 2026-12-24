@@ -34,6 +34,8 @@ const STEP_SENTENCES: Record<string, string> = {
   evidence_check_failed: 'Tried to compare the claims with other articles, but that step did not finish',
   other_reports_compared: 'Looked for details in other reports that this article does not mention',
   other_reports_comparison_failed: 'Tried to compare this article with details in other reports, but that step did not finish',
+  background_looked_up: 'Looked up background on the people and issues in Wikipedia',
+  background_lookup_failed: 'Tried to look up background in Wikipedia, but that step did not finish',
   briefing_generated: 'Applied the scoring rules and put the briefing together',
   framing_analyzed: 'Looked at how the article is worded',
   framing_analysis_failed: 'Tried to look at the wording, but that step did not finish',
