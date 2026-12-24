@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import re
+import threading
 import tokenize
 from pathlib import Path
 
@@ -1112,3 +1113,32 @@ def test_evidence_beside_a_lettered_name_is_found(store):
 
     assert summary.overall_stance is EvidenceStance.SUPPORTED
     assert [item.evidence_quote for item in summary.supporting_edges] == ["The Orrin seat went to Party A."]
+
+
+def test_articles_are_compared_at_the_same_time_and_listed_in_the_same_order(store):
+    subject, claim_id = subject_with(store)
+    others = [add(store, WIRE), add(store, DOCK_LOG)]
+    together = threading.Barrier(2, timeout=10)
+
+    def answer(call):
+        together.wait()
+        return {"edges": []}
+
+    run = check_evidence(subject, others, store, llm=FakeLLM(answer, store=store))
+
+    assert [call.replayed for call in run.llm_calls] == [False, False]
+    again = check_evidence(subject, list(reversed(others)), store, llm=FakeLLM(answer, store=store))
+    assert again.run_id == run.run_id
+    assert [call.call_id for call in again.llm_calls] == [call.call_id for call in run.llm_calls]
+
+
+def test_a_failed_comparison_call_still_fails_the_run(store):
+    subject, claim_id = subject_with(store)
+    others = [add(store, WIRE), add(store, DOCK_LOG)]
+
+    def answer(call):
+        raise LLMError("refused", "The model declined.")
+
+    with pytest.raises(LLMError):
+        check_evidence(subject, others, store, llm=FakeLLM(answer, store=store))
+    assert not operations(store, "evidence_checked")

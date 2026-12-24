@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -54,6 +55,7 @@ RECORD_KIND = "evidence_run"
 EVENT_OPERATION = "evidence_checked"
 PROMPT_ID = "evidence_stance"
 CLAIMS_PER_CALL = 20
+SOURCES_AT_ONCE = 4
 DEFAULT_EFFORT: Effort = "medium"
 NOT_COMPARED = frozenset({VerifiabilityKind.NOT_CHECKABLE_OPINION, VerifiabilityKind.NOT_CHECKABLE_UNFALSIFIABLE})
 
@@ -549,14 +551,18 @@ def check_evidence(
             _rejected(item.claim.claim_id, own_id, item.claim.quote, EvidenceStance.SUPPORTED, "self_reference")
             for item in compared
         )
-    for source in sources:
-        if llm is None or prompt is None:
-            edges.extend(edge for item in compared for edge in _rule_edges(item, source))
-            continue
-        accepted, refused, made = _model_edges(compared, source, llm, prompt, model, effort or DEFAULT_EFFORT)
-        edges.extend(accepted)
-        rejected.extend(refused)
-        calls.extend(made)
+    if llm is None or prompt is None:
+        edges.extend(edge for source in sources for item in compared for edge in _rule_edges(item, source))
+    else:
+
+        def check(source: _Source) -> tuple[list[EvidenceEdge], list[RejectedEvidenceEdge], list[LLMCallRecord]]:
+            return _model_edges(compared, source, llm, prompt, model, effort or DEFAULT_EFFORT)
+
+        with ThreadPoolExecutor(SOURCES_AT_ONCE) as pool:
+            for accepted, refused, made in pool.map(check, sources):
+                edges.extend(accepted)
+                rejected.extend(refused)
+                calls.extend(made)
 
     prior, index_problem = _prior_checks(store, claims, subject_document_id, claimreview_records)
     served = ",".join(dict.fromkeys(call.served_model for call in calls))
