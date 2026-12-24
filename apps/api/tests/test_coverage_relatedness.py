@@ -79,6 +79,21 @@ def test_a_short_follow_up_that_shares_names_from_deep_in_the_article_is_related
     assert share_event(left, right) and share_event(right, left)
 
 
+def test_a_follow_up_about_the_end_of_an_ordinary_long_article_is_related():
+    subject = " ".join(f"word{index} other{index} thing{index}" for index in range(400)) + " " + FERRY
+    follow_up = "Fjordline Marine said lawyer Inga Rusk and engineer Nils Aven would not comment about Captain Oleg Marsh."
+
+    assert share_event(document("a", subject, "Ferry sinks"), document("b", follow_up, "Fjordline Marine silent"))
+
+
+def test_the_name_of_an_agency_does_not_make_two_of_its_stories_one(store):
+    opening = "The Press Trust of India reported from New Delhi that"
+    first = add(store, f"{opening} floods hit Assam on Monday, killing three people.\n\nPTI")
+    second = add(store, f"{opening} a court convicted a businessman in Mumbai on Tuesday.\n\nPTI")
+
+    assert analyze_coverage(first, [second], store).independent_evidence_streams == 2
+
+
 def test_another_story_from_the_same_place_is_not_related():
     left, right = document("a", FERRY, "Ferry sinks off Velland"), document("b", SAME_COUNTRY, "Velland farmers block roads")
 
@@ -118,11 +133,12 @@ def test_short_names_are_searched_for_and_short_words_are_not(title, query):
 
 
 def test_a_claim_without_a_name_is_searched_with_the_names_in_the_headline():
-    names = ["tarsk", "velland", "marsh"]
+    names = ["tarsk", "velland", "marsh", "sund", "institute"]
     claims = [
         ("c1", "The death toll rose overnight."),
         ("c2", "Captain Marsh was questioned."),
         ("c3", "GDP growth was the fastest in years."),
+        ("c5", "The Navy cancelled its autumn exercise."),
         ("c4", "Rescuers from the Sund Institute brought sonar equipment."),
     ]
     found = {item.claim_id: item.query for item in plan_searches("Ferry sinks off Velland", claims, names).claims}
@@ -131,6 +147,7 @@ def test_a_claim_without_a_name_is_searched_with_the_names_in_the_headline():
         "c1": "velland death toll rose overnight",
         "c2": "captain marsh questioned",
         "c3": "velland gdp growth fastest years",
+        "c5": "velland navy cancelled autumn exercise",
         "c4": "rescuers sund institute brought sonar equipment",
     }
 
@@ -139,6 +156,13 @@ def test_a_headline_without_names_borrows_the_most_used_names_of_the_article():
     plan = plan_searches("Ferry sinks in storm", [("c1", "The death toll rose overnight.")], ["tarsk", "velland", "marsh"])
 
     assert plan.claims[0].query == "tarsk velland death toll rose overnight"
+
+
+def test_a_name_only_the_headline_gives_is_still_used():
+    claims = [("c1", "The death toll rose overnight.")]
+
+    assert plan_searches("Ferry sinks off Velland", claims, ["rescue"]).claims[0].query == "velland death toll rose overnight"
+    assert plan_searches("Ferry Sinks During Heavy Storm", claims, ["tarsk"]).claims[0].query == "tarsk death toll rose overnight"
 
 
 def news(*items: tuple[str, str, str, str]) -> str:

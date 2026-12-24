@@ -26,7 +26,7 @@ MIN_EVENT_ENTITIES = 2
 MIN_EVENT_TERMS = 20
 MIN_EVENT_TERM_OVERLAP = 0.4
 LEAD_WORDS = 150
-MIN_COMPARED_WORDS = 600
+MIN_COMPARED_WORDS = 1500
 MAX_LENGTH_RATIO = 3
 MIN_LEAD_NAMES = 3
 MIN_LEAD_TERMS = 10
@@ -45,7 +45,7 @@ NOT_ENTITIES = (
         """
         monday tuesday wednesday thursday friday saturday sunday january february march april may june july august
         september october november december associated press reuters agence france presse bloomberg news storyful
-        afp pti dpa prnewswire newswire globenewswire wire mr mrs ms dr copyright rights reserved source credit twitter
+        afp pti dpa trust deutsche agentur prnewswire newswire globenewswire wire mr mrs ms dr copyright rights reserved source credit twitter
         truth social bluesky threads mastodon instagram facebook tiktok originally published distributed
         """.split()
     )

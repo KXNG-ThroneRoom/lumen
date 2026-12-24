@@ -45,6 +45,7 @@ CLAIM_QUERY_WEIGHT = 0.6
 REPEATED_PUBLISHER_WEIGHT = 0.5
 WIRE_BYLINE_WEIGHT = 1.5
 MAX_ANCHORS = 2
+MAX_TITLE_CAPITALS = 0.7
 MAX_OUTLETS = 5
 MAX_OUTLET_CHARS = 60
 MIN_TITLE_TERMS_FOUND = 0.5
@@ -153,15 +154,22 @@ def _own_names(text: str, known: frozenset[str]) -> set[str]:
         for index, word in enumerate(words)
         if word.value not in NOT_ENTITIES
         and not _is_acronym(raw := source[word.start : word.end])
-        and (word.value in known or (index > 0 and raw[0].isupper()))
+        and (word.value in known if known else index > 0 and raw[0].isupper())
     }
+
+
+def _is_title_case(text: str) -> bool:
+    longer = [text[word.start] for word in split_words(text)[1:] if len(word.value) >= 4]
+    return len(longer) > 1 and sum(first.isupper() for first in longer) > MAX_TITLE_CAPITALS * len(longer)
 
 
 def story_anchors(title: str | None, known: frozenset[str] = frozenset()) -> list[str]:
     source = title or ""
     named = [term for term, marked in _search_terms(source).items() if marked and not term.isdigit()]
-    opening = next((word.value for word in split_words(source)), "")
-    likely = [term for term in named if term in known or len(term) == 2 or (not known and term != opening)]
+    likely = [term for term in named if term in known or len(term) == 2]
+    if not likely and not _is_title_case(source):
+        opening = next((word.value for word in split_words(source)), "")
+        likely = [term for term in named if term != opening]
     return likely[:MAX_ANCHORS]
 
 
