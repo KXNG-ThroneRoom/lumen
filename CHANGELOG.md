@@ -4,7 +4,7 @@ All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are
 
 ## 2026-12-24 — Fixes from the review of the symmetry checks
 
-- **Ordinary notices are no longer refused as instructions.** "New instructions: staff must wear badges" and reports that only mention AI systems pass. Straight after a "New instructions:" heading, naming a model is still refused. Refusal now needs wording aimed at a model, or a past event stated straight after "New instructions:".
+- **Ordinary notices are no longer refused as instructions.** "New instructions: staff must wear badges" and reports that only mention AI systems pass. What speaks to a model is still refused, from a fixed list of English wordings. Refusal now needs wording aimed at a model, or a past event stated straight after "New instructions:".
 - **Skipped evidence is disclosed.** If a sentence in another article is left out because it reads like an instruction to a model, the claim it relates to says so and the briefing names the article. New field: `skipped_passages`.
 - **Added accusations have their own reason,** `unsupported_accusation`. Before, the page wrongly said a name was missing from the article.
 - **Every reason for refusing a claim has plain wording on the page.**
