@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from functools import partial
 from hashlib import sha256
 from itertools import combinations
 from threading import Lock
@@ -11,24 +12,26 @@ import httpx
 
 from ..audit import canonical_json
 from ..fetch import Resolver
-from ..ingest import ingest_url
+from ..ingest import fetch_page, ingest_url
 from ..storage import StorageError, Store
 from .discovery import (
     DEFAULT_MAX_CANDIDATES,
     MAX_CANDIDATES,
-    build_query,
     default_client,
     discover_urls,
     failure_warnings,
     ingest_candidates,
+    plan_searches,
+    read_together,
 )
-from .documents import CoverageDocument, load_document, share_entities
+from .documents import CoverageDocument, load_document, share_event
 from .origin import COPY_KINDS, OriginGraph, build_origin_graph
-from .similarity import compare
+from .similarity import compare, split_words
 from .types import (
     COVERAGE_LIMITATIONS,
     RULE_VERSION,
     DiscoveryRecord,
+    FailedUrl,
     IndependenceReport,
     OverlapReceipt,
     ReportMetadata,
@@ -36,6 +39,9 @@ from .types import (
 
 RECORD_KIND = "coverage_report"
 EVENT_OPERATION = "coverage_clustered"
+ENOUGH_RELATED = 6
+MAX_DAYS_APART = 30
+MIN_QUERY_TERMS_FOUND = 0.5
 
 _persist_lock = Lock()
 
@@ -64,12 +70,39 @@ def group_documents(documents: Iterable[CoverageDocument]) -> tuple[list[Overlap
     return receipts, build_origin_graph(listed, receipts)
 
 
-def _claim_texts(run: dict[str, Any]) -> list[str]:
+def _searchable_claims(run: dict[str, Any]) -> list[tuple[str, str]]:
     claims = run.get("claims")
     if not isinstance(claims, list):
         return []
-    texts = [claim.get("text") for claim in claims if isinstance(claim, dict)]
-    return [text for text in texts if isinstance(text, str)]
+    usable = [
+        claim
+        for claim in claims
+        if isinstance(claim, dict) and isinstance(claim.get("text"), str) and claim.get("checkable") is not False
+    ]
+    usable.sort(key=lambda claim: (bool(claim.get("attributed")), bool(claim.get("ambiguity_note"))))
+    return [(str(claim.get("claim_id") or ""), claim["text"]) for claim in usable]
+
+
+def _is_copy(left: CoverageDocument, right: CoverageDocument) -> bool:
+    overlap = compare(left.fingerprint, right.fingerprint)
+    return overlap is not None and overlap.match_kind in COPY_KINDS
+
+
+def _is_same_article(left: CoverageDocument, right: CoverageDocument) -> bool:
+    return bool(left.page_urls.keys() & right.page_urls.keys()) or (
+        left.host is not None and left.host == right.host and _is_copy(left, right)
+    )
+
+
+def _mentions_search_terms(candidate: CoverageDocument, queries: Iterable[str]) -> bool:
+    words = {word.value for word in (*candidate.fingerprint.words, *split_words(candidate.title or ""))}
+    return any(
+        len(words & set(terms)) >= MIN_QUERY_TERMS_FOUND * len(terms) for terms in (query.split() for query in queries)
+    )
+
+
+def _is_related(subject: CoverageDocument, candidate: CoverageDocument, queries: Iterable[str]) -> bool:
+    return share_event(subject, candidate) and _mentions_search_terms(candidate, queries)
 
 
 def _discover(
@@ -82,40 +115,72 @@ def _discover(
     max_candidates: int,
 ) -> tuple[list[CoverageDocument], list[str], DiscoveryRecord]:
     runs = store.list_records("extraction_run", subject_id=subject.document_id)
-    query = build_query(subject.title, _claim_texts(runs[-1]) if runs else [])
+    claims = _searchable_claims(runs[-1]) if runs else []
+    plan = plan_searches(subject.title, claims)
     active = client or default_client()
     try:
         found = discover_urls(
-            query,
+            plan.query,
             client=active,
             exclude=[url for document in (subject, *known) for url in document.page_urls.values()],
             max_candidates=max_candidates,
+            extra_queries=plan.queries[1:],
         )
     finally:
         if client is None:
             active.close()
-    ingested = ingest_candidates(
-        found.urls,
-        lambda url: ingest_url(
-            url, store=store, transport=transport, resolver=resolver, ingest_source="coverage_discovery"
-        ),
-    )
-    already = {document.document_id for document in (subject, *known)}
-    candidates = [load_document(item, store) for item in ingested.document_ids if item not in already]
+
+    examined = {document.document_id for document in (subject, *known)}
     kept: list[CoverageDocument] = []
-    left_out: list[str] = []
-    for candidate in candidates:
-        overlap = compare(subject.fingerprint, candidate.fingerprint)
-        if share_entities(subject, candidate) or (overlap is not None and overlap.match_kind in COPY_KINDS):
-            kept.append(candidate)
-        else:
-            left_out.append(candidate.document_id)
-    warnings = [*found.warnings, *failure_warnings(ingested.failed)]
-    if left_out:
-        warnings.append(
-            f"Search results left out because they share few names with the subject article: {', '.join(sorted(left_out))}."
+    tried: list[str] = []
+    failed: list[FailedUrl] = []
+    repeated: list[str] = []
+    unrelated: list[str] = []
+    distant: list[str] = []
+    originals = 0
+    waiting = list(found.urls)
+    while waiting and originals < ENOUGH_RELATED:
+        size = ENOUGH_RELATED - originals
+        batch, waiting = waiting[:size], waiting[size:]
+        tried.extend(batch)
+        pages = read_together(batch, partial(fetch_page, transport=transport, resolver=resolver))
+        ingested = ingest_candidates(
+            batch, lambda url: ingest_url(url, store=store, page=pages[url], ingest_source="coverage_discovery")
         )
-    return kept, warnings, DiscoveryRecord(query=found.query, services=found.services, selected_urls=found.urls)
+        failed.extend(ingested.failed)
+        for document_id in ingested.document_ids:
+            if document_id in examined:
+                continue
+            examined.add(document_id)
+            candidate = load_document(document_id, store)
+            compared = [subject, *known, *kept]
+            if any(_is_same_article(item, candidate) for item in compared):
+                repeated.append(document_id)
+            elif _is_copy(subject, candidate):
+                kept.append(candidate)
+            elif not _is_related(subject, candidate, found.queries):
+                unrelated.append(document_id)
+            elif subject.published.within(candidate.published, timedelta(days=MAX_DAYS_APART)) is False:
+                distant.append(document_id)
+            else:
+                originals += not any(_is_copy(item, candidate) for item in compared)
+                kept.append(candidate)
+    warnings = [*found.warnings, *failure_warnings(failed)]
+    for reason, left_out in (
+        ("they are the same article as one already included", repeated),
+        ("they share few names with the subject article, or few of the words searched for", unrelated),
+        (f"they were published more than {MAX_DAYS_APART} days before or after the subject article", distant),
+    ):
+        if left_out:
+            warnings.append(f"Search results left out because {reason}: {', '.join(sorted(left_out))}.")
+    record = DiscoveryRecord(
+        query=found.query,
+        queries=found.queries,
+        claim_searches=plan.claims,
+        services=found.services,
+        selected_urls=tried,
+    )
+    return kept, warnings, record
 
 
 def _scope_warnings(subject: CoverageDocument, related: list[CoverageDocument], receipts: list[OverlapReceipt]) -> list[str]:
@@ -125,7 +190,7 @@ def _scope_warnings(subject: CoverageDocument, related: list[CoverageDocument], 
         item for receipt in receipts if receipt.match_kind in COPY_KINDS for item in (receipt.source_doc_id, receipt.target_doc_id)
     }
     unclear = sorted(
-        item.document_id for item in related if item.document_id not in overlapping and not share_entities(subject, item)
+        item.document_id for item in related if item.document_id not in overlapping and not share_event(subject, item)
     )
     if not unclear:
         return []

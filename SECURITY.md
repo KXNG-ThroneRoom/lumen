@@ -33,12 +33,14 @@ Evidence comparison (`apps/api/app/evidence/`):
 Coverage search (`apps/api/app/coverage/`):
 
 - runs only when a request sets `discover` to true;
-- contacts two fixed HTTPS hosts, `api.gdeltproject.org` and `news.google.com`. Neither a request nor an article can change them. These two calls do not pass through the URL guard;
-- sends them up to six words from the title or a claim, and never article text;
-- does not follow redirects from either service and limits response size;
+- contacts two fixed HTTPS hosts, `api.gdeltproject.org` and `news.google.com`, and one Firecrawl server if the operator names it in `LUMEN_SEARCH_URL`. Neither a request nor an article can change them. These calls do not pass through the URL guard, so the operator's server may be on a private address;
+- refuses a `LUMEN_SEARCH_URL` that is not http or https or that contains a login, a query string or a fragment, and never repeats its value. Use https for a server on another machine;
+- sends each fixed host up to six words from the title or a claim, and the operator's server up to eight such searches, one of them limited to wire service sites. No key and no full article text is sent. The operator's server may pass the words on to outside search engines, even when it runs on the same machine. The report says so each time it is used;
+- takes only addresses from the search server. Page text, titles and summaries in its answers are ignored;
+- does not follow redirects from any search service and limits response size;
 - refuses any feed that declares a document type or entity, whatever its text encoding, before reading its contents;
-- fetches every result through the same URL guard as user-supplied addresses, and tries at most 10 per request;
-- records the query, the services contacted and the addresses they returned in the report and the ledger.
+- fetches every result through the same URL guard as user-supplied addresses, tries at most 10 per request, and reads at most six at once and one at a time from each publisher;
+- records the services contacted, the exact words sent to each and the addresses they returned in the report and the ledger.
 
 `related_urls` works without `discover` and accepts up to 10 addresses. One request can therefore fetch up to 20 article pages: 10 supplied and 10 found by search. All of them go through the URL guard. The ledger marks each fetch as `user_supplied` or `coverage_discovery`.
 

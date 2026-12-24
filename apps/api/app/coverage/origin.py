@@ -17,6 +17,7 @@ HANDLE_WINDOW = timedelta(hours=72)
 COPY_KINDS = frozenset({"exact_copy", "near_duplicate", "trimmed_reprint"})
 CREDIT_EDGE_CHARS = 300
 IMAGE_CREDIT_CHARS = 200
+_QUOTED_FROM = "the same words quoted from a "
 
 
 @dataclass(frozen=True)
@@ -415,7 +416,7 @@ def _quote_links(
         for name, key in sorted(
             {(one.platform.name, one.platform.key) for one in quoted[left] for two in quoted[right] if one.echoes(two)}
         ):
-            detail = f"the same words quoted from a {name} post"
+            detail = f"{_QUOTED_FROM}{name} post"
             candidates[(name, key)].append(_Link(left, right, "single_social_origin", detail))
     for (name, key), found in sorted(candidates.items()):
         posts = {
@@ -522,13 +523,23 @@ def _reasons(members: list[str], links: list[_Link], receipts: list[OverlapRecei
     return reasons
 
 
-def _origin_label(root: CoverageDocument, members: list[str], evidence: dict[str, list[OriginEvidence]]) -> str:
+def _origin_label(
+    root: CoverageDocument, members: list[str], evidence: dict[str, list[OriginEvidence]], links: list[_Link]
+) -> str:
     priority = ("wire_credit", "press_release_origin", "syndication_notice", "single_social_origin")
     counts: Counter[tuple[int, str]] = Counter()
     for member in members:
         counts.update({(priority.index(item.signal_kind), item.origin_label) for item in evidence[member]})
     own = {(priority.index(item.signal_kind), item.origin_label) for item in evidence[root.document_id]}
-    eligible = [entry for entry, count in counts.items() if count >= 2 or entry in own]
+    social = priority.index("single_social_origin")
+    joined_by_post = {
+        link.detail.removeprefix(_QUOTED_FROM) for link in links if link.kind == "single_social_origin"
+    }
+    eligible = [
+        entry
+        for entry, count in counts.items()
+        if (entry[1] in joined_by_post if entry[0] == social else count >= 2 or entry in own)
+    ]
     if not eligible:
         return root.outlet
     return min(eligible, key=lambda entry: (-counts[entry], entry))[1]
@@ -678,7 +689,10 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
             CoverageCluster(
                 cluster_id=cluster_id,
                 root_document_id=root.document_id,
-                root_origin_label=_origin_label(root, members, evidence),
+                root_origin_label=_origin_label(root, members, evidence, own_links),
+                wire_services=sorted(
+                    {item.origin_label for member in members for item in evidence[member] if item.signal_kind == "wire_credit"}
+                ),
                 member_document_ids=members,
                 dependency_reasons=_reasons(members, own_links, own_receipts),
                 overlap_receipts=own_receipts,
