@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-RULE_VERSION = "lumen.independence.v0.2"
+RULE_VERSION = "lumen.independence.v0.3"
 MAX_EXCERPT_CHARS = 240
 MAX_RECEIPT_CHARS = 120
 
@@ -85,6 +85,7 @@ class DiscoveryService(_Strict):
     sent_queries: list[str] = Field(default_factory=list)
     returned_urls: list[str]
     hidden_links: int = Field(ge=0)
+    unopened_outlets: list[str] = Field(default_factory=list)
 
 
 class DiscoveryRecord(_Strict):
@@ -105,6 +106,7 @@ class IndependenceReport(_Strict):
     analyzed_document_ids: list[str]
     total_articles: int = Field(ge=1)
     independent_evidence_streams: int = Field(ge=1)
+    streams_may_be_too_high: bool = False
     clusters: list[CoverageCluster]
     cross_stream_overlaps: list[OverlapReceipt]
     dependency_signals: list[DependencySignal]

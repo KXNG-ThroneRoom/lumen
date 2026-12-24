@@ -41,6 +41,8 @@ WIRE_SERVICES = (
     WireService("Reuters", r"Reuters", "Reuters|REUTERS", frozenset({"reuters.com"})),
     WireService("Agence France-Presse", r"Agence\s+France[\s-]Presse", "AFP", frozenset({"afp.com"})),
     WireService("Bloomberg News", r"Bloomberg\s+News", "Bloomberg|BLOOMBERG", frozenset({"bloomberg.com"})),
+    WireService("Press Trust of India", r"Press\s+Trust\s+of\s+India", "PTI", frozenset({"ptinews.com"})),
+    WireService("Deutsche Presse-Agentur", r"Deutsche\s+Presse[\s-]Agentur", "dpa|DPA", frozenset({"dpa.com"})),
     WireService("Storyful", r"Storyful", "Storyful", frozenset({"storyful.com"})),
 )
 PRESS_SERVICES = (
@@ -72,6 +74,7 @@ class OriginEvidence:
     link_key: str
     needs_shared_entities: bool
     handle_key: str | None = None
+    one_of_several: bool = False
 
 
 @dataclass(frozen=True)
@@ -96,6 +99,7 @@ class OriginGraph:
     signals: list[DependencySignal]
     cross_stream_overlaps: list[OverlapReceipt]
     warnings: list[str]
+    may_be_too_high: bool
 
 
 def _receipt(document: CoverageDocument, text: str, focus: str = "") -> str:
@@ -153,6 +157,10 @@ def _wire_patterns(wire: WireService) -> tuple[re.Pattern[str], ...]:
             rf"(?:©|\(c\)|copyright)[^\n]{{0,40}}?\b(?P<name>{wire.name})\b(?!\s*/)[^\n]{{0,100}}$",
             re.M | re.I,
         ),
+        re.compile(
+            rf"^[^\w\n]*(?:[Tt]he\s+)?(?P<name>{wire.name})\s+(?i:writers?|journalists?|reporters?)\s{_PROSE}{{2,300}}?\bcontributed\s+to\s+(?:this|the)\s+(?:report|story|article)\b",
+            re.M,
+        ),
     )
 
 
@@ -166,6 +174,21 @@ _WIRE_LINE = {
 _WIRE_PARENTHETICAL = {
     wire.label: re.compile(rf"(?<!Press )(?<!Presse )\((?:{wire.codes})\)") for wire in WIRE_SERVICES
 }
+_ANY_AGENCY = "|".join(
+    [f"(?i:{wire.name})" for wire in WIRE_SERVICES]
+    + [code for wire in WIRE_SERVICES for code in wire.codes.split("|") if code.casefold() != wire.name.casefold()]
+)
+_AGENCY_LIST = rf"(?:{_ANY_AGENCY})(?:\s*(?:/|,\s*and\b|,|&|\+|\band\b)\s*(?:{_ANY_AGENCY}))*"
+_WITH_INPUTS = r"(?:(?i:with)\s+(?:[a-z]+\s+){0,2}(?:inputs?|material)\s+from\s+)"
+_OUTLET = r"(?:[A-Z\d][\w&'’-]*(?:\s+[A-Z\d][\w&'’-]*){0,6}|(?i:staff|agencies))"
+_CLOSING_CREDITS = (
+    re.compile(rf"^[^\w\n©]*(?:{_WITH_INPUTS}|(?i:with)\s+)?(?P<agencies>{_AGENCY_LIST})[^\w\n]*$"),
+    re.compile(rf"\((?:{_WITH_INPUTS}|(?i:with)\s+|{_OUTLET}\s+(?:with|and)\s+)??(?P<agencies>{_AGENCY_LIST})\)[^\w\n]*$"),
+    re.compile(r"[.!?”\"'’)\]]\s+(?P<agencies>(?:AP|AFP|REUTERS|PTI)(?:/(?:AP|AFP|REUTERS|PTI))*)[^\w\n]*$"),
+)
+_IMAGE_WORD = re.compile(rf"\b{_IMAGE}\b", re.I)
+_FORMER = re.compile(r"\b(?:former|formerly|ex)\b", re.I)
+_FOOTER_LINE = re.compile(r"\s*(?:(?:first\s+)?published|(?:last\s+)?updated|copyright)\b[^\n]{0,120}|\s*©[^\n]{0,120}", re.I)
 _VIA_STORYFUL = re.compile(r"\bvia\s+Storyful\b", re.I)
 
 
@@ -202,6 +225,34 @@ _WIRE_ATTRIBUTION = {
 }
 
 
+def _wire_author(wire: WireService) -> re.Pattern[str]:
+    initials = "|".join(code for code in wire.codes.split("|") if code.isupper() and len(code) <= 4)
+    ending = rf"(?:^|\s)(?:[Tt]he\s+)?(?i:{wire.name})|[,/|(–—-]\s*(?:{wire.codes})" + (rf"|\s(?:{initials})" if initials else "")
+    return re.compile(rf"(?:{ending})(?:\s+(?i:writers?|staff|reporters?|journalists?))?(?:\s+in\s+[^,;]{{1,60}})?\)?$")
+
+
+_WIRE_AUTHOR = {wire.label: _wire_author(wire) for wire in WIRE_SERVICES}
+
+
+def _closing_agencies(document: CoverageDocument) -> tuple[str, frozenset[str]]:
+    text = document.text
+    end = len(text.rstrip())
+    start = text.rfind("\n", 0, end) + 1
+    while start and _FOOTER_LINE.fullmatch(text[start:end]):
+        end = len(text[:start].rstrip())
+        start = text.rfind("\n", 0, end) + 1
+    line = text[start:end]
+    for pattern in _CLOSING_CREDITS:
+        match = pattern.search(line)
+        if match is None or _IMAGE_WORD.search(line[match.start() : match.start("agencies")]):
+            continue
+        if not _is_image_credit(text, start + match.start("agencies")):
+            listed = match["agencies"]
+            names = {wire.label for wire in WIRE_SERVICES if re.search(rf"(?<!\w)(?:(?i:{wire.name})|{wire.codes})(?!\w)", listed)}
+            return match.group().strip(), frozenset(names)
+    return "", frozenset()
+
+
 def _wire_credit(document: CoverageDocument, wire: WireService) -> str | None:
     if _on_domain(document.host, wire.domains):
         return document.final_url
@@ -210,6 +261,9 @@ def _wire_credit(document: CoverageDocument, wire: WireService) -> str | None:
     for field in (*document.authors, document.site_name, document.source_label):
         if field and exact.fullmatch(field.strip()):
             return field
+    for author in document.authors:
+        if _WIRE_AUTHOR[wire.label].search(author.strip()) and not _FORMER.search(author):
+            return author
     for pattern in _WIRE_PATTERNS[wire.label]:
         for match in pattern.finditer(text):
             if not _is_image_credit(text, match.start("name")):
@@ -269,13 +323,28 @@ def _social_origins(document: CoverageDocument) -> list[OriginEvidence]:
     return found
 
 
+def _main_credit(document: CoverageDocument, credits: dict[str, str | None]) -> str | None:
+    def place(wire: WireService) -> tuple[bool, int]:
+        at = document.text.find(credits[wire.label] or "")
+        return not _on_domain(document.host, wire.domains), at if at >= 0 else len(document.text)
+
+    direct = [wire for wire in WIRE_SERVICES if credits[wire.label]]
+    return min(direct, key=place).label if direct else None
+
+
 def detect_origins(document: CoverageDocument) -> list[OriginEvidence]:
     found: list[OriginEvidence] = []
+    closing, agencies = _closing_agencies(document)
+    credits = {wire.label: _wire_credit(document, wire) for wire in WIRE_SERVICES}
+    main = _main_credit(document, credits)
     for wire in WIRE_SERVICES:
-        if receipt := _wire_credit(document, wire):
+        if receipt := credits[wire.label] or (closing if wire.label in agencies else None):
             focus = re.search(rf"(?i:{wire.name})|{wire.codes}", receipt)
             shown = _receipt(document, receipt, focus.group() if focus else "")
-            found.append(OriginEvidence("wire_credit", shown, wire.label, _origin_key(wire.label), True))
+            several = main != wire.label if main else len(agencies) > 1
+            found.append(
+                OriginEvidence("wire_credit", shown, wire.label, _origin_key(wire.label), True, one_of_several=several)
+            )
     for match in _SYNDICATION.finditer(document.text):
         label = re.sub(r"^the\s+", "", " ".join(match["label"].split()), flags=re.I)
         receipt = _receipt(document, match.group())
@@ -316,7 +385,7 @@ def _find_citations(
         for key in document.page_urls:
             pages.setdefault(key, document)
         for item in evidence[document.document_id]:
-            if item.signal_kind == "wire_credit":
+            if item.signal_kind == "wire_credit" and not item.one_of_several:
                 credited[item.origin_label].append(document)
 
     def add(source: CoverageDocument, target: CoverageDocument, receipt: str, label: str) -> None:
@@ -325,6 +394,9 @@ def _find_citations(
             citations.setdefault(pair, Citation(*pair, _receipt(source, receipt), label))
 
     for document in ordered:
+        has_own_wire = any(
+            item.signal_kind == "wire_credit" and not item.one_of_several for item in evidence[document.document_id]
+        )
         for url in document.links:
             key = url_key(url)
             if key not in pages or key in document.page_urls:
@@ -335,6 +407,10 @@ def _find_citations(
             else:
                 unrelated.append((document.document_id, target.document_id))
         for item in evidence[document.document_id]:
+            if item.one_of_several and not has_own_wire:
+                source = next((other for other in credited[item.origin_label] if share_entities(document, other)), None)
+                if source is not None:
+                    add(document, source, item.matched_text, item.origin_label)
             if item.signal_kind != "syndication_notice" or not item.link_key.startswith("origin:"):
                 continue
             for other in ordered:
@@ -444,8 +520,16 @@ def _shared_origin_links(ordered: list[CoverageDocument], evidence: dict[str, li
         for item in evidence[document.document_id]:
             if not item.link_key.startswith(("handle:", "quote:")):
                 holders[item.link_key].append((document, item))
+    several = {
+        document.document_id: frozenset(item.link_key for item in evidence[document.document_id] if item.one_of_several)
+        for document in ordered
+    }
     for key in sorted(holders):
         for (left, item), (right, _) in combinations(holders[key], 2):
+            if several[left.document_id] != several[right.document_id] and key in (
+                several[left.document_id] | several[right.document_id]
+            ):
+                continue
             if not item.needs_shared_entities or share_entities(left, right):
                 links.append(_Link(left.document_id, right.document_id, item.signal_kind, item.origin_label))
     return links
@@ -643,8 +727,9 @@ def _stream_warnings(
     unrelated: Iterable[tuple[str, str]],
     conflicts: Iterable[tuple[str, list[str]]],
     captures: Iterable[_Capture],
-) -> list[str]:
+) -> tuple[list[str], bool]:
     warnings: list[str] = []
+    too_high = bool(cross)
     undated = [item.document_id for item in ordered if item.published.moment is None]
     if undated and len(ordered) > 1:
         warnings.append(
@@ -674,6 +759,7 @@ def _stream_warnings(
                 outside[key].add(document.document_id)
     for label, streams in sorted(wire_streams.items()):
         if len(streams) > 1:
+            too_high = True
             warnings.append(
                 f"{label} is credited or cited in {len(streams)} separate streams. The articles do not show enough "
                 "in common to group them, so the stream count may be too high."
@@ -709,6 +795,7 @@ def _stream_warnings(
         if item.joined:
             shown_on[item.capture.document_id].append(item.page.document_id)
         elif stream_of[item.capture.document_id] != stream_of[item.page.document_id]:
+            too_high = True
             warnings.append(
                 f"{item.capture.document_id} shows a headline that {item.page.document_id} also has, but that page was "
                 f"published more than {CAPTURE_WINDOW.days} days apart from the closest match, so it was not joined. If it is "
@@ -734,7 +821,7 @@ def _stream_warnings(
             f"{item.source_doc_id} and {item.target_doc_id} share a passage but were kept as separate streams. "
             "They may rely on the same statement or source."
         )
-    return warnings
+    return warnings, too_high
 
 
 def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[OverlapReceipt]) -> OriginGraph:
@@ -830,6 +917,9 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
             )
         )
     cross = [item for item in receipts if stream_of[item.source_doc_id] != stream_of[item.target_doc_id]]
+    warnings, may_be_too_high = _stream_warnings(
+        ordered, evidence, stream_of, cross, citations, unrelated, conflicts, captures
+    )
     return OriginGraph(
         clusters=clusters,
         signals=[
@@ -841,7 +931,6 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
             )
         ],
         cross_stream_overlaps=cross,
-        warnings=_stream_warnings(
-            ordered, evidence, stream_of, cross, citations, unrelated, conflicts, captures
-        ),
+        warnings=warnings,
+        may_be_too_high=may_be_too_high,
     )

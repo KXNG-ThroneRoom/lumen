@@ -123,6 +123,10 @@ const JOIN_REASONS: Record<string, string> = {
 
 const COPIED_TEXT = /^([a-z_]+): (.+) repeats text found in (.+) \(containment [\d.]+, Jaccard [\d.]+\)\.$/;
 
+export function sourceCount(count: number, mayBeTooHigh: boolean | undefined): string {
+  return mayBeTooHigh && count > 1 ? `up to ${count}` : String(count);
+}
+
 export function joinReason(reason: string): string {
   const copied = COPIED_TEXT.exec(reason);
   if (copied) return `${copied[2]} ${JOIN_REASONS[copied[1]] ?? 'repeats text from'} ${copied[3]}.`;

@@ -74,6 +74,10 @@ MAX_SUMMARY_CHARS = 1000
 MAX_URL_CHARS = 2048
 MIN_TERMS_MATCHED = 2
 MIN_WEIGHT_MATCHED = 0.45
+WIRE_BYLINE = re.compile(
+    r"(?i:\b(?:Associated Press|Reuters|Agence France[- ]Presse)\b(?:\s+(?:writers?|staff|reporters?))?(?:\s+in\s+.{1,60})?$)"
+    r"|(?:^|\s|[,/|(])(?:AP|AFP)\)?$"
+)
 
 _MARKUP = re.compile(r"<[^>]*>")
 _VERB_SUFFIXES = ("ing", "ed")
@@ -83,6 +87,7 @@ _VERB_SUFFIXES = ("ing", "ed")
 class FeedItem:
     url: str
     terms: frozenset[str]
+    wire: bool = False
 
 
 @dataclass(frozen=True)
@@ -137,7 +142,8 @@ def feed_items(root: ElementTree.Element) -> tuple[FeedItem, ...]:
         summary = _MARKUP.sub(" ", html.unescape(fields.get("description", "")))[:MAX_SUMMARY_CHARS]
         terms = _words(f"{fields.get('title', '')} {summary}")
         if url.startswith(("http://", "https://")) and len(url) <= MAX_URL_CHARS and url.isprintable() and terms:
-            items.append(FeedItem(url, terms))
+            byline = fields.get("creator") or fields.get("author") or ""
+            items.append(FeedItem(url, terms, bool(WIRE_BYLINE.search(byline))))
         if len(items) >= MAX_ITEMS_PER_FEED:
             break
     return tuple(items)

@@ -58,7 +58,7 @@ curl -X POST http://127.0.0.1:8000/documents/<document_id>/coverage \
 
 - Add `related_urls` to fetch and compare other articles.
 - Set `discover` to `true` to search for related articles. This reads the public feeds of 45 publisher sections and matches them on your machine, and sends up to six words from the title, or from a claim, to GDELT and Google News. None needs a key. Set `LUMEN_NEWS_FEEDS=off` to skip the feeds.
-- GDELT limits how often it can be called, and most Google News links hide the publisher's address, so the feeds usually supply most results. They only list recent stories. A search server, described next, reaches further.
+- GDELT limits how often it can be called, and most Google News links hide the publisher's address, so the feeds usually supply most results. They only list recent stories, so an older story may show no related coverage. A search server, described next, reaches further.
 
 #### Adding a search server
 

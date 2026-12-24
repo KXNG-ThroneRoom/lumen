@@ -182,7 +182,7 @@ def test_five_outlets_republishing_one_wire_story_are_one_stream(store):
     credits = [item for item in report.dependency_signals if item.signal_kind == "wire_credit"]
     assert {item.document_id for item in credits} == set(ids)
     assert all("(AP)" in item.matched_text for item in credits)
-    assert report.rule_version == "lumen.independence.v0.2"
+    assert report.rule_version == "lumen.independence.v0.3"
 
 
 def test_trimmed_reprint_of_long_wire_story_is_one_stream_even_without_a_credit(store):
@@ -561,7 +561,7 @@ def test_report_is_recorded_in_a_verifiable_ledger_event(store):
     assert event.subject_id == ids[0]
     assert event.metadata["total_articles"] == 2
     assert event.metadata["independent_evidence_streams"] == 1
-    assert event.metadata["rule_version"] == "lumen.independence.v0.2"
+    assert event.metadata["rule_version"] == "lumen.independence.v0.3"
     assert event.metadata["record_refs"] == [store.record_ref("coverage_report", report.report_id)]
     assert store.verify_ledger().valid is True
 
@@ -1328,6 +1328,7 @@ def test_a_report_made_under_older_rules_is_counted_again_before_it_is_used(stor
     shown = client.get(f"/documents/{first}/briefing").json()["independence_summary"]
     assert (before["latest"]["rule_version"], before["rules_outdated"]) == ("lumen.independence.v0.1", True)
     assert shown["independent_evidence_streams"] == 2 and "older rules" in shown["warnings"][0]
+    assert shown["streams_may_be_too_high"] is True
 
     done = client.post(f"/documents/{first}/analyze", json={"deterministic_only": True}).json()["independence_summary"]
     after = client.get(f"/documents/{first}/coverage").json()
@@ -1335,7 +1336,7 @@ def test_a_report_made_under_older_rules_is_counted_again_before_it_is_used(stor
     assert done["independent_evidence_streams"] == 1
     assert any("grouped again because the rules changed" in item and "cov-older" in item for item in done["warnings"])
     assert not any("older rules" in item for item in done["warnings"])
-    assert (after["latest"]["rule_version"], after["rules_outdated"], after["report_count"]) == ("lumen.independence.v0.2", False, 2)
+    assert (after["latest"]["rule_version"], after["rules_outdated"], after["report_count"]) == ("lumen.independence.v0.3", False, 2)
     assert after["latest"]["analyzed_document_ids"] == before["latest"]["analyzed_document_ids"]
     client.post(f"/documents/{first}/analyze", json={"deterministic_only": True})
     assert client.get(f"/documents/{first}/coverage").json()["report_count"] == 2

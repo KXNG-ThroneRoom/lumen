@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from collections import Counter
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from functools import cached_property
 from html.parser import HTMLParser
@@ -12,7 +13,7 @@ from trafilatura.utils import decode_file
 from ..claims.grounding import FUNCTION_WORDS, GENERIC_OPENERS
 from ..fetch.url_guard import canonical_path, strip_tracking_params
 from ..storage import StorageError, Store, StoredDocument
-from .similarity import Fingerprint, Word, split_words
+from .similarity import Fingerprint, Word, plain_names, split_words
 
 TEXT_URL = re.compile(r"https?://[^\s<>\"'“”‘’)\]}]+")
 MIN_SHARED_ENTITIES = 3
@@ -24,6 +25,12 @@ MIN_LINK_BLOCK_WORDS = 5
 MIN_EVENT_ENTITIES = 2
 MIN_EVENT_TERMS = 20
 MIN_EVENT_TERM_OVERLAP = 0.4
+LEAD_WORDS = 150
+MAX_COMPARED_WORDS = 1500
+MIN_LEAD_NAMES = 3
+MIN_LEAD_TERMS = 10
+MIN_LEAD_TERM_OVERLAP = 0.25
+MIN_NAME_STEM = 4
 
 _BLOCK_TAGS = frozenset(
     "address article aside blockquote body dd div dl dt figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr "
@@ -37,7 +44,7 @@ NOT_ENTITIES = (
         """
         monday tuesday wednesday thursday friday saturday sunday january february march april may june july august
         september october november december associated press reuters agence france presse bloomberg news storyful
-        afp prnewswire newswire globenewswire wire mr mrs ms dr copyright rights reserved source credit twitter
+        afp pti dpa trust deutsche agentur prnewswire newswire globenewswire wire mr mrs ms dr copyright rights reserved source credit twitter
         truth social bluesky threads mastodon instagram facebook tiktok originally published distributed
         """.split()
     )
@@ -219,6 +226,30 @@ class CoverageDocument:
                 capitalized.add(word.value)
         return frozenset(capitalized - lowercase - NOT_ENTITIES)
 
+    def opening(self, words: int) -> "CoverageDocument":
+        if words >= len(self.fingerprint.words):
+            return self
+        return replace(self, text=self.text[: self.fingerprint.words[words].start])
+
+    @cached_property
+    def lead_names(self) -> frozenset[str]:
+        lead = split_words(plain_names(f"{self.title or ''}\n{self.opening(LEAD_WORDS).text}"))
+        return frozenset(word.value for word in lead) & self.names
+
+    @cached_property
+    def title_names(self) -> frozenset[str]:
+        return frozenset(word.value for word in split_words(plain_names(self.title or ""))) & self.names
+
+    @cached_property
+    def names(self) -> frozenset[str]:
+        plain = replace(self, text=plain_names(TEXT_URL.sub(" ", self.text)))
+        return plain.entities
+
+    @property
+    def ranked_names(self) -> list[str]:
+        counts = Counter(word.value for word in split_words(plain_names(self.text)))
+        return sorted(self.names, key=lambda name: (-counts[name], name))
+
     @property
     def order_key(self) -> tuple[bool, datetime, str]:
         moment = self.published.moment
@@ -238,10 +269,32 @@ def share_entities(left: CoverageDocument, right: CoverageDocument) -> bool:
     return _overlaps(left.entities, right.entities, MIN_SHARED_ENTITIES, MIN_ENTITY_OVERLAP)
 
 
+def _distinct_names(names: frozenset[str]) -> frozenset[str]:
+    kept: list[str] = []
+    for name in sorted(names):
+        if not any(len(item) >= MIN_NAME_STEM and name.startswith(item) for item in kept):
+            kept.append(name)
+    return frozenset(kept)
+
+
+def _same_opening(left: CoverageDocument, right: CoverageDocument) -> bool:
+    shared = left.lead_names & right.lead_names
+    return (
+        len(_distinct_names(shared)) >= MIN_LEAD_NAMES
+        and bool(shared & (left.title_names | right.title_names))
+        and _overlaps(left.terms, right.terms, MIN_LEAD_TERMS, MIN_LEAD_TERM_OVERLAP)
+    )
+
+
 def share_event(left: CoverageDocument, right: CoverageDocument) -> bool:
-    return share_entities(left, right) or (
-        len(left.entities & right.entities) >= MIN_EVENT_ENTITIES
-        and _overlaps(left.terms, right.terms, MIN_EVENT_TERMS, MIN_EVENT_TERM_OVERLAP)
+    left, right = left.opening(MAX_COMPARED_WORDS), right.opening(MAX_COMPARED_WORDS)
+    return (
+        share_entities(left, right)
+        or (
+            len(left.entities & right.entities) >= MIN_EVENT_ENTITIES
+            and _overlaps(left.terms, right.terms, MIN_EVENT_TERMS, MIN_EVENT_TERM_OVERLAP)
+        )
+        or _same_opening(left, right)
     )
 
 

@@ -2,6 +2,21 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-24 — Related coverage that fits the story, and a more careful count of sources
+
+Found by using Lumen on three real articles and one screenshot. Grouping rules are now `lumen.independence.v0.3`, so stored reports are grouped again on the next analysis.
+
+- **UK, US, EU, UN and AI are searched for.** Words under three letters were dropped, so a story on the UK economy was searched without "UK". GDELT refuses such short words, so it gets longer forms. It also gets dates around the article's, so an older story is not matched with new ones. "Pakistan's" is now searched as "Pakistan".
+- **Searches made from a claim always name something.** "Death toll rose" now also carries a name from the headline.
+- **Related articles are judged by how they open.** Names near the top of both articles now count, and only the first 1,500 words of a long text are compared. An earnings call no longer passes on a few common names, and fewer short reports on the same dispute are dropped. A report of a sentence or two can still be missed.
+- **If nothing related is found, the page says so,** and names outlets that Google News lists with a similar headline, wire services first. Lumen does not open those links, because they hide the publisher's address.
+- **Reports by AP, Reuters and AFP in the news feeds rank higher** when the feed names them as the author.
+- **More wire credits are recognized:** short closing credits such as "AP/Reuters" and "(Outlet with AFP)", an agency after a person's name in the author field, "Associated Press writers ... contributed", and two more agencies, Press Trust of India and Deutsche Presse-Agentur. An article that credits two agencies does not join their stories into one source.
+- **The count says "up to"** when a note says it may be too high. The new field is `streams_may_be_too_high`.
+- **Not fixed:** stories older than the news feeds still depend on GDELT, which often refuses or does not answer. In the last check, the month-old UK story still had nothing to compare.
+- **A citation can now move an article.** More AFP and AP stories are recognized, so an article that quotes one of them joins its source, as the rules already said.
+- **Checked on the same four inputs,** which were in view while the rules were written, and on five new articles, searched by headline only. Of those, a court ruling found ten more reports and a spacewalk two. A vet costs story found one copy, and an obituary and a short radio page found nothing. A later round of five, three of them the same, found nothing for those three, including the vet story this time, one earlier report for a French election story, and one on another country for an Ebola story. That is too few to give an error rate.
+
 ## 2026-12-24 — Counts that can both be true are not contradictions
 
 Found on a real article whose first claim, "at least" one number killed, was shown as "Contradicted by sources" because other reports said "at least" a higher number. Rules are now `lumen.evidence.v0.6`, `lumen.rules.v0.5` and `lumen.matrix.v0.3`, and the prompt `evidence_stance` is version 3, so stored evidence is made again on the next analysis.

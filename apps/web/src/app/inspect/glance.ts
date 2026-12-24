@@ -6,6 +6,7 @@ export type Glance = {
   claims: number;
   articles: number;
   independentSources: number | null;
+  sourcesMayBeTooHigh: boolean;
   compared: boolean;
   onlySharedOrigin: boolean;
   differing: number;
@@ -186,6 +187,7 @@ export function searchGaps(warnings: string[]): string[] {
   const has = (pattern: RegExp) => warnings.some((warning) => pattern.test(warning));
   const unread = warnings.filter((warning) => warning.startsWith('Could not read ')).length;
   const found: string[] = [];
+  if (has(/^The search found no other report on this story/)) found.push('the search found no other report it could open');
   if (has(/ search failed: | was not used: /)) found.push('a search service did not answer');
   if (unread > 0) found.push(`${unread} ${unread === 1 ? 'page' : 'pages'} found could not be read`);
   if (has(/do not reveal the publisher/)) found.push('some search links were not opened');
@@ -205,6 +207,7 @@ export function summarize(briefing: DocumentBriefing): Glance {
     claims: claims.length,
     articles,
     independentSources,
+    sourcesMayBeTooHigh: briefing.independence_summary.streams_may_be_too_high === true,
     compared: articles > 1,
     onlySharedOrigin: articles > 1 && independentSources === 1,
     differing: claims.filter(reportsDiffer).length,

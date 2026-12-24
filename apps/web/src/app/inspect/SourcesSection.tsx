@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { looksLikeHttpUrl, storeText } from './api';
 import { SourceLink, sourceName, type RelatedDocuments } from './ClaimCard';
-import { countOf, joinReason } from './format';
+import { countOf, joinReason, sourceCount } from './format';
 import type { AnalyzeOptions, CoverageCluster, CoverageReport, DocumentBriefing } from './types';
 import styles from './inspect.module.css';
 
@@ -159,7 +159,7 @@ export function SourcesSection({
 
   function searchLabel(query: string): string {
     const claimId = search?.claim_searches.find((item) => item.query === query)?.claim_id;
-    if (claimId === undefined) return 'Wire services';
+    if (claimId === undefined) return query.includes('site:') ? 'Wire services' : 'Headline, with short names spelled out';
     const position = briefing.scored_claims.findIndex((claim) => claim.claim_id === claimId);
     return position < 0 ? 'A claim' : `Claim ${position + 1}`;
   }
@@ -184,11 +184,10 @@ export function SourcesSection({
       <p className={styles.claimsSummary}>
         {summary.independent_evidence_streams === null
           ? `${countOf(summary.total_articles, 'article', 'articles')}. The number of independent sources is not known.`
-          : `${countOf(summary.total_articles, 'article', 'articles')}, ${countOf(
+          : `${countOf(summary.total_articles, 'article', 'articles')}, ${sourceCount(
               summary.independent_evidence_streams,
-              'independent source',
-              'independent sources',
-            )}, counting this one.`}
+              summary.streams_may_be_too_high,
+            )} ${summary.independent_evidence_streams === 1 ? 'independent source' : 'independent sources'}, counting this one.`}
       </p>
       {alone ? null : (
         <p className={styles.muted}>The count can be too high or too low, because links between outlets are not always visible.</p>
@@ -198,7 +197,9 @@ export function SourcesSection({
         <p>
           {unanswered
             ? 'No search service answered, so nothing else was compared. Other coverage may exist.'
-            : 'Nothing else was compared, so there is no evidence for or against these claims yet.'}{' '}
+            : search?.query
+              ? 'The search found no other report that could be compared, so there is no evidence for or against these claims yet. Other coverage may exist.'
+              : 'Nothing else was compared, so there is no evidence for or against these claims yet.'}{' '}
           You can add other accounts yourself below.
         </p>
       ) : null}
