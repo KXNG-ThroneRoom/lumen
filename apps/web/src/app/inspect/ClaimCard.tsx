@@ -1,6 +1,6 @@
 'use client';
 
-import { claimStatus, countOf, formatBandValue, isJudgmentKind, kindLabel, proximityLabel, webAddress } from './format';
+import { claimStatus, countOf, formatBandValue, isJudgmentKind, kindLabel, proximityLabel, ruleTopic, webAddress, withoutRuleCodes } from './format';
 import { forecastMayDiffer, isForecast, reportsDiffer } from './glance';
 import type { ChallengeTarget, EvidenceQuote, ExtractedClaim, ScoredClaim, StoredDocument } from './types';
 import styles from './inspect.module.css';
@@ -31,6 +31,7 @@ function PassageQuote({ item, related }: { item: EvidenceQuote; related: Related
       <blockquote className={styles.quote}>
         <p>“{item.quote}”</p>
       </blockquote>
+      {item.supported_part ? <p className={styles.claimMeta}>States this part of the claim: “{item.supported_part}”</p> : null}
       <figcaption className={styles.claimMeta}>
         <SourceLink document={related[item.document_id]} documentId={item.document_id} /> (
         {proximityLabel(item.source_proximity).toLowerCase()})
@@ -111,6 +112,8 @@ function RowReason({ claim, compared }: { claim: ScoredClaim; compared: boolean 
   if (claim.status === 'not_checkable') return claim.kind === 'opinion' ? 'an opinion' : 'no report could settle it';
   if (!compared) return 'nothing compared';
   if (claim.supporting_quotes.length > 0) return 'same origin only';
+  const partCount = claim.partial_independent_streams ?? 0;
+  if (partCount > 0) return `${countOf(partCount, 'independent source supports', 'independent sources support')} part of it`;
   return 'no passage settled it';
 }
 
@@ -148,9 +151,15 @@ export function ClaimCard({
   const disputedQuotes = claim.disputed_quotes ?? [];
   const relatedQuotes = claim.related_quotes ?? [];
   const relatedTotal = Math.max(claim.related_quotes_total ?? 0, relatedQuotes.length);
+  const partialQuotes = claim.partial_quotes ?? [];
+  const partialTotal = Math.max(claim.partial_quotes_total ?? 0, partialQuotes.length);
   const disputedBelow =
     disputedQuotes.length > 0 ? ` The checkers disagree on ${countOf(disputedQuotes.length, 'passage', 'passages')}. See below.` : '';
   const relatedBelow = relatedTotal > 0 ? ` ${countOf(relatedTotal, 'related passage', 'related passages')} did not settle it. See below.` : '';
+  const noSupport =
+    partialTotal > 0
+      ? `No passage supports the whole claim, but ${countOf(partialTotal, 'passage supports', 'passages support')} part of it. See below.`
+      : `No ${forecast ? 'matching' : 'supporting'} passage was found in the articles compared.${relatedBelow}`;
   const quoteCount = claim.supporting_quotes.length + claim.contradicting_quotes.length + claim.conflicting_quotes.length;
 
   const cautions = [
@@ -210,7 +219,7 @@ export function ClaimCard({
                 title={`${forecast ? 'Says the same' : 'For'}: ${countOf(claim.supporting_independent_streams, 'independent source', 'independent sources')}`}
                 tone={forecast ? styles.toneMiddle : styles.toneGood}
                 quotes={claim.supporting_quotes}
-                empty={`No ${forecast ? 'matching' : 'supporting'} passage was found in the articles compared.${relatedBelow}`}
+                empty={noSupport}
                 related={related}
               />
               <Passages
@@ -228,6 +237,15 @@ export function ClaimCard({
                 related={related}
               />
             </div>
+          ) : null}
+          {compared && partialQuotes.length > 0 ? (
+            <Passages
+              title="Supports part of the claim, not counted as For"
+              tone={styles.toneMiddle}
+              quotes={partialQuotes}
+              empty={partialTotal > partialQuotes.length ? `Showing ${partialQuotes.length} of ${partialTotal}.` : null}
+              related={related}
+            />
           ) : null}
           {compared && disputedQuotes.length > 0 ? (
             <Passages
@@ -319,7 +337,7 @@ export function ClaimCard({
                   key={`${chip.rule_id}-${chip.dimension}-${chip.label}`}
                   className={`${styles.chip} ${chip.state === 'flagged' || chip.state === 'disagreed' ? styles.toneMiddle : ''}`}
                 >
-                  {chip.label} <code className={styles.ruleId}>{chip.rule_id}</code>
+                  {chip.label}
                 </li>
               ))}
             </ul>
@@ -331,17 +349,17 @@ export function ClaimCard({
               {claim.evidence_state_vector.map((chip) => (
                 <div key={`${chip.rule_id}-${chip.dimension}-${chip.label}`} className={styles.techRow}>
                   <dt>
-                    {chip.rule_id} ({chip.state.replace(/_/g, ' ')})
+                    {ruleTopic(chip.dimension)}
                   </dt>
                   <dd>
-                    {chip.label}. Effect: {chip.effect}.
+                    {chip.label}. Effect: {withoutRuleCodes(chip.effect)}. <span className={styles.ruleId}>Rule code {chip.rule_id}</span>
                   </dd>
                 </div>
               ))}
               {claim.applied_caps.map((cap) => (
                 <div key={cap} className={styles.techRow}>
                   <dt>Limit applied</dt>
-                  <dd>{cap}</dd>
+                  <dd>{withoutRuleCodes(cap)}</dd>
                 </div>
               ))}
               <div className={styles.techRow}>

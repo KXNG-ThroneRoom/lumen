@@ -19,13 +19,15 @@ For v0.6 controlled manual input, confidence bands can only describe the documen
 | Path | Rules | Published in |
 | --- | --- | --- |
 | Controlled demo | `governance.confidence.v0.2`, in `apps/api/app/scoring.py` | This document |
-| Real articles | `lumen.rules.v0.3`, in `apps/api/app/scoring_v3.py` | `docs/architecture/API_CONTRACT.md`, under "Scoring rules" |
+| Real articles | `lumen.rules.v0.4`, in `apps/api/app/scoring_v3.py` | `docs/architecture/API_CONTRACT.md`, under "Scoring rules" |
 
-Under `lumen.rules.v0.3`, bands are numeric (`low`, `point`, `high`) instead of the named bands below, and field names follow the API contract. The principles in this document apply to both. Any change to a point value, cap or width needs a new rule version and a changelog entry.
+Under `lumen.rules.v0.4`, bands are numeric (`low`, `point`, `high`) instead of the named bands below, and field names follow the API contract. The principles in this document apply to both. Any change to a point value, cap or width needs a new rule version and a changelog entry.
 
-Under `lumen.rules.v0.3`:
+Under `lumen.rules.v0.4`:
 
 - **Disputed support earns no points.** If the second checker reads a supporting passage as contradicting or conflicting, that stream adds nothing to the point. The band widens to cover both readings, the claim cannot reach `probable`, and the second reading is shown.
+- **Support for part of a claim earns no points.** It is shown with the words it covers, and the claim is `partly_supported` if no source speaks to all of it. Parts from different sources are not added together.
+- **Contradicted with no support has its own status.** `contradicted` reports what the sources compared say. It is not a finding that the claim is false. If the two checkers read every such source in opposite ways, the claim stays `unresolved`.
 - **Passages that point both ways are shown, not dropped.** An independent one makes the claim `contested`, caps the point at 0.50 and widens the band.
 - **Claims that cannot be checked have no band to widen.** A checker disagreement on one is disclosed in words instead.
 

@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..llm.types import Effort, LLMCallRecord
 
-RULE_VERSION = "lumen.evidence.v0.4"
+RULE_VERSION = "lumen.evidence.v0.5"
 MAX_RATIONALE_CHARS = 280
 MAX_PROPOSED_QUOTE_CHARS = 300
 MAX_PRIOR_CHECK_CHARS = 300
@@ -38,8 +38,11 @@ EVIDENCE_LIMITATIONS: list[str] = [
     "With a model, a sentence that only the fixed rules read as for or against is counted only if it carries every name and "
     "key word of the claim. Otherwise it is listed but adds no stream to either side. A contradiction left out this way is "
     "always flagged as a checker disagreement; support is flagged only if the model read that document the opposite way.",
+    "When a claim joins two statements, such as with 'and' or 'because', fixed rules check whether a passage states one of them: "
+    "the same names, figures, dates and key words. It is shown as support for that part and never counted as "
+    "support for the claim. Parts from different passages are not added together.",
     "Sentences longer than 60 words or 360 characters are never quoted or compared, and a model is shown only the closest "
-    "few sentences per claim.",
+    "few sentences per claim, or up to 16 when few are close.",
     "Streams are counted by the source-independence rules. A document that shares an origin with the article being checked "
     "is listed but never counted, for or against, even if it adds reporting of its own.",
     "How close a source is to the original is judged from its address, credits and wording. For pasted text those "
@@ -91,6 +94,7 @@ class EvidenceEdge(_Strict):
     disagreement_note: str | None = None
     rationale: str = Field(max_length=MAX_RATIONALE_CHARS)
     llm_call_id: str | None = None
+    supported_part: str | None = None
 
 
 class RejectedEvidenceEdge(_Strict):

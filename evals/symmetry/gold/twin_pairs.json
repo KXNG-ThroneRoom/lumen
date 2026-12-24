@@ -468,7 +468,7 @@
       ],
       "expected": {
         "statuses": [
-          "unresolved",
+          "contradicted",
           "not_checkable"
         ],
         "articles": 2,
@@ -940,7 +940,7 @@
       ],
       "expected": {
         "statuses": [
-          "unresolved",
+          "contradicted",
           "not_checkable"
         ],
         "articles": 2,
@@ -1184,7 +1184,7 @@
       ],
       "expected": {
         "statuses": [
-          "unresolved",
+          "contradicted",
           "not_checkable"
         ],
         "articles": 2,

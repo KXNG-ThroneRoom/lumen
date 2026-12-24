@@ -2,6 +2,21 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-24 — The result page says what the sources show
+
+Found by using Lumen on one real article and one screenshot of made-up news. Rules are now `lumen.rules.v0.4`, `lumen.evidence.v0.5` and `lumen.unmentioned.v0.3`, and the prompt `unmentioned_details` is version 2, so stored evidence and details are made again on the next analysis. No point value, cap or width changed.
+
+- **Support for part of a claim is named.** When a claim joins two statements and a passage states one of them, the claim shows "Only part supported", with the passage and the words it covers. Before, the page said that nothing supported or contradicted such a claim, with those passages listed below. Fixed rules find the part. It earns no points, and parts are not added together. The new status is `partly_supported`.
+- **The page no longer says that nothing was found when related passages are listed.** It says that they do not settle the claim.
+- **Contradicted claims have their own status.** A claim that independent sources contradict and none supports is `contradicted`, shown as "Contradicted by sources". Before, it was "Unresolved", like a claim with one supporting source. It is still not a verdict.
+- **Counts in the summary match their sections.** "Still open" gives the number of open questions, and every open claim now has one. "What others add" gives the number of details listed, and says how many more did not fit.
+- **Fewer details that the article already states.** The model must now copy what the article says on the point and the words that are new. Code drops the detail if those words are not in the quote or not new. The page shows the new words. A small addition to a fact the article states, such as where someone was wounded, can still be listed if the model does not mark it as one.
+- **Claims are listed in the article's order.** Those where reports differ, or may differ, always show, even before the list is opened. Before, they were moved to the top.
+- **A claim with few close sentences gets more of each report.** The model is then offered up to 16 sentences that share a key word with it. This found a report that contradicts "owners must hand them in by January", which the word search had missed.
+- **Plain words instead of rule codes.** Reasons for joining articles no longer show codes or similarity scores. Rule codes appear only at the end of each line under "Every rule applied".
+- **Not fixed:** the model can still call one passage support and a similar one in another report related, so support can be undercounted.
+- **Checked on the same two inputs,** which were in view while the rules were written, so this does not show how they do on new articles.
+
 ## 2026-12-24 — The main subject gets its history, and fewer repeats in "not found here"
 
 Found by reading seven real articles. Rules are now `lumen.background.v0.3` and `lumen.unmentioned.v0.2`, and the prompt `background_topics` is version 2, so stored results are made again on the next analysis.

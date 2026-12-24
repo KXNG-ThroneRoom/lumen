@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { looksLikeHttpUrl, storeText } from './api';
 import { SourceLink, sourceName, type RelatedDocuments } from './ClaimCard';
-import { countOf } from './format';
+import { countOf, joinReason } from './format';
 import type { AnalyzeOptions, CoverageCluster, CoverageReport, DocumentBriefing } from './types';
 import styles from './inspect.module.css';
 
@@ -226,7 +226,7 @@ export function SourcesSection({
                   ) : null}
                   {cluster.dependency_reasons.map((reason) => (
                     <p key={reason} className={styles.claimMeta}>
-                      {named(reason)}
+                      {named(joinReason(reason))}
                     </p>
                   ))}
                 </li>

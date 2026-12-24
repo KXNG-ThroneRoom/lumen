@@ -4,6 +4,7 @@ import math
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 
+from ..claims.grounding import FUNCTION_WORDS
 from ..claims.matching import tolerant_normalize
 from .language import (
     ACCUSATIONS,
@@ -25,6 +26,18 @@ MIN_MATCHED_UNITS = 2
 MIN_ALIGNMENT = 0.6
 MIN_SUPPORT_ALIGNMENT = 0.8
 MIN_ARGUMENT_OVERLAP = 0.6
+MIN_PART_KEYS = 2
+JOINTS = frozenset("and but because while".split())
+ANYONE = frozenset(stem(word) for word in "man woman person people suspect boy girl".split())
+LINKING = frozenset("pose poses posed show shows showed shown exhibit exhibits exhibited display displays displayed deemed considered".split())
+UNDERCUT = frozenset(
+    "almost nearly barely hardly scarcely falsely wrongly supposedly purportedly rumor rumors rumour rumours hoax myth "
+    "another other others different former rival second previous earlier".split()
+)
+OPENS_A_CLAUSE = ASSERTIONS | frozenset("that as when while and but because".split())
+NEW_THING = frozenset("a an some any each every no two three four five six seven eight nine ten both several many few all most".split())
+BEING = frozenset("is are was were be been being got".split())
+VERB_HELPERS = frozenset("is are was were has have had will would can could".split())
 EXACT_FIGURE_TOLERANCE = 0.0005
 CONVERSION_TOLERANCE = 0.03
 DEGREE_TOLERANCE = 1.0
@@ -522,6 +535,175 @@ def _decide(claim: Reading, signals: _Signals, any_negation: bool, alignment: fl
     if alignment < MIN_SUPPORT_ALIGNMENT:
         return _insufficient("the passage shares only part of the claim")
     return RuleReading(EvidenceStance.SUPPORTED, "the passage shares the claim's names, action, figures and polarity")
+
+
+def _polarity(reading: Reading) -> tuple[int, frozenset[str]]:
+    return len(reading.negators) + len(reading.refusals) + len(reading.denials), frozenset(item.kind for item in reading.hedges)
+
+
+def _facts(reading: Reading) -> frozenset[str]:
+    figures = {f"figure:{item.unit}:{item.low}:{item.high}" for item in reading.quantities}
+    return reading.name_keys | figures | {f"date:{item.unit}:{item.value}:{item.bound}" for item in reading.dates}
+
+
+def _who_acts(claim: Reading) -> frozenset[str]:
+    said = next((at for at, piece in enumerate(claim.pieces) if piece.lower in ASSERTIONS), -1)
+    return frozenset(term.key for term in claim.terms if term.named and term.index > said)
+
+
+def _someone_else_acts(claim: Reading, part: Reading, passage: Reading) -> bool:
+    actors = _who_acts(claim)
+    if not actors:
+        return False
+    shared = {term.key for term in part.terms if not term.named} & passage.keys
+    for key in shared:
+        nearest = [passage.nearest_actors(term.index, term.clause) for term in passage.terms if term.key == key]
+        if all(found and not found & actors for found in nearest):
+            return True
+    return False
+
+
+def _verbs(reading: Reading) -> set[int]:
+    active = {term.index for term in reading.terms if term.action} | {axis.index for axis in reading.axes}
+    return active | {at for at, piece in enumerate(reading.pieces) if piece.lower in VERB_HELPERS}
+
+
+def _undergone(reading: Reading, keys: frozenset[str]) -> set[str]:
+    return {
+        term.key
+        for term in reading.terms
+        if term.action and term.key in keys and any(piece.lower in BEING for piece in reading.pieces[max(0, term.index - 2) : term.index])
+    }
+
+
+def _subject(reading: Reading) -> str | None:
+    said = next((at for at, piece in enumerate(reading.pieces) if piece.lower in ASSERTIONS), -1)
+    verb = min((at for at in _verbs(reading) if at > said), default=-1)
+    return next((term.key for term in reversed(reading.terms) if said < term.index < verb), None)
+
+
+def _content(reading: Reading, linking: bool, start: int = 0) -> list[tuple[str, int]]:
+    skipped = FUNCTION_WORDS | VERB_HELPERS | (LINKING if linking else frozenset())
+    return [
+        (stem(piece.raw), at)
+        for at, piece in enumerate(reading.pieces)
+        if at >= start and piece.raw[0].isalnum() and piece.lower not in skipped
+    ]
+
+
+def _acts_directly(form: str, before: tuple[str, int] | None, start: int, passage: Reading) -> bool:
+    if before is None or passage.pieces[before[1]].lower != form:
+        return False
+    at = before[1]
+    lead = at - 1
+    while lead >= 0 and (passage.pieces[lead].raw[0].isdigit() or passage.pieces[lead].lower in {"year", "old"}):
+        lead -= 1
+    if lead >= 0 and passage.pieces[lead].lower in {"the", "this"}:
+        lead -= 1
+    after_comma = lead >= 0 and passage.text[passage.pieces[lead].end : passage.pieces[lead + 1].start].strip() in {",", ";", ":"}
+    if lead >= 0 and not after_comma and passage.pieces[lead].lower not in OPENS_A_CLAUSE:
+        return False
+    joined = any(piece.lower in JOINTS for piece in passage.pieces[at + 1 : start])
+    return not joined and "," not in passage.text[passage.pieces[at].end : passage.pieces[start].start]
+
+
+def _same_things(part: Reading, wanted: list[int], passage: Reading, given: list[int]) -> bool:
+    def introduced(reading: Reading, at: int) -> str:
+        return reading.pieces[at - 1].lower if at else ""
+
+    pairs = ((introduced(part, left), introduced(passage, right)) for left, right in zip(wanted, given, strict=True))
+    return all(left == right or right not in NEW_THING for left, right in pairs)
+
+
+def _states_in_one_run(claim: Reading, part: Reading, passage: Reading) -> bool:
+    said = next((at for at, piece in enumerate(part.pieces) if piece.lower in ASSERTIONS), -1)
+    linking = any(piece.lower in LINKING for piece in part.pieces[said + 1 :])
+    subject = _subject(part) or _subject(claim)
+    form = next((claim.pieces[term.index].lower for term in claim.terms if term.key == subject), "")
+    words = _content(part, linking, said + 1)
+    words = words[1:] if words and words[0][0] == subject else words
+    run = [word for word, _ in words]
+    given = _content(passage, linking)
+    light = LINKING | {"had", "has", "have"}
+    for at in range(len(given) - len(run) + 1 if run and subject else 0):
+        if [word for word, _ in given[at : at + len(run)]] != run:
+            continue
+        if not _same_things(part, [index for _, index in words], passage, [index for _, index in given[at : at + len(run)]]):
+            continue
+        start = given[at][1]
+        verb = next((index for index in range(start - 1, -1, -1) if index in _verbs(passage) or passage.pieces[index].lower in light), None)
+        if linking and (verb is None or passage.pieces[verb].lower not in light):
+            continue
+        if subject in ANYONE or _acts_directly(form, given[at - 1] if at else None, start, passage):
+            return True
+    return False
+
+
+def _owners(reading: Reading) -> set[str]:
+    owning = (term for term in reading.terms if reading.pieces[term.index].lower.replace("’", "'").endswith(("'s", "s'")))
+    return {term.key for term in owning}
+
+
+def _keeps_the_object(part: Reading, passage: Reading) -> bool:
+    for term in part.terms:
+        wanted = part.direct_object(term.index, term.clause) if term.action else None
+        if wanted is None or term.key not in passage.keys:
+            continue
+        found = [passage.direct_object(item.index, item.clause) for item in passage.terms if item.key == term.key]
+        extended = {item.index - 1 for item in passage.terms if item.key not in part.keys and not item.action}
+        if not any(item is not None and item.key == wanted.key and item.index not in extended for item in found):
+            return False
+    return True
+
+
+def states_part(claim_text: str, part_text: str, passage_text: str) -> bool:
+    claim, part, passage = read(claim_text), read(part_text), read(passage_text)
+    if claim.unsettled or part.unsettled or passage.unsettled:
+        return False
+    if not _polarity(claim) == _polarity(part) == _polarity(passage):
+        return False
+    if not part.pieces or part.pieces[-1].lower in FUNCTION_WORDS:
+        return False
+    wanted, whole = part.keys | _facts(part), claim.keys | _facts(claim)
+    if len(wanted) < MIN_PART_KEYS or not wanted < whole:
+        return False
+    if not _facts(part) <= _facts(passage) | passage.keys:
+        return False
+    if not _states_in_one_run(claim, part, passage):
+        return False
+    if any(item.axis == other.axis and item.sign != other.sign for item in part.axes for other in passage.axes):
+        return False
+    if _undergone(part, passage.keys) != _undergone(passage, part.keys):
+        return False
+    if {piece.lower for piece in passage.pieces} & UNDERCUT - {piece.lower for piece in claim.pieces}:
+        return False
+    if (_owners(passage) & claim.keys) - _owners(claim) or not _keeps_the_object(part, passage):
+        return False
+    if _someone_else_acts(claim, part, passage):
+        return False
+    compared = compare_readings(part, passage)
+    return compared.stance is not EvidenceStance.CONTRADICTED and not compared.unresolved_conflict and not _roles_swapped(part, passage)
+
+
+def claim_parts(claim_text: str) -> list[str]:
+    claim = read(claim_text)
+    active = _verbs(claim)
+    parts, start = [], 0
+    for at, piece in enumerate(claim.pieces):
+        last = at + 1 == len(claim.pieces)
+        between_figures = 0 < at and not last and claim.pieces[at - 1].raw[0].isdigit() and claim.pieces[at + 1].raw[0].isdigit()
+        joint = piece.lower in JOINTS and not between_figures and any(start <= index < at for index in active) and any(index > at for index in active)
+        if joint or last:
+            whole = claim_text[claim.pieces[start].start : len(claim_text) if last else piece.start]
+            parts.append(whole.removeprefix("that ").rstrip(" ,;.\n"))
+            start = at + 1
+    return parts if len(parts) > 1 else []
+
+
+def part_stated(claim_text: str, passage_text: str) -> str | None:
+    parts = claim_parts(claim_text)
+    stated = [part for part in parts if states_part(claim_text, part, passage_text)]
+    return max(stated, key=len) if stated and len(stated) < len(parts) else None
 
 
 def check_stance_deterministic(claim_text: str, evidence_quote: str) -> EvidenceStance:

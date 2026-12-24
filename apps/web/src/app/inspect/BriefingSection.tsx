@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ClaimCard, type RelatedDocuments } from './ClaimCard';
 import { claimStatus, countOf } from './format';
 import { LimitsNote, Tally } from './GlanceSection';
-import { forecastMayDiffer, orderClaims, reportsDiffer } from './glance';
+import { forecastMayDiffer, orderClaims, reportsDiffer, shownFirst } from './glance';
 import type { ChallengeTarget, DocumentBriefing, ExtractionRun } from './types';
 import styles from './inspect.module.css';
 
@@ -38,23 +38,19 @@ export function BriefingSection({
   const toggle = useRef<HTMLButtonElement | null>(null);
   const toggled = useRef(false);
   const ordered = orderClaims(claims);
-  const listed = showAll ? ordered : ordered.slice(0, CLAIMS_SHOWN);
-  const hidden = ordered.slice(CLAIMS_SHOWN);
-  const differingHidden = hidden.filter(({ claim }) => reportsDiffer(claim)).length;
-  const forecastsHidden = hidden.filter(({ claim }) => forecastMayDiffer(claim)).length;
-  const hiddenNotes = [
-    differingHidden > 0 ? `reports differ on ${differingHidden} more` : null,
-    forecastsHidden > 0 ? `may differ on ${countOf(forecastsHidden, 'more forecast', 'more forecasts')}` : null,
-  ].filter(Boolean);
+  const first = shownFirst(ordered, CLAIMS_SHOWN);
+  const listed = showAll ? ordered : first;
+  const firstHidden = ordered.findIndex((item) => !first.includes(item));
+  const alwaysShown = ordered.some(({ claim }) => reportsDiffer(claim) || forecastMayDiffer(claim));
   const signals = new Map((briefing.coverage_matrix?.rows ?? []).map((row) => [row.claim_id, row.signals.map((item) => item.text)]));
   const details = new Map((run?.claims ?? []).map((claim) => [claim.claim_id, claim]));
 
   useEffect(() => {
     if (!toggled.current) return;
     toggled.current = false;
-    if (showAll) list.current?.children[CLAIMS_SHOWN]?.querySelector('summary')?.focus();
+    if (showAll) list.current?.children[firstHidden]?.querySelector('summary')?.focus();
     else toggle.current?.scrollIntoView({ block: 'center' });
-  }, [showAll]);
+  }, [showAll, firstHidden]);
 
   return (
     <section className={styles.section} aria-labelledby="claims-heading">
@@ -76,7 +72,7 @@ export function BriefingSection({
         <>
           <p className={styles.muted}>
             {`${statusCounts(briefing)}. `}
-            {ordered.some(({ claim }) => reportsDiffer(claim)) ? 'Claims where reports differ come first. ' : ''}
+            Claims are in the article&apos;s order.{alwaysShown ? ' Those where reports differ, or may differ, always show.' : ''}{' '}
             “For” and “against” count independent sources.
           </p>
           <ul className={styles.claimRows} ref={list}>
@@ -105,7 +101,7 @@ export function BriefingSection({
         </div>
       )}
 
-      {claims.length > CLAIMS_SHOWN ? (
+      {firstHidden >= 0 ? (
         <button
           type="button"
           ref={toggle}
@@ -118,9 +114,7 @@ export function BriefingSection({
         >
           {showAll
             ? 'Show fewer claims'
-            : `Show all ${countOf(claims.length, 'claim', 'claims')}${
-                hiddenNotes.length > 0 ? ` (${hiddenNotes.join(', ')})` : ''
-              }`}
+            : `Show all ${countOf(claims.length, 'claim', 'claims')}`}
         </button>
       ) : null}
     </section>
