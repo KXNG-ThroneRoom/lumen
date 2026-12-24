@@ -497,7 +497,7 @@ Response: an `EvidenceRun`. Each evidence quote is one passage of at most 60 wor
 **Part of a claim.** `supported_part` is null, or the words of the claim that an `insufficient` passage does state. Fixed rules set it, never the model:
 
 - The claim is split at "and", "but", "because" or "while" where both sides have a verb. A claim that joins no two statements has no parts.
-- The passage must carry the part's names, figures and dates and at least 60% of its key words. The subject of the statement must come before those words in the passage, unless the claim only says "the man", "a person" or the like. If the claim names someone other than a speaker, the passage must not tie the shared words to someone else. A shared action must be done, or undergone, in both: "fined" does not match "was fined".
+- The passage must carry the part's names, figures and dates and at least 60% of its key words. The subject of the statement must be the nearest noun before those words in the passage, and the object of a shared action must be the same, unless the claim only says "the man", "a person" or the like. If the claim names someone other than a speaker, the passage must not tie the shared words to someone else. A name or noun of the claim must not be only an owner in the passage, as in "Tidewell's rival". A shared action must be done, or undergone, in both: "fined" does not match "was fined".
 - The claim, the part and the passage must have the same number of negations and denials and the same hedges, so "did not pose a threat" or "may have posed a threat" is not partial support. This also refuses some real matches.
 - It is null if the checkers disagree on the passage, or if the passage states every part.
 

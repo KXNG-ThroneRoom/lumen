@@ -404,7 +404,7 @@ def _partial_rule(tally: _Tally, readings: _Readings) -> None:
         "no points; parts are not added together",
     )
     tally.reasons.append(f"{streams} in support of only part of it. That earns no points, and parts are not added together.")
-    if not readings.supporting:
+    if not readings.supporting and not readings.contradicting:
         tally.cues.append("One source that supports or contradicts the whole claim.")
 
 

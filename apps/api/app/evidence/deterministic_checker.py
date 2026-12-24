@@ -29,6 +29,10 @@ MIN_ARGUMENT_OVERLAP = 0.6
 MIN_PART_KEYS = 2
 JOINTS = frozenset("and but because while".split())
 ANYONE = frozenset(stem(word) for word in "man woman person people suspect boy girl".split())
+LEADING_ELSEWHERE = frozenset("of by for from with against in at on to near about over under after before than like".split())
+UNDERCUT = frozenset(
+    "almost nearly barely hardly scarcely falsely wrongly supposedly purportedly rumor rumors rumour rumours hoax myth".split()
+)
 BEING = frozenset("is are was were be been being got".split())
 VERB_HELPERS = frozenset("is are was were has have had will would can could".split())
 MIN_PART_OVERLAP = 0.6
@@ -582,8 +586,29 @@ def _keeps_the_subject(claim: Reading, part: Reading, passage: Reading) -> bool:
         return False
     if subject in ANYONE:
         return True
-    others = [term.index for term in passage.terms if term.key in part.keys and term.key != subject]
-    return any(term.key == subject and term.index < min(others, default=-1) for term in passage.terms)
+    first = min((term.index for term in passage.terms if term.key in part.keys and term.key != subject), default=-1)
+    before = [term for term in passage.terms if term.index < first and not term.action and not _is_adverb(passage, term)]
+    if not before or before[-1].key != subject:
+        return False
+    lead = {piece.lower for piece in passage.pieces[max(0, before[-1].index - 2) : before[-1].index]}
+    return not lead & LEADING_ELSEWHERE
+
+
+def _owners(reading: Reading) -> set[str]:
+    owning = (term for term in reading.terms if reading.pieces[term.index].lower.replace("’", "'").endswith(("'s", "s'")))
+    return {term.key for term in owning}
+
+
+def _keeps_the_object(part: Reading, passage: Reading) -> bool:
+    for term in part.terms:
+        wanted = part.direct_object(term.index, term.clause) if term.action else None
+        if wanted is None or term.key not in passage.keys:
+            continue
+        found = [passage.direct_object(item.index, item.clause) for item in passage.terms if item.key == term.key]
+        extended = {item.index - 1 for item in passage.terms if item.key not in part.keys and not item.action}
+        if not any(item is not None and item.key == wanted.key and item.index not in extended for item in found):
+            return False
+    return True
 
 
 def states_part(claim_text: str, part_text: str, passage_text: str) -> bool:
@@ -604,6 +629,10 @@ def states_part(claim_text: str, part_text: str, passage_text: str) -> bool:
     if any(item.axis == other.axis and item.sign != other.sign for item in part.axes for other in passage.axes):
         return False
     if _undergone(part, passage.keys) != _undergone(passage, part.keys) or not _keeps_the_subject(claim, part, passage):
+        return False
+    if {piece.lower for piece in passage.pieces} & UNDERCUT - {piece.lower for piece in claim.pieces}:
+        return False
+    if (_owners(passage) & claim.keys) - _owners(claim) or not _keeps_the_object(part, passage):
         return False
     if _someone_else_acts(claim, part, passage):
         return False
