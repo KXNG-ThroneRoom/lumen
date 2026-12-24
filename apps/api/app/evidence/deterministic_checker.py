@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 
@@ -28,7 +29,8 @@ CONVERSION_TOLERANCE = 0.03
 DEGREE_TOLERANCE = 1.0
 EXTENTS = frozenset("tall wide long deep high thick".split())
 CALLED_FALSE = "one of the two calls the statement false"
-LOOSE_BOUNDS = frozenset({"before", "after", "than"})
+HALF_A_YEAR = 6
+MONTH_ORDER = "january february march april may june july august september october november december".split()
 OPPOSITES = frozenset({EvidenceStance.SUPPORTED, EvidenceStance.CONTRADICTED})
 
 
@@ -81,7 +83,10 @@ def _name_matches(name: tuple[str, ...], evidence: Reading) -> bool:
 
 def _same_arguments(claim: Reading, left: AxisWord | Quantity, evidence: Reading, right: AxisWord | Quantity) -> int:
     wanted = claim.arguments(left.index, left.clause)
-    shared = wanted & evidence.arguments(right.index, right.clause)
+    given = evidence.arguments(right.index, right.clause)
+    if isinstance(right, Quantity) and right.elided:
+        given |= right.nouns | evidence.arguments(-1, right.clause)
+    shared = wanted & given
     return len(shared) if wanted and len(shared) >= MIN_ARGUMENT_OVERLAP * len(wanted) else 0
 
 
@@ -209,11 +214,11 @@ def _is_adverb(reading: Reading, term: Term) -> bool:
     return not term.named and reading.pieces[term.index].lower.endswith("ly")
 
 
-def _someone_else_speaks(claim: Reading, evidence: Reading) -> bool:
-    for at, piece in enumerate(evidence.pieces):
+def _someone_else_speaks(denial: Reading, account: Reading) -> bool:
+    for at, piece in enumerate(account.pieces):
         if piece.lower in ASSERTIONS | ACCUSATIONS:
-            head = evidence.subject_head(at, piece.clause)
-            if head is not None and head.key not in claim.keys:
+            head = account.subject_head(at, piece.clause)
+            if head is not None and head.key not in denial.keys:
                 return True
     return False
 
@@ -228,7 +233,7 @@ def _negates_shared_wording(reading: Reading, reached: set[int], other: Reading)
 
 
 def _compare_negation(
-    claim: Reading, evidence: Reading, negated: tuple[set[int], set[int]], claim_denies: bool, signals: _Signals
+    claim: Reading, evidence: Reading, negated: tuple[set[int], set[int]], denies: tuple[bool, bool], signals: _Signals
 ) -> None:
     def keys(reading: Reading, reached: set[int]) -> set[str]:
         plain = {term.key for term in reading.terms if term.index not in reached}
@@ -242,9 +247,9 @@ def _compare_negation(
             signals.set_aside = True
             signals.unclear.append("what one of the two denies is not mentioned in the other")
             return
-        if in_claim and claim_denies and _someone_else_speaks(claim, evidence):
+        if denies[0 if in_claim else 1] and _someone_else_speaks(reading, other):
             signals.set_aside = True
-            signals.unclear.append("the claim is that someone denied this, and the passage gives another speaker's account")
+            signals.unclear.append("one of the two is a denial, and the other gives another speaker's account")
             return
         signals.opposed.append("one of the two is negated and the other is not")
     elif in_claim and not in_claim & in_evidence:
@@ -336,14 +341,16 @@ def _compare_figures(claim: Reading, evidence: Reading, signals: _Signals) -> in
     compared = 0
     for wanted in claim.quantities:
         results: dict[str, Quantity] = {}
+        skipped = False
         for left, right in (_aligned(wanted, item) for item in evidence.quantities):
             if not _comparable(claim, left, evidence, right):
                 continue
             result = _figure_result(left, right)
             if result == "different" and _counts_something_else(claim, left, evidence, right):
-                signals.set_aside = True
+                skipped = True
                 continue
             results[result] = right
+        signals.set_aside |= skipped and not results
         compared += bool(results)
         if "same" in results:
             continue
@@ -358,8 +365,44 @@ def _date_values(items: list[DatePart], unit: str) -> set[str]:
     return {item.value for item in items if item.unit == unit}
 
 
-def _date_uses(items: list[DatePart], unit: str) -> set[str | None]:
-    return {item.bound for item in items if item.unit == unit and not item.labels and item.bound not in LOOSE_BOUNDS}
+def _date_order(item: DatePart) -> int:
+    return MONTH_ORDER.index(item.value) if item.unit == "month" else int(item.value)
+
+
+def _date_span(item: DatePart) -> tuple[float, float]:
+    at = _date_order(item)
+    return {
+        None: (at, at),
+        "since": (at, math.inf),
+        "after": (at, math.inf),
+        "until": (-math.inf, at),
+        "before": (-math.inf, at - 1),
+    }.get(item.bound, (-math.inf, math.inf))
+
+
+def _cannot_both_hold(first: DatePart, second: DatePart, same_year: bool) -> bool:
+    if first.bound == second.bound and first.bound in {None, "since", "until"}:
+        return True
+    (low, high), (found_low, found_high) = _date_span(first), _date_span(second)
+    if high >= found_low and found_high >= low:
+        return False
+    return first.unit != "month" or same_year or abs(_date_order(first) - _date_order(second)) <= HALF_A_YEAR
+
+
+def _dates_exclude(claim: list[DatePart], evidence: list[DatePart], unit: str) -> bool:
+    years = _date_values(claim, "year"), _date_values(evidence, "year")
+    same_year = bool(years[0] & years[1])
+    pairs = [
+        (first, second)
+        for first in claim
+        for second in evidence
+        if first.unit == second.unit == unit and not first.labels and not second.labels
+    ]
+    if any(first.bound is None and second.bound is None for first, second in pairs):
+        return True
+    if unit != "year" and all(years) and not same_year:
+        return False
+    return bool(pairs) and all(_cannot_both_hold(first, second, same_year) for first, second in pairs)
 
 
 def _compare_dates(claim: Reading, evidence: Reading, event_clauses: set[int], signals: _Signals) -> None:
@@ -373,7 +416,7 @@ def _compare_dates(claim: Reading, evidence: Reading, event_clauses: set[int], s
         if unit == "weekday":
             if given:
                 signals.unclear.append("the passage names a different day of the week")
-        elif given and not wanted & given and _date_uses(claim.dates, unit) & _date_uses(near, unit):
+        elif given and not wanted & given and _dates_exclude(claim.dates, near, unit):
             signals.differing_date = f"{shown} in the claim, {' and '.join(sorted(given))} in the passage"
         else:
             signals.set_aside |= bool(given) and not wanted & given
@@ -429,7 +472,7 @@ def compare_readings(first: Reading, second: Reading) -> RuleReading:
     changed = _meaning_changed(claim, evidence, shared_clauses)
     if changed:
         return _insufficient(changed)
-    _compare_negation(claim, evidence, negated, bool(claim_kinds), signals)
+    _compare_negation(claim, evidence, negated, (bool(claim_kinds), bool(evidence_kinds)), signals)
     denied = claim.denied(claim), evidence.denied(claim)
     if None in denied:
         return _insufficient("the passage calls something false, but it is not clear that it means this claim")
@@ -439,7 +482,8 @@ def compare_readings(first: Reading, second: Reading) -> RuleReading:
         signals.opposed.append(CALLED_FALSE)
     _compare_dates(claim, evidence, axis_clauses | action_clauses or shared_clauses, signals)
     reading = _decide(claim, signals, bool(negated[0] or negated[1]), matched / total)
-    return replace(reading, whole_claim=matched == total and not claim_kinds, set_aside=signals.set_aside)
+    set_aside = signals.set_aside and reading.stance is EvidenceStance.INSUFFICIENT
+    return replace(reading, whole_claim=matched == total and not claim_kinds, set_aside=set_aside)
 
 
 def _decide(claim: Reading, signals: _Signals, any_negation: bool, alignment: float) -> RuleReading:

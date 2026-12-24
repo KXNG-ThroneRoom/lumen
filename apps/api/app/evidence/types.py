@@ -36,7 +36,8 @@ EVIDENCE_LIMITATIONS: list[str] = [
     "The fixed-rule checker compares English words, names, figures, dates and negation. It misses paraphrase, sarcasm "
     "and context from other sentences, and usually answers insufficient when unsure.",
     "With a model, a sentence that only the fixed rules read as for or against is counted only if it carries every name and "
-    "key word of the claim. Otherwise it is shown and flagged, and adds no stream to either side.",
+    "key word of the claim. Otherwise it is listed but adds no stream to either side. A contradiction left out this way is "
+    "always flagged as a checker disagreement; support is flagged only if the model read that document the opposite way.",
     "Sentences longer than 60 words or 360 characters are never quoted or compared, and a model is shown only the closest "
     "few sentences per claim.",
     "Streams are counted by the source-independence rules. A document that shares an origin with the article being checked "

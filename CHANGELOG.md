@@ -16,12 +16,14 @@ A trial on seven real articles listed nine passages "Against" a claim. Seven wer
 
 - **The fixed rules are more cautious,** as `lumen.evidence.v0.4`. They no longer report a contradiction when:
   - one side denies something the other never mentions, such as "denied any involvement" beside "condemned the attack";
-  - the claim is that someone denied something, and the passage gives another speaker's account;
+  - one of the two is a denial, and the other gives another speaker's account, whichever of them is the claim;
   - a year only marks a starting point or names a thing, such as "first since 2018" or "the 2026 farm bill";
+  - the two dates can both hold, such as "in 2015" beside "before 2020" or "after 2010" ("before 2010" still contradicts it);
   - a figure sits in a clause about a different action, such as people who already left beside people facing removal.
-- **A contradiction or support that only the fixed rules saw counts only if the passage carries the claim's full wording,** and never when the claim is itself a denial. Otherwise it is shown under "Checkers disagree, not counted for or against". A flagged disagreement still widens the band. The same rule applies to both sides.
+- **A contradiction or support that only the fixed rules saw counts only if the passage carries the claim's full wording,** and never when the claim is itself a denial. The same counting rule applies to both sides. An uncounted contradiction is always shown under "Checkers disagree, not counted for or against" and widens the band. Uncounted support is listed with the related passages, and is flagged as a disagreement only if the model read another passage in that document the opposite way.
 - **Passages the first checker called insufficient but the fixed rules read as a contradiction are now shown** in that same group. Before, the page only said that the checkers disagreed.
-- **Related passages that did not settle a claim are listed on its card,** closed at first, at most five, with the total. They are never counted.
+- **Related passages that did not settle a claim are listed on its card,** closed at first, at most five, with the total. They are never counted. The same words from two outlets are listed once.
+- **Figures without a repeated noun are read.** In "injured 55 people and killed 31", the 31 is now read as people.
 - **Evidence sentences can be up to 60 words, up from 50.** The limit of 360 characters stays, so no quote takes more characters than before. This lets in long wire-service openings.
 - New briefing fields `disputed_quotes`, `related_quotes` and `related_quotes_total`. The `evidence_stance` prompt is version 2, with only the word limit changed. Scoring rules are unchanged. Stored runs under older rules are kept but not reused, so the next analysis of an article calls the model again.
 - **Same trial claims, run again:** nine passages "Against" became two, and none of the seven wrong ones remained. The model was called again, so some other readings also changed.

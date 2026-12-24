@@ -229,7 +229,7 @@ export function ClaimCard({
                 empty={null}
                 related={related}
               />
-          </div>
+            </div>
           ) : null}
           {compared && disputedQuotes.length > 0 ? (
             <Passages
@@ -246,14 +246,14 @@ export function ClaimCard({
                 {countOf(relatedTotal, 'related passage', 'related passages')} that did not settle this
               </summary>
               <p className={styles.muted}>
-                These are about the same subject, but were not read as clearly for or against the claim. They are not counted.
+                These are about the same subject, but Lumen did not count them for or against the claim. Repeats of the same words are listed once.
                 {relatedTotal > relatedQuotes.length ? ` Showing ${relatedQuotes.length} of ${relatedTotal}.` : ''}
               </p>
               <div className={styles.side}>
                 {relatedQuotes.map((item) => (
                   <PassageQuote key={item.edge_id} item={item} related={related} />
                 ))}
-            </div>
+              </div>
             </details>
           ) : null}
           {Array.from(skipped, ([documentId, count]) => (
@@ -281,7 +281,7 @@ export function ClaimCard({
                 <li key={reason}>{reason}</li>
               ))}
             </ul>
-        </div>
+          </div>
 
           <div>
             <h4 className={styles.sideTitle}>What would change this</h4>
@@ -290,7 +290,7 @@ export function ClaimCard({
                 <li key={item}>{item}</li>
               ))}
             </ul>
-        </div>
+          </div>
 
           {claim.prior_checks.length > 0 ? (
             <div>
@@ -311,7 +311,7 @@ export function ClaimCard({
                   );
                 })}
               </ul>
-          </div>
+            </div>
           ) : null}
 
           {chips.length > 0 ? (
@@ -338,18 +338,18 @@ export function ClaimCard({
                   <dd>
                     {chip.label}. Effect: {chip.effect}.
                   </dd>
-              </div>
+                </div>
               ))}
               {claim.applied_caps.map((cap) => (
                 <div key={cap} className={styles.techRow}>
                   <dt>Limit applied</dt>
                   <dd>{cap}</dd>
-              </div>
+                </div>
               ))}
               <div className={styles.techRow}>
                 <dt>Rule set</dt>
                 <dd>{ruleVersion}</dd>
-            </div>
+              </div>
             </dl>
           </details>
 

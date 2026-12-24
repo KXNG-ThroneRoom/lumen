@@ -505,6 +505,29 @@ def test_a_difference_the_rules_set_aside_is_still_reported_to_callers():
     assert read_stance("The mill closed.", "The mill closed on Friday.").set_aside is False
 
 
+def test_the_same_related_words_from_two_outlets_are_listed_once(store):
+    subject, claim_id = subject_with(store)
+    quote = "The harbor authority may review the Salt Point ferry terminal soon."
+    documents = [add(store, f"{quote} {end}") for end in ("Rain fell all day.", "Gulls circled the pier.")]
+    run = check_evidence(subject, documents, store, llm=answering(proposal(claim_id, quote, "insufficient")))
+
+    scored = score_real_claims(ExtractionRun.model_validate(store.list_records("extraction_run")[-1]), run, None)[0]
+
+    assert len(run.claim_summaries[0].context_edges) == 2
+    assert [item["quote"] for item in scored.related_quotes] == [quote] and scored.related_quotes_total == 1
+
+
+def test_partly_worded_support_the_model_left_out_is_listed_but_neither_counted_nor_flagged(store):
+    subject, claim_id = subject_with(store, "The harbor authority closed the terminal after a safety inspection.")
+    quote = "The harbor authority closed the terminal after a safety review by engineers."
+    run = check_evidence(subject, [add(store, f"{quote} Rain fell all day.")], store, llm=answering())
+    scored = score_real_claims(ExtractionRun.model_validate(store.list_records("extraction_run")[-1]), run, None)[0]
+
+    assert read_stance("The harbor authority closed the terminal after a safety inspection.", quote).stance is SUPPORTED
+    assert scored.supporting_independent_streams == 0 and scored.disputed_quotes == []
+    assert [item["quote"] for item in scored.related_quotes] == [quote]
+
+
 def test_a_long_opening_sentence_is_compared_up_to_the_new_word_limit():
     opening = "PIER " + "one " * 58 + "ferry."
     assert len(opening.split()) == 60 and quote_size_problem(opening) is None
