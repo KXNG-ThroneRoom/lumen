@@ -6,6 +6,7 @@ import io
 import json
 import re
 import threading
+import time
 import tokenize
 from pathlib import Path
 
@@ -1142,3 +1143,28 @@ def test_a_failed_comparison_call_still_fails_the_run(store):
     with pytest.raises(LLMError):
         check_evidence(subject, others, store, llm=FakeLLM(answer, store=store))
     assert not operations(store, "evidence_checked")
+
+
+def test_identical_copies_compared_at_once_are_sent_to_the_model_once(store):
+    subject, claim_id = subject_with(store)
+    others = [add(store, f"{WIRE}\n\nZebras graze quietly."), add(store, f"{WIRE}\n\nOtters swim upstream.")]
+
+    def answer(call):
+        time.sleep(0.2)
+        return {"edges": []}
+
+    model = FakeLLM(answer, store=store)
+    run = check_evidence(subject, others, store, llm=model)
+
+    assert len(run.llm_calls) == len(others)
+    assert len(model.calls) == 1
+    assert sorted(call.replayed for call in run.llm_calls) == [False, True]
+
+
+def test_repeated_runs_do_not_keep_opening_database_connections(store):
+    subject, claim_id = subject_with(store)
+    others = [add(store, WIRE), add(store, DOCK_LOG)]
+    for _ in range(12):
+        check_evidence(subject, others, store, llm=answering(store=store))
+
+    assert len(store._connections) <= 1 + check_module.SOURCES_AT_ONCE

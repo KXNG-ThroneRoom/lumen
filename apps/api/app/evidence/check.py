@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -65,6 +65,7 @@ _VERDICT_WORDS = re.compile(
     re.I,
 )
 _persist_lock = Lock()
+_pool = ThreadPoolExecutor(SOURCES_AT_ONCE, thread_name_prefix="lumen-evidence")
 
 
 class EvidenceError(Exception):
@@ -361,6 +362,19 @@ def _accept_proposals(
     return edges, rejected
 
 
+class _OneOfEachAtATime:
+    def __init__(self, llm: LLMClient) -> None:
+        self._llm = llm
+        self._guard = Lock()
+        self._locks: dict[str, Lock] = {}
+
+    def structured(self, *, user_content: str, **details: Any) -> Any:
+        with self._guard:
+            lock = self._locks.setdefault(user_content, Lock())
+        with lock:
+            return self._llm.structured(user_content=user_content, **details)
+
+
 def _model_edges(
     claims: list[_ClaimText], source: _Source, llm: LLMClient, prompt: PromptSpec, model: str | None, effort: Effort
 ) -> tuple[list[EvidenceEdge], list[RejectedEvidenceEdge], list[LLMCallRecord]]:
@@ -554,15 +568,20 @@ def check_evidence(
     if llm is None or prompt is None:
         edges.extend(edge for source in sources for item in compared for edge in _rule_edges(item, source))
     else:
-
-        def check(source: _Source) -> tuple[list[EvidenceEdge], list[RejectedEvidenceEdge], list[LLMCallRecord]]:
-            return _model_edges(compared, source, llm, prompt, model, effort or DEFAULT_EFFORT)
-
-        with ThreadPoolExecutor(SOURCES_AT_ONCE) as pool:
-            for accepted, refused, made in pool.map(check, sources):
+        shared = _OneOfEachAtATime(llm)
+        running = [
+            _pool.submit(_model_edges, compared, source, shared, prompt, model, effort or DEFAULT_EFFORT)
+            for source in sources
+        ]
+        try:
+            for accepted, refused, made in (item.result() for item in running):
                 edges.extend(accepted)
                 rejected.extend(refused)
                 calls.extend(made)
+        finally:
+            for item in running:
+                item.cancel()
+            wait(running)
 
     prior, index_problem = _prior_checks(store, claims, subject_document_id, claimreview_records)
     served = ",".join(dict.fromkeys(call.served_model for call in calls))
