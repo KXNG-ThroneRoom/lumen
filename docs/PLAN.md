@@ -141,6 +141,7 @@ Input (URL / share / screenshot / paste)
 | Screenshot input | Text recognition; source marked "user supplied"; search for the published original | No |
 | Claim extraction | Claimify-style steps (select, disambiguate, decompose) through Instructor into the existing Pydantic models; exact-quote check | Yes |
 | Related coverage | GDELT DOC 2.0 and Google News RSS (both keyless) | No |
+| History and context | English Wikipedia through its free API. A model proposes topics; code checks each one | Yes, for topic names only |
 | Near-duplicate detection | `datasketch` MinHash over word shingles, plus a containment check for trimmed reprints | No |
 | Wire detection | Bylines and datelines, combined with near-duplicate clusters | No |
 | Ownership | Wikidata owner and parent-organisation properties (CC0) | No |
