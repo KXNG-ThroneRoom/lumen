@@ -298,6 +298,7 @@ export type ScoredClaim = {
   quote: string;
   quote_start: number;
   kind: string;
+  verifiability?: ExtractedClaim['verifiability'];
   asserted_by: string;
   attributed: boolean;
   status: ClaimStatus;

@@ -15,6 +15,11 @@ All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are
 - New field `unmentioned_details`, record kind `unmentioned_details`, rules `lumen.unmentioned.v0.1`, and ledger events `other_reports_compared` and `other_reports_comparison_failed`.
 - **Known gaps:** a paraphrase can be missed, and accuracy has only been checked by hand on a few articles.
 
+## 2026-12-24 — Forecasts are no longer headed "For" and "Against"
+
+- **On `/inspect`, passages about a forecast are headed "Says the same" and "May differ",** with a note that the articles compared cannot settle a forecast and that the sorting can be wrong. Both sides use the same colour. Passages, counts and scores are unchanged.
+- Found on a live article, where two forecasts were listed "Against" sentences that did not deny them.
+
 ## 2026-12-24 — Faster evidence comparison
 
 - **Up to four articles are compared at once** instead of one after another. Results, their order and the run ID are unchanged. Ledger events for the model calls can now be recorded in a different order.
