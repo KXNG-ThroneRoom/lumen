@@ -151,19 +151,20 @@ def test_reports_that_cannot_be_opened_are_named_with_wire_services_first():
     near, far = "Thu, 05 Mar 2026 08:00:00 GMT", "Thu, 05 Nov 2025 08:00:00 GMT"
     google = news(
         ("Seawall fails at Salt Point - Harbor Post", "Harbor Post", "https://harbor.example.com", near),
-        ("Salt Point seawall fails, city floods - Own", "Own Paper", "https://www.own.example.com", near),
+        ("Salt Point seawall fails, city floods - Own", "Own Paper", "https://news.own-paper.co.uk", near),
+        ("Salt Point seawall fails - Facebook", "Facebook", "https://www.facebook.com", near),
         ("Salt Point seawall fails - Reuters", "Reuters", "https://www.reuters.com", near),
         ("Salt Point seawall fails - Late", "Late Paper", "https://late.example.com", far),
         ("Chess final at Salt Lake - Chess", "Chess Weekly", "https://chess.example.com", near),
     )
     with public_search(httpx.Response(429), google, []) as active:
         found = discover_urls(
-            "seawall fails salt point", client=active, exclude=["https://own.example.com/story"], window=WINDOW
+            "seawall fails salt point", client=active, exclude=["https://www.own-paper.co.uk/story"], window=WINDOW
         )
 
     assert found.urls == []
     assert found.services[1].unopened_outlets == ["Reuters", "Harbor Post"]
-    assert any("similar headlines from Reuters, Harbor Post. Lumen could not open them" in item for item in found.warnings)
+    assert any("similar headlines from Reuters, Harbor Post. Lumen could not open those links" in item for item in found.warnings)
 
 
 def test_gdelt_gets_dates_and_long_forms_of_names_it_refuses_as_too_short():

@@ -24,6 +24,7 @@ from ..fetch import USER_AGENT, FetchError, FetchResult
 from ..ingest import IngestError, UrlIngestResponse
 from . import feeds
 from .documents import NOT_ENTITIES, url_host, url_key
+from .publisher import publisher_domain
 from .similarity import join_digit_groups, plain_names, split_words
 from .types import ClaimSearch, DiscoveryService, FailedUrl
 
@@ -325,11 +326,13 @@ def _listed_outlets(
             source is not None
             and 0 < len(name) <= MAX_OUTLET_CHARS
             and name.isprintable()
+            and "://" not in name
+            and _is_article_address(source.get("url") or "")
             and len(wanted & title) >= max(2, MIN_TITLE_TERMS_FOUND * len(wanted))
             and publisher_url((item.findtext("link") or "").strip()) is None
             and _is_near(item.findtext("pubDate") or "", window)
         ):
-            found.setdefault(name, url_host(source.get("url")) or "")
+            found.setdefault(name, source.get("url") or "")
     return tuple(sorted(found.items(), key=lambda entry: entry[0].casefold() not in _WIRE_OUTLETS))
 
 
@@ -419,6 +422,7 @@ class _Answer:
     record: DiscoveryService
     results: list[RankedList]
     warnings: list[str]
+    outlets: tuple[tuple[str, str], ...] = ()
 
 
 def _ask(
@@ -426,7 +430,6 @@ def _ask(
     client: httpx.Client,
     queries: list[tuple[str, float]],
     window: SearchWindow | None = None,
-    own_hosts: frozenset[str] = frozenset(),
 ) -> _Answer:
     def ask(item: tuple[str, float]) -> tuple[RankedList, _Found] | DiscoveryError:
         try:
@@ -446,16 +449,9 @@ def _ask(
         for problem in dict.fromkeys(map(str, problems))
     ]
     hidden = sum(found.hidden for _, found in answered)
-    listed = chain.from_iterable(found.outlets for _, found in answered)
-    outlets = list(dict.fromkeys(name for name, host in listed if host not in own_hosts))[:MAX_OUTLETS]
     if hidden:
         warnings.append(
             f"{service.name} returned {hidden} links that do not reveal the publisher's address. They were not opened."
-        )
-    if outlets:
-        warnings.append(
-            f"{service.name} also lists reports with similar headlines from {', '.join(outlets)}. Lumen could not open "
-            "them, so they were not compared."
         )
     results = [ranked for ranked, _ in answered]
     record = DiscoveryService(
@@ -465,9 +461,8 @@ def _ask(
         sent_queries=[phrase for query, _ in queries[: len(outcomes)] if (phrase := service.phrase(query))],
         returned_urls=list(dict.fromkeys(chain.from_iterable(item.urls for item in results))),
         hidden_links=hidden,
-        unopened_outlets=outlets,
     )
-    return _Answer(record, results, warnings)
+    return _Answer(record, results, warnings, tuple(chain.from_iterable(found.outlets for _, found in answered)))
 
 
 def _is_article_address(url: str) -> bool:
@@ -480,6 +475,12 @@ def _is_wire(url: str) -> bool:
     return any(host == site or host.endswith(f".{site}") for site in WIRE_SITES) or bool(
         _WIRE_COPY_PATH.search(urlsplit(url).path)
     )
+
+
+def _unopened_outlets(outlets: Iterable[tuple[str, str]], opened: Iterable[str]) -> list[str]:
+    read = {publisher_domain(url_host(url)) for url in opened}
+    names = (name for name, address in outlets if publisher_domain(url_host(address)) not in read | {None})
+    return list(dict.fromkeys(names))[:MAX_OUTLETS]
 
 
 def rank_candidates(results: Iterable[RankedList], exclude: Iterable[str]) -> list[str]:
@@ -532,7 +533,6 @@ def discover_urls(
         )
     queries = list(dict.fromkeys((query, *extra_queries)))[: MAX_CLAIM_QUERIES + 1]
     known = list(exclude)
-    own_hosts = frozenset(host for host in map(url_host, known) if host)
     warnings: list[str] = []
     try:
         search_url = configured_search_url()
@@ -541,7 +541,7 @@ def discover_urls(
         warnings.append(f"{SEARCH_SERVICE} was not used: it {exc}.")
 
     def ask_public() -> list[_Answer]:
-        return [_ask(service, client, [(query, 1.0)], window, own_hosts) for service in _PUBLIC_SERVICES]
+        return [_ask(service, client, [(query, 1.0)], window) for service in _PUBLIC_SERVICES]
 
     claim_queries = [(item, CLAIM_QUERY_WEIGHT) for item in queries[1:]]
     with ThreadPoolExecutor(2) as pool:
@@ -557,10 +557,18 @@ def discover_urls(
             f"Search words were sent to the search server at {own[0].record.host}, which may pass them on to outside "
             "search engines."
         )
-    services = [answer.record for answer in answers]
     results = [item for answer in answers for item in answer.results]
     warnings.extend(chain.from_iterable(answer.warnings for answer in answers))
     chosen = rank_candidates(results, known)[:max_candidates]
+    services = []
+    for answer in answers:
+        outlets = _unopened_outlets(answer.outlets, [*known, *chosen])
+        services.append(answer.record.model_copy(update={"unopened_outlets": outlets}))
+        if outlets:
+            warnings.append(
+                f"{answer.record.name} also lists reports with similar headlines from {', '.join(outlets)}. Lumen could not "
+                "open those links, so they were not compared."
+            )
     if not chosen:
         warnings.append(
             "The search for related coverage found no articles that could be opened."

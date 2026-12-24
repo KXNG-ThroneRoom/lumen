@@ -14,7 +14,8 @@ Found by using Lumen on three real articles and one screenshot. Grouping rules a
 - **More wire credits are recognized:** short closing credits such as "AP/Reuters" and "(Outlet with AFP)", an agency after a person's name in the author field, "Associated Press writers ... contributed", and two more agencies, Press Trust of India and Deutsche Presse-Agentur. An article that credits two agencies does not join their stories into one source.
 - **The count says "up to"** when a note says it may be too high. The new field is `streams_may_be_too_high`.
 - **Not fixed:** stories older than the news feeds still depend on GDELT, which often refuses or does not answer. In the last check, the month-old UK story still had nothing to compare.
-- **Checked on the same four inputs,** which were in view while the rules were written, so this does not show how they do on new articles.
+- **A citation can now move an article.** More AFP and AP stories are recognized, so an article that quotes one of them joins its source, as the rules already said.
+- **Checked on the same four inputs,** which were in view while the rules were written, and on five new articles, searched by headline only. Of those, a court ruling found ten more reports and a spacewalk two. A vet costs story found one copy, and an obituary and a short radio page found nothing. That is too few to give an error rate.
 
 ## 2026-12-24 — The result page says what the sources show
 
