@@ -473,7 +473,7 @@ Response: an `EvidenceRun`. Each evidence quote is one passage of at most 60 wor
 | `subject_cluster_id` | The article's own stream in this run. Passages from it are never counted. Null on runs stored before this field existed. |
 | `method`, `deterministic` | `model_assisted` and `false`, or `deterministic_rule` and `true`. |
 | `model`, `prompt_id`, `prompt_version` | Null when no model was used. |
-| `rule_version` | `lumen.evidence.v0.5`. A run stored under older rules is never reused by an analysis. It can still be read back, with its own version, and stays in the briefing until the document is analyzed again. |
+| `rule_version` | `lumen.evidence.v0.6`. A run stored under older rules is never reused by an analysis. It can still be read back, with its own version, and stays in the briefing until the document is analyzed again. |
 | `claim_summaries[]` | One per claim, described below. |
 | `rejected_edges[]` | Proposals code refused: `claim_id`, `evidence_document_id`, `proposed_quote` (cut to 300 characters), `proposed_stance`, `reason`. |
 | `llm_calls`, `limitations`, `created_at` | As for claim extraction. `limitations` ends with notes specific to the run. |
@@ -485,9 +485,9 @@ Response: an `EvidenceRun`. Each evidence quote is one passage of at most 60 wor
 | Field | Meaning |
 | --- | --- |
 | `overall_stance` | Set by code from the edges. `conflicting` when any passage supports the claim and another contradicts it, when one passage does both, or when the two checkers read a passage in opposite ways. If one checker says `insufficient` and the other gives a side, that side is used and the disagreement stays flagged. |
-| `supporting_edges`, `contradicting_edges`, `context_edges` | The passages. `context_edges` holds `conflicting` and `insufficient` ones. |
-| `supporting_independent_streams`, `contradicting_independent_streams` | Distinct streams, never article counts. The article's own stream is always left out, so a reprint of the article adds 0 to either side. |
-| `has_primary_support`, `has_primary_contradiction` | A passage on that side comes from a `primary_document` outside the article's own stream. |
+| `supporting_edges`, `contradicting_edges`, `context_edges` | The passages. `context_edges` holds `conflicting` and `insufficient` ones, and `contradicted` ones with `difference: "part"`. |
+| `supporting_independent_streams`, `contradicting_independent_streams` | Distinct streams, never article counts. The article's own stream is always left out, so a reprint of the article adds 0 to either side. Passages with `difference: "part"` add none. Those with `difference: "unconfirmed"` are included, and the briefing counts them apart. |
+| `has_primary_support`, `has_primary_contradiction` | A passage on that side comes from a `primary_document` outside the article's own stream. An unconfirmed contradiction does not count here. |
 | `any_checker_disagreement` | At least one passage has `checkers_disagree` set. The briefing widens the claim's band and says so. |
 | `prior_checks` | Earlier examinations, shown as context. |
 | `skipped_passages[]` | Related sentences that were not used because they read like instructions to a model: `evidence_document_id`, `passage_start`, `passage_end` and `reason`, always `embedded_instruction`. The run's `limitations` also name each document with such sentences and how many it has. Empty on runs stored before this field existed. |
@@ -505,6 +505,20 @@ Response: an `EvidenceRun`. Each evidence quote is one passage of at most 60 wor
 
 A stated part never counts as support for the claim, and parts from different passages are not added together.
 
+**How a contradiction is weighed.** Code in `apps/api/app/evidence/differences.py` compares the figures, dates, denials and actions of the claim and the full sentence, and may set `difference`, with the reason in `difference_note`:
+
+| `difference` | When | Effect |
+| --- | --- | --- |
+| null | The rules see a differing figure or date, a denial, an opposite action, or "only one" against several people, or they already read the passage as a contradiction | Counts in full |
+| `part` | The claim gives several figures and the passage rules out some, not all, of them. A figure the passage does not give counts as one of them if it is a number of people killed or injured, or, in a claim without such numbers, if an action governs it directly | Keeps `contradicted`, but adds no stream against the claim |
+| `other_count` | The passage gives another number for the same thing and both can be true, as with "at least 12" and "at least 20". Also a lower exact count of people killed or injured in a report published up to seven days before the article, if neither sentence names a year. A lower injured count does not qualify if the same report gives a death toll as high as the claim's, or gives one the claim cannot be compared with | Becomes `insufficient` |
+| `one_of_several` | The claim counts two or more people and the passage tells of one, with nothing to say there was only one | Becomes `insufficient` |
+| `unconfirmed` | Only the model read a contradiction and none of the above applies | Stays `contradicted`, and is counted as possibly against |
+
+`other_counts[]` gives each such count: `direction` (`higher` or `lower`), `figure`, `claim_figure`, `counted` (`killed`, `injured` or null) and `earlier_report`. A `part` passage can have them too. The model may propose a fifth label, `other_count`, which is never stored as a stance: code checks the figures, and the passage is `insufficient` if they do not bear it out, or a contradiction if they rule each other out. A passage that the model or the rules read as support becomes `other_count` only for people killed or injured. An `insufficient` label from the model alone never becomes one, because the passage may be about another event.
+
+A higher exact count in a later report still contradicts an exact count in the claim, because the claim's figure no longer holds.
+
 **Two checkers.** With a model, `checker_method` is `dual_checked`: the model's stance is in `stance`, and the fixed-rule checker's reading of the full sentence around the quote is in `second_checker_stance`. The model's stance is kept, not overridden. `checkers_disagree` is true, and `disagreement_note` says why, when:
 
 - one says `supported` and the other `contradicted`;
@@ -512,7 +526,7 @@ A stated part never counts as support for the claim, and parts from different pa
 - the model says `insufficient` and the rules say `contradicted`;
 - the model picks a side and the rules say `insufficient` after finding a reversed wording or different figure they could not settle.
 
-Any other `insufficient` from the rules means they could not tell, so it is not a disagreement.
+Any other `insufficient` from the rules means they could not tell, so it is not a disagreement. If the model alone read a contradiction, `difference` says how far it counts. `checkers_disagree` is false on a passage whose `difference` the model's reading was weighed by.
 
 The rules also read every related sentence in each document, not only the ones the model chose. A supporting or contradicting sentence the model did not return is added as its own edge with `checker_method: "deterministic_rule"`, at most three per side for each claim and document.
 
@@ -681,7 +695,7 @@ Returns `analysis_label` (`"analysis, not fact"`), `latest`, `run_count` and `li
 
 ### POST /documents/{document_id}/analyze
 
-Runs the stages and returns a `DocumentBriefing`: claims, coverage with background from Wikipedia looked up beside it, then evidence and a comparison with details in other reports side by side, then scoring under `lumen.rules.v0.4`, then the briefing. The body is optional.
+Runs the stages and returns a `DocumentBriefing`: claims, coverage with background from Wikipedia looked up beside it, then evidence and a comparison with details in other reports side by side, then scoring under `lumen.rules.v0.5`, then the briefing. The body is optional.
 
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -725,9 +739,9 @@ It uses the newest claim list, the newest evidence run made for that list, and t
 | `coverage_matrix` | Described below. Null when there is nothing to compare, no covering report, or a stored text that cannot be read. |
 | `unmentioned_details` | Details in other reports that were not found in this article. Described below. Null only in briefings stored before this field existed. |
 | `background` | What Wikipedia says about the article's topics. Described below. Null if no lookup is stored for this document. |
-| `unresolved_questions[]` | Built by code. Every claim whose status is `unchecked`, `unknown`, `partly_supported`, `unresolved`, `contradicted` or `contested` is in at least one question. Others come from unnamed sources, missing comparison bases and checker disagreements. Claims are named by their position in `scored_claims`, starting at 1. |
+| `unresolved_questions[]` | Built by code. Every claim whose status is `unchecked`, `unknown`, `other_count`, `partly_supported`, `unresolved`, `partly_contradicted`, `contradicted` or `contested` is in at least one question. Others come from unnamed sources, missing comparison bases and checker disagreements. Claims are named by their position in `scored_claims`, starting at 1. |
 | `model_assisted`, `model_disclosures` | Which steps used a model, and which model and prompt. |
-| `rule_version` | `lumen.rules.v0.4`. |
+| `rule_version` | `lumen.rules.v0.5`. |
 | `audit_refs` | Stored records as `<kind>/<id>`, and event hashes as `ledger_event/<hash>`. |
 | `ledger_verified` | Whether the whole ledger verified when this response was made. |
 
@@ -805,11 +819,14 @@ Each lookup is stored as a `background_context` record, with the dropped topics 
 
 | Field | Meaning |
 | --- | --- |
-| `status` | `unchecked`, `unknown`, `partly_supported`, `unresolved`, `contradicted`, `contested`, `plausible`, `probable`, `strongly_corroborated` or `not_checkable`. |
+| `status` | `unchecked`, `unknown`, `other_count`, `partly_supported`, `unresolved`, `partly_contradicted`, `contradicted`, `contested`, `plausible`, `probable`, `strongly_corroborated` or `not_checkable`. |
 | `confidence_band` | `low`, `high`, `point`, `width`, all from 0 to 1. |
 | `evidence_state_vector[]` | Chips with `rule_id`, `dimension`, `state`, `label` and `effect`. At least one for each of the eight dimensions. `not_checkable` claims show only verifiability and attribution, plus checker agreement if the checkers disagreed. |
 | `confidence_reasons`, `applied_caps`, `what_would_change_this` | Plain-language reasons, caps in force, and what evidence would move the band. A cap is listed even when the point was already below it. |
 | `supporting_independent_streams`, `contradicting_independent_streams`, `conflicting_independent_streams` | Distinct streams with a passage of each kind, without the article's own stream. |
+| `unconfirmed_contradicting_streams` | How many of `contradicting_independent_streams` rest only on the model's reading. The page shows them as "possibly against". |
+| `partly_contradicting_streams`, `partly_contradicting_quotes` | Independent streams, and passages, that differ on some of the claim's figures. They are not in `contradicting_independent_streams`. |
+| `other_count_streams`, `other_count_quotes`, `other_count_note` | Independent streams, and passages, that give another count which can also be true, and one plain sentence naming up to three such counts, or null. |
 | `undisputed_supporting_streams`, `disputed_supporting_streams` | The supporting streams split in two. A stream is disputed if the second checker read any of its supporting passages as `contradicted` or `conflicting`. Only undisputed streams earn points. |
 | `supporting_quotes`, `contradicting_quotes`, `conflicting_quotes` | Exact passages with document, offsets, source type and checker details, including `second_checker_stance`. `conflicting_quotes` holds passages that point both ways. `same_stream_as_article` marks passages that are listed but never counted. |
 | `prior_checks` | Earlier examinations as context. They never affect the band. |
@@ -819,20 +836,23 @@ Each lookup is stored as a `background_context` record, with the dropped topics 
 | `related_quotes`, `related_quotes_total` | Passages on the same subject that did not settle the claim, in the same shape: at most five, taking one from each stream first, and the full number of differently worded ones. Passages with the same words are listed once. An uncounted supporting passage is listed here unless it is flagged. They never affect a count or the band. |
 | `skipped_passages[]` | Related sentences left out of the comparison, copied from the evidence run. They never affect the band. |
 
-**Scoring rules (`lumen.rules.v0.4`).** Code in `apps/api/app/scoring_v3.py`. A checkable claim starts at point 0.20 with 0.12 on each side. "Widens" adds to each side.
+**Scoring rules (`lumen.rules.v0.5`).** Code in `apps/api/app/scoring_v3.py`. A checkable claim starts at point 0.20 with 0.12 on each side. "Widens" adds to each side.
 
 | Rule | When | Effect |
 | --- | --- | --- |
 | `R3_PRIMARY_SUPPORT` | A primary document outside the article's own stream supports it, and its stream is not disputed | +0.25 |
 | `R3_INDEPENDENT_STREAMS` | Undisputed independent streams support it | +0.18 for the first, +0.12 for each further one, at most +0.36 |
 | `R3_PARTIAL_SUPPORT` | Independent streams state only part of it | No points and no change to the band. Parts are not added together |
-| `R3_CONTRADICTION` | Independent streams contradict it | Cap 0.50, then -0.12 per stream, never below 0.10. Widens 0.08 per stream, for at most 8 streams |
+| `R3_CONTRADICTION` | Independent streams contradict it, without unconfirmed ones | Cap 0.50, then -0.12 per stream, never below 0.10. Widens 0.08 per stream, for at most 8 streams |
+| `R3_PART_DIFFERENCE` | Independent streams rule out some of its figures, not all | Cap 0.50, no other points taken. Widens 0.04 per stream, for at most 8 streams |
+| `R3_UNCONFIRMED_CONTRADICTION` | Independent streams contradict it only on the model's reading | Cap 0.60, no other points taken. Widens 0.08 per stream, for at most 3 streams |
+| `R3_OTHER_COUNT` | Independent streams give another count that can also be true | No points, no cap and no change to the band |
 | `R3_CONFLICTING_EVIDENCE` | An independent stream has a passage that points both ways | Cap 0.50. Widens 0.08 per stream, for at most 3 streams. The claim is `contested` |
 | `R3_ANONYMOUS_CAP` | The source is not named | Cap 0.45 unless an undisputed primary document supports it. Widens 0.06 either way |
 | `R3_MISSING_DENOMINATOR_CAP` | A figure has no comparison base | Cap 0.40. Widens 0.06 |
 | `R3_MISSING_CONTEXT` | Other context is missing | Widens 0.06. Not added on top of the missing comparison base |
 | `R3_CHECKER_DISAGREEMENT` | Two checkers disagree on a passage, as defined under "Two checkers" | Cap 0.60. Widens 0.12 |
-| `R3_INSUFFICIENT_EVIDENCE` | No independent stream on either side, and no conflicting passage | Cap 0.25 |
+| `R3_INSUFFICIENT_EVIDENCE` | No independent stream on either side, and no conflicting, partly differing or possibly contradicting passage | Cap 0.25 |
 | `R3_UNCHECKED` | No other document has been compared | Fixed band 0.00 to 0.50, point 0.20 |
 | `R3_NOT_CHECKABLE` | Opinion, future event or unfalsifiable | Zero band as a placeholder, not a low score |
 | `R3_ATTRIBUTION`, `R3_VERIFIABILITY` | Always | Shown for context, no effect |
@@ -847,12 +867,14 @@ Status, first match wins:
 
 | Status | Condition |
 | --- | --- |
-| `contested` | Independent streams on both sides, or an independent passage that points both ways |
+| `contested` | Independent streams on both sides, without unconfirmed contradictions, or an independent passage that points both ways |
 | `contradicted` | Independent streams contradict it and none supports it, and in at least one of them the second checker did not read a contradicting passage as `supported` or `conflicting`. If it did in all of them, the claim is `unresolved`. This says what the sources compared show, not that the claim is false |
+| `partly_contradicted` | Independent streams rule out some of its figures, not all, and none contradicts the whole. This holds with or without support |
 | `strongly_corroborated` | Point at least 0.80, two or more supporting streams, no checker disagreement |
 | `probable` | Point at least 0.65 |
 | `plausible` | Point at least 0.45 |
-| `unresolved` | Point at least 0.26, or only the second checker read an independent passage as `contradicted` or `conflicting` |
+| `unresolved` | Point at least 0.26, or only the second checker read an independent passage as `contradicted` or `conflicting`, or only the model read one as `contradicted` |
+| `other_count` | No independent stream supports it, and at least one gives another count that can also be true |
 | `partly_supported` | No independent stream supports or contradicts all of it, and at least one states part of it |
 | `unknown` | Anything lower |
 
@@ -860,7 +882,7 @@ Status, first match wins:
 
 | Cell field | Meaning |
 | --- | --- |
-| `state` | `supported`, `contradicted`, `mentioned` or `not_mentioned`. `mentioned` also covers a stream with passages on both sides or with a `conflicting` passage; the passage counts show it. An `insufficient` passage alone does not count as a mention. |
+| `state` | `supported`, `contradicted`, `mentioned` or `not_mentioned`. `mentioned` also covers a stream with passages on both sides or with a `conflicting` passage; the passage counts show it. An `insufficient` passage alone does not count as a mention. A contradiction only the model read, or one on part of the claim, counts as `mentioned`. |
 | `emphasis` | Strongest place found: `headline` (stored title), `lede` (first paragraph), `body` or `absent`. |
 | `supporting_passages`, `contradicting_passages`, `conflicting_passages`, `checkers_disagree`, `mentioned_in_document_ids` | What the cell is based on. |
 
@@ -880,7 +902,7 @@ Files a challenge to an output or a rule, or a publisher's reply. This is the AP
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `target_kind` | string | yes | `claim`, `evidence_edge`, `coverage_report`, `framing_detection`, `rule_version` or `briefing`. |
-| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version must be one Lumen uses now (`lumen.rules.v0.2`, `lumen.rules.v0.4`, `lumen.evidence.v0.5`, `lumen.independence.v0.2`, `lumen.matrix.v0.2`, `lumen.framing.v0.3`, `lumen.unmentioned.v0.3`, `lumen.background.v0.4`) or one recorded in the store. |
+| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version must be one Lumen uses now (`lumen.rules.v0.2`, `lumen.rules.v0.5`, `lumen.evidence.v0.6`, `lumen.independence.v0.2`, `lumen.matrix.v0.3`, `lumen.framing.v0.3`, `lumen.unmentioned.v0.3`, `lumen.background.v0.4`) or one recorded in the store. |
 | `subject_document_id` | string/null | unless `rule_version` | The document the output belongs to. |
 | `quoted_text` | string | yes | Up to 300 characters. |
 | `failure_mode`, `proposed_correction` | string | yes | Up to 1,000 characters each. |

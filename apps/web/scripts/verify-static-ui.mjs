@@ -360,7 +360,7 @@ const inspectExpectations = new Map([
     'src/app/inspect/GlanceSection.tsx',
     ['At a glance', 'Nothing here rates it as a whole.', '<p>{briefing.notice}</p>', 'A confidence band is not the chance that a claim is right.', 'briefing.limitations.map', 'model_assisted', 'Where reports differ', 'Still open', 'Gaps'],
   ],
-  ['src/app/inspect/BriefingSection.tsx', ['CLAIMS_SHOWN', 'aria-expanded={showAll}', 'orderClaims(claims)', 'Show all ', '<Tally', '<LimitsNote', 'forecastMayDiffer']],
+  ['src/app/inspect/BriefingSection.tsx', ['CLAIMS_SHOWN', 'aria-expanded={showAll}', 'orderClaims(claims)', 'Show all ', '<Tally', '<LimitsNote', 'alwaysListed(claim)']],
   ['src/app/inspect/ClaimCard.tsx', ['<details', '<summary', 'Why this result', 'What would change this', 'not the chance that the claim is right']],
   ['src/app/inspect/InspectResultView.tsx', ['<GlanceSection', '!ledger.valid', 'it does not replace judgment', 'Unknown, unresolved, and contested are valid outcomes.']],
   ['src/app/inspect/SourcesSection.tsx', ['summary.warnings.map']],
@@ -398,13 +398,16 @@ const glanceClaims = [
   sampleClaim('not_checkable', { verifiability: 'not_checkable_future', contradicting_quotes: [{}] }),
   sampleClaim('contested', { contradicting_quotes: [{}] }),
   sampleClaim('unresolved', { conflicting_quotes: [{}] }),
+  sampleClaim('partly_contradicted', { partly_contradicting_quotes: [{ difference: 'part' }], other_count_note: 'n' }),
+  sampleClaim('unresolved', { contradicting_quotes: [{ difference: 'unconfirmed' }] }),
+  sampleClaim('other_count', { other_count_note: 'Other reports give a higher count: at least 9.', other_count_quotes: [{}] }),
 ];
 const glanceOrder = orderClaims(glanceClaims).map((item) => item.number).join(',');
-if (glanceOrder !== '1,2,3,4,5,6,7') {
+if (glanceOrder !== '1,2,3,4,5,6,7,8,9,10') {
   throw new Error(`claims are not listed in the article's order: ${glanceOrder}`);
 }
 const alwaysShown = shownFirst(orderClaims(glanceClaims), 2).map((item) => item.number).join(',');
-if (alwaysShown !== '2,3,5,6,7') {
+if (alwaysShown !== '2,3,5,6,7,8,9,10') {
   throw new Error(`claims where reports differ, or may differ, must show before the list is opened: ${alwaysShown}`);
 }
 const worded = [
@@ -459,6 +462,31 @@ const differencesMismatch = summarizeMismatch(told, [
 ]);
 if (differencesMismatch) {
   throw new Error(`the summary does not say what differs: ${differencesMismatch}`);
+}
+
+const partly = differences(
+  [
+    sampleClaim('partly_contradicted', {
+      text: 'The fire killed at least 4 and hurt 60.',
+      partly_contradicting_quotes: [{ quote: 'It hurt 9.', document_id: 'doc-d', difference: 'part', difference_note: 'Differs on only part of the claim: 60 injured in the claim, 9 here. Gives more.' }],
+      other_count_note: 'Another report gives a higher count: at least 7 killed.',
+    }),
+    sampleClaim('other_count', { text: 'At least 4 died.', other_count_note: 'Other reports give a higher count: at least 7 killed.' }),
+    sampleClaim('unresolved', { text: 'The mill was sold.', contradicting_quotes: [{ quote: 'The owner keeps the mill.', document_id: 'doc-e', difference: 'unconfirmed' }] }),
+  ],
+  '',
+  5,
+);
+const partlyShown = partly.map((item) => `${item.documentId}|${item.possible ?? false}|${item.note ?? ''}`).join('\n');
+if (
+  partlyShown !==
+  [
+    'doc-d|false|Differs on only part of the claim: 60 injured in the claim, 9 here. Another report gives a higher count: at least 7 killed.',
+    'null|false|Other reports give a higher count: at least 7 killed.',
+    'doc-e|true|',
+  ].join('\n')
+) {
+  throw new Error(`the summary must say how a passage differs: ${partlyShown}`);
 }
 
 const origins = differences(
@@ -519,17 +547,21 @@ const glance = summarize({
   unmentioned_details: { details: [{}, {}], details_not_listed: 5 },
 });
 const glanceExpected = {
-  claims: 7,
+  claims: 10,
   articles: 3,
   independentSources: 1,
   compared: true,
   onlySharedOrigin: true,
-  differing: 2,
+  differing: 3,
+  possiblyDiffering: 1,
+  otherCounts: 1,
   forecastsMayDiffer: 1,
   checkersDisagree: 1,
   openByStatus: [
     { status: 'contested', count: 1 },
-    { status: 'unresolved', count: 2 },
+    { status: 'partly_contradicted', count: 1 },
+    { status: 'other_count', count: 1 },
+    { status: 'unresolved', count: 3 },
     { status: 'unknown', count: 1 },
   ],
   notCheckable: 2,
@@ -552,6 +584,8 @@ if (glanceNoteSource.indexOf('{briefing.notice}') > glanceNoteSource.indexOf('<d
 const statusGroups = new Map([
   ['unchecked', 'open'],
   ['unknown', 'open'],
+  ['other_count', 'open'],
+  ['partly_contradicted', 'open'],
   ['partly_supported', 'open'],
   ['unresolved', 'open'],
   ['contradicted', 'open'],
@@ -617,6 +651,9 @@ const wordingChecks = [
   ['ClaimCard', '{chip.label} <code', false],
   ['ClaimCard', 'No passage supports the whole claim, but', true],
   ['ClaimCard', 'Supports part of the claim, not counted as For', true],
+  ['ClaimCard', 'Differs on part of the claim, not counted against all of it', true],
+  ['ClaimCard', 'Gives another count, not counted for or against', true],
+  ['ClaimCard', 'possibly against', true],
   ['GlanceSection', "countOf(glance.openQuestions, 'open question', 'open questions')", true],
   ['BriefingSection', "countOf(questions.length, 'open question', 'open questions')", true],
   ['GlanceSection', "countOf(glance.detailsListed, 'detail', 'details')", true],

@@ -155,6 +155,8 @@ Run `20261224T141139173081Z`, rule version `lumen.evidence.v0.4`. All 50 cases w
 - **Independent stream counts:** 48 of 50 correct.
 - **Gates:** all 8 passed. Their denominators run from 1 to 49, and they use scripted proposals.
 
+Run `20261224T171109545556Z` under `lumen.evidence.v0.6` used 57 cases, the 50 above and seven new ones on counts that can both be true, one differing figure of two, and close real contradictions. It got 54 stances right, with 0 false certainties of 28, and the same misses plus `only-one-victim`. The first 50 gave the same table.
+
 The same author wrote the cases and the rules, and the rules were changed after earlier runs on this set. Seven cases were added after a trial on seven real articles, where all seven contradictions that only the fixed rules reported were wrong. Those articles were not a labeled test set, so this is not an error rate for real news.
 
 ## Symmetry: fixed rules only

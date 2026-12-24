@@ -148,6 +148,9 @@ const RULE_NAMES: Record<string, string> = {
   R3_CONFLICTING_EVIDENCE: 'passages that point both ways',
   R3_ANONYMOUS_CAP: 'unnamed source',
   R3_MISSING_DENOMINATOR_CAP: 'missing comparison base',
+  R3_PART_DIFFERENCE: 'a different figure for part of it',
+  R3_UNCONFIRMED_CONTRADICTION: 'possible contradiction',
+  R3_OTHER_COUNT: 'another count',
   R3_CHECKER_DISAGREEMENT: 'checker disagreement',
   R3_INSUFFICIENT_EVIDENCE: 'too little evidence',
 };
@@ -165,8 +168,10 @@ export type Tone = 'good' | 'middle' | 'bad' | 'plain';
 const STATUS_TEXT: Record<string, { label: string; tone: Tone }> = {
   unchecked: { label: 'Not checked yet', tone: 'plain' },
   unknown: { label: 'Not enough evidence', tone: 'plain' },
+  other_count: { label: 'Other counts reported', tone: 'middle' },
   partly_supported: { label: 'Only part supported', tone: 'middle' },
   unresolved: { label: 'Unresolved', tone: 'middle' },
+  partly_contradicted: { label: 'Reports differ on part', tone: 'middle' },
   contradicted: { label: 'Contradicted by sources', tone: 'middle' },
   contested: { label: 'Contested', tone: 'middle' },
   plausible: { label: 'Some support', tone: 'plain' },

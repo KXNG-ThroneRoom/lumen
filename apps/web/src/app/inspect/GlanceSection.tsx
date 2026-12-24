@@ -12,6 +12,8 @@ const EXAMPLES = 2;
 function differText(glance: Glance): string {
   const parts: string[] = [];
   if (glance.differing > 0) parts.push(countOf(glance.differing, 'claim', 'claims'));
+  if (glance.possiblyDiffering > 0) parts.push(`possibly ${countOf(glance.possiblyDiffering, 'claim', 'claims')}`);
+  if (glance.otherCounts > 0) parts.push(`another count that can also be true for ${countOf(glance.otherCounts, 'claim', 'claims')}`);
   if (glance.forecastsMayDiffer > 0) {
     parts.push(`possibly ${countOf(glance.forecastsMayDiffer, 'forecast', 'forecasts')}`);
   }
@@ -38,9 +40,11 @@ function addedText(found: UnmentionedDetails, glance: Glance): string {
 
 function differPoint(item: Difference, related: Record<string, StoredDocument>): string {
   const lead = `${item.forecast ? 'Forecast' : 'This article'}: \u201c${item.claim}\u201d`;
-  if (!item.passage) return lead;
+  if (!item.passage) return item.note ? `${lead} ${item.note}` : lead;
   const outlet = (item.documentId ? related[item.documentId]?.site_name : null) ?? 'Another report';
   const origin = item.sharedOrigin ? ', which shares an origin with this article' : '';
+  const possible = item.possible ? ', possibly against it' : '';
+  if (item.note || possible) return `${lead} ${outlet}${origin}${possible}: \u201c${item.passage}\u201d ${item.note ?? ''}`.trim();
   const how = item.bothWays ? ', in a passage that points both ways' : '';
   return `${lead} ${outlet}${origin}${how}: \u201c${item.passage}\u201d`;
 }

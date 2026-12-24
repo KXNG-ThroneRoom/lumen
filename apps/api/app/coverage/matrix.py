@@ -15,7 +15,7 @@ from ..storage import Store
 from .documents import CoverageError
 from .types import CoverageCluster, IndependenceReport
 
-MATRIX_RULE_VERSION = "lumen.matrix.v0.2"
+MATRIX_RULE_VERSION = "lumen.matrix.v0.3"
 MIN_STREAMS_FOR_OMISSION = 2
 MIN_SHARED_TERMS = 2
 MAX_SENTENCE_CHARS = 2000
@@ -173,15 +173,17 @@ def _cell(
         return [edge for edge in edges if edge.evidence_document_id in members]
 
     supporting = within(summary.supporting_edges) if summary else []
-    contradicting = within(summary.contradicting_edges) if summary else []
+    contradicting = within([edge for edge in summary.contradicting_edges if edge.difference is None]) if summary else []
     context = within(summary.context_edges) if summary else []
     conflicting = [edge for edge in context if edge.stance is EvidenceStance.CONFLICTING]
+    weighed = [*summary.contradicting_edges, *summary.context_edges] if summary else []
+    unsure = within([edge for edge in weighed if edge.difference in ("unconfirmed", "part")])
     found: dict[str, list[Emphasis]] = {}
     for document_id in cluster.member_document_ids:
         matched = [item.emphasis for item in accounts[document_id].windows if _mentions(claim, item.keys)]
         if matched:
             found[document_id] = matched
-    for edge in (*supporting, *contradicting, *conflicting):
+    for edge in (*supporting, *contradicting, *conflicting, *unsure):
         lede = edge.evidence_quote_start < accounts[edge.evidence_document_id].lede_end
         found.setdefault(edge.evidence_document_id, []).append("lede" if lede else "body")
     if own:

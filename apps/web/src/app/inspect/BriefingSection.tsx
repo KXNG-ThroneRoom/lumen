@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ClaimCard, type RelatedDocuments } from './ClaimCard';
 import { claimStatus, countOf } from './format';
 import { LimitsNote, Tally } from './GlanceSection';
-import { forecastMayDiffer, groupQuestions, orderClaims, reportsDiffer, shownFirst, type OpenQuestion } from './glance';
+import { alwaysShown as alwaysListed, groupQuestions, orderClaims, shownFirst, type OpenQuestion } from './glance';
 import type { ChallengeTarget, DocumentBriefing, ExtractionRun } from './types';
 import styles from './inspect.module.css';
 
@@ -41,7 +41,7 @@ export function BriefingSection({
   const first = shownFirst(ordered, CLAIMS_SHOWN, briefing.document.title ?? '');
   const listed = showAll ? ordered : first;
   const firstHidden = ordered.findIndex((item) => !first.includes(item));
-  const alwaysShown = ordered.some(({ claim }) => reportsDiffer(claim) || forecastMayDiffer(claim));
+  const alwaysShown = ordered.some(({ claim }) => alwaysListed(claim));
   const signals = new Map((briefing.coverage_matrix?.rows ?? []).map((row) => [row.claim_id, row.signals.map((item) => item.text)]));
   const details = new Map((run?.claims ?? []).map((claim) => [claim.claim_id, claim]));
 
@@ -74,7 +74,7 @@ export function BriefingSection({
             {`${statusCounts(briefing)}. `}
             Claims are in the article&apos;s order.
             {firstHidden >= 0 ? ' Shown first: claims that can be checked before others, then those closest to the headline.' : ''}
-            {alwaysShown ? ' Those where reports differ, or may differ, always show.' : ''}{' '}
+            {alwaysShown ? ' Those where reports differ, may differ or give another count always show.' : ''}{' '}
             “For” and “against” count independent sources.
           </p>
           <ul className={styles.claimRows} ref={list}>
