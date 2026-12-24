@@ -20,6 +20,7 @@ import httpx
 from ..claims.grounding import FUNCTION_WORDS
 from ..fetch import USER_AGENT, FetchError, FetchResult
 from ..ingest import IngestError, UrlIngestResponse
+from . import feeds
 from .documents import url_host, url_key
 from .similarity import split_words
 from .types import ClaimSearch, DiscoveryService, FailedUrl
@@ -258,6 +259,28 @@ def _self_hosted(base_url: str) -> _Service:
     return _Service(SEARCH_SERVICE, address, lambda client, query: _search_self_hosted(client, address, query))
 
 
+def _ask_feeds(client: httpx.Client, queries: list[tuple[str, float]]) -> _Answer:
+    def read(url: str) -> tuple[feeds.FeedItem, ...]:
+        return feeds.feed_items(parse_feed(_read(client, "GET", url)))
+
+    index = feeds.load_index(read)
+    results = [RankedList(feeds.match(index, query, SEARCH_RESULTS), weight) for query, weight in queries]
+    total = index.read + index.unread
+    warnings = (
+        [f"{index.unread} of {total} news feeds could not be read, so some coverage may be missing."]
+        if index.unread
+        else []
+    )
+    record = DiscoveryService(
+        name=feeds.FEEDS_SERVICE,
+        host=f"{total} publisher feeds",
+        outcome="answered" if index.read else "failed",
+        returned_urls=list(dict.fromkeys(chain.from_iterable(item.urls for item in results))),
+        hidden_links=0,
+    )
+    return _Answer(record, results, warnings)
+
+
 def default_client() -> httpx.Client:
     return httpx.Client(timeout=10.0, trust_env=False, follow_redirects=False, headers={"User-Agent": USER_AGENT})
 
@@ -379,17 +402,20 @@ def discover_urls(
     def ask_public() -> list[_Answer]:
         return [_ask(service, client, [(query, 1.0)]) for service in _PUBLIC_SERVICES]
 
-    if search_url:
-        wanted = [(query, 1.0), (f"{query} {_WIRE_FILTER}", 1.0), *((item, CLAIM_QUERY_WEIGHT) for item in queries[1:])]
-        with ThreadPoolExecutor(1) as pool:
-            public = pool.submit(ask_public)
-            answers = [_ask(_self_hosted(search_url), client, wanted), *public.result()]
+    claim_queries = [(item, CLAIM_QUERY_WEIGHT) for item in queries[1:]]
+    with ThreadPoolExecutor(2) as pool:
+        public = pool.submit(ask_public)
+        local = pool.submit(_ask_feeds, client, [(query, 1.0), *claim_queries]) if feeds.feeds_enabled() else None
+        own = []
+        if search_url:
+            wanted = [(query, 1.0), (f"{query} {_WIRE_FILTER}", 1.0), *claim_queries]
+            own = [_ask(_self_hosted(search_url), client, wanted)]
+        answers = [*own, *public.result(), *([local.result()] if local else [])]
+    if own:
         warnings.append(
-            f"Search words were sent to the search server at {answers[0].record.host}, which may pass them on to outside "
+            f"Search words were sent to the search server at {own[0].record.host}, which may pass them on to outside "
             "search engines."
         )
-    else:
-        answers = ask_public()
     services = [answer.record for answer in answers]
     results = [item for answer in answers for item in answer.results]
     warnings.extend(chain.from_iterable(answer.warnings for answer in answers))

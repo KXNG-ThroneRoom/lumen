@@ -364,7 +364,7 @@ export function IntakeForm({
         </label>
         <p id="discover-hint" className={`${styles.hint} ${styles.optionHint}`}>
           {discover
-            ? 'Up to six words from the headline, or from a claim if there is no headline, are sent to GDELT and Google News. If whoever runs this Lumen has added a search server, it gets up to eight short searches made from the headline and separate claims, and may pass them on to outside search engines. Lumen then opens up to 10 of the articles found.'
+            ? 'Up to six words from the headline, or from a claim if there is no headline, are sent to GDELT and Google News. Lumen also reads public news feeds and matches them itself, without sending those publishers your words. If whoever runs this Lumen has added a search server, it gets up to eight short searches made from the headline and separate claims, and may pass them on to outside search engines. Lumen then opens up to 10 of the articles found.'
             : 'No search words are sent out. Without other articles to compare, claims stay unchecked.'}
         </p>
       </div>

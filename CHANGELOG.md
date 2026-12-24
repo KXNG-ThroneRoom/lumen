@@ -2,6 +2,12 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-24 — Related coverage without a search server
+
+- **Public news feeds are searched by default.** Lumen reads the RSS feeds of 45 publisher sections, matches headlines and summaries on your machine, and needs no key and no install. No search words are sent to those publishers.
+- Feeds are kept for ten minutes. A feed that fails or takes too long is counted in the report's warnings. Set `LUMEN_NEWS_FEEDS=off` to turn them off.
+- A live BBC article found six related reports this way, from five sources in all, with no search server.
+
 ## 2026-12-24 — Better search for related articles
 
 - **An optional search server.** Set `LUMEN_SEARCH_URL` to a Firecrawl server you run and Lumen searches it as well as GDELT and Google News. It is off by default, sends no key, and takes only addresses from the answers.
