@@ -249,12 +249,13 @@ def _provenance(document: StoredDocument) -> ProvenanceReceipt:
 def _independence(stages: _Stages) -> IndependenceSummary:
     report = stages.coverage
     if report is not None:
+        older = report.rule_version != INDEPENDENCE_RULE_VERSION
         return IndependenceSummary(
             report_id=report.report_id,
             total_articles=report.total_articles,
             independent_evidence_streams=report.independent_evidence_streams,
-            streams_may_be_too_high=report.streams_may_be_too_high,
-            warnings=[*([] if report.rule_version == INDEPENDENCE_RULE_VERSION else [OLDER_COVERAGE_RULES]), *report.warnings],
+            streams_may_be_too_high=report.independent_evidence_streams > 1 and (older or report.streams_may_be_too_high),
+            warnings=[*([OLDER_COVERAGE_RULES] if older else []), *report.warnings],
         )
     if stages.evidence is not None and stages.compared:
         return IndependenceSummary(

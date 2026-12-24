@@ -158,7 +158,8 @@ def _wire_patterns(wire: WireService) -> tuple[re.Pattern[str], ...]:
             re.M | re.I,
         ),
         re.compile(
-            rf"^[^\w\n]*(?:[Tt]he\s+)?(?P<name>{wire.name})\s+(?i:writers?|journalists?|reporters?)\s{_PROSE}{{2,300}}?\bcontributed\b", re.M
+            rf"^[^\w\n]*(?:[Tt]he\s+)?(?P<name>{wire.name})\s+(?i:writers?|journalists?|reporters?)\s{_PROSE}{{2,300}}?\bcontributed\s+to\s+(?:this|the)\s+(?:report|story|article)\b",
+            re.M,
         ),
     )
 
@@ -324,12 +325,14 @@ def _social_origins(document: CoverageDocument) -> list[OriginEvidence]:
 def detect_origins(document: CoverageDocument) -> list[OriginEvidence]:
     found: list[OriginEvidence] = []
     closing, agencies = _closing_agencies(document)
+    credits = {wire.label: _wire_credit(document, wire) for wire in WIRE_SERVICES}
+    credited = agencies | {label for label, receipt in credits.items() if receipt}
     for wire in WIRE_SERVICES:
-        direct = _wire_credit(document, wire)
+        direct = credits[wire.label]
         if receipt := direct or (closing if wire.label in agencies else None):
             focus = re.search(rf"(?i:{wire.name})|{wire.codes}", receipt)
             shown = _receipt(document, receipt, focus.group() if focus else "")
-            several = direct is None and len(agencies) > 1
+            several = direct is None and len(credited) > 1
             found.append(
                 OriginEvidence("wire_credit", shown, wire.label, _origin_key(wire.label), True, one_of_several=several)
             )
@@ -382,6 +385,9 @@ def _find_citations(
             citations.setdefault(pair, Citation(*pair, _receipt(source, receipt), label))
 
     for document in ordered:
+        has_own_wire = any(
+            item.signal_kind == "wire_credit" and not item.one_of_several for item in evidence[document.document_id]
+        )
         for url in document.links:
             key = url_key(url)
             if key not in pages or key in document.page_urls:
@@ -392,7 +398,7 @@ def _find_citations(
             else:
                 unrelated.append((document.document_id, target.document_id))
         for item in evidence[document.document_id]:
-            if item.one_of_several:
+            if item.one_of_several and not has_own_wire:
                 source = next((other for other in credited[item.origin_label] if share_entities(document, other)), None)
                 if source is not None:
                     add(document, source, item.matched_text, item.origin_label)

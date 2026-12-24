@@ -1328,6 +1328,7 @@ def test_a_report_made_under_older_rules_is_counted_again_before_it_is_used(stor
     shown = client.get(f"/documents/{first}/briefing").json()["independence_summary"]
     assert (before["latest"]["rule_version"], before["rules_outdated"]) == ("lumen.independence.v0.1", True)
     assert shown["independent_evidence_streams"] == 2 and "older rules" in shown["warnings"][0]
+    assert shown["streams_may_be_too_high"] is True
 
     done = client.post(f"/documents/{first}/analyze", json={"deterministic_only": True}).json()["independence_summary"]
     after = client.get(f"/documents/{first}/coverage").json()

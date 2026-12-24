@@ -75,11 +75,11 @@ _GDELT_SHORT_NAMES = {
     "ai": '"artificial intelligence"',
 }
 SPELLED_OUT = {
-    "us": frozenset({"american", "americans", "america"}),
-    "uk": frozenset({"britain", "british"}),
-    "eu": frozenset({"european"}),
-    "un": frozenset({"nations"}),
-    "ai": frozenset({"artificial"}),
+    "us": ("american", "americans", "america", "united states", "usa"),
+    "uk": ("britain", "british", "united kingdom"),
+    "eu": ("european", "european union"),
+    "un": ("united nations",),
+    "ai": ("artificial intelligence",),
 }
 _EMBEDDED_URL = re.compile(rb"https?://[\x21-\x7e]+")
 
@@ -162,7 +162,8 @@ def _own_names(text: str, known: frozenset[str]) -> set[str]:
         for index, word in enumerate(words)
         if word.value not in NOT_ENTITIES
         and not _is_acronym(raw := source[word.start : word.end])
-        and (word.value in known if known else index > 0 and raw[0].isupper())
+        and raw[0].isupper()
+        and (word.value in known if known else index > 0)
     }
 
 

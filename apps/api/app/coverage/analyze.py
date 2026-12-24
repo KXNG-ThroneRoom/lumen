@@ -101,9 +101,14 @@ def _is_same_article(left: CoverageDocument, right: CoverageDocument) -> bool:
 
 
 def _mentions_search_terms(candidate: CoverageDocument, queries: Iterable[str]) -> bool:
-    words = {word.value for word in split_words(plain_names(f"{candidate.title or ''}\n{candidate.text}"))}
+    listed = [word.value for word in split_words(plain_names(f"{candidate.title or ''}\n{candidate.text}"))]
+    words, joined = set(listed), f" {' '.join(listed)} "
+
+    def found(term: str) -> bool:
+        return term in words or any(f" {phrase} " in joined for phrase in SPELLED_OUT.get(term, ()))
+
     return any(
-        sum(term in words or not words.isdisjoint(SPELLED_OUT.get(term, ())) for term in set(terms)) >= MIN_QUERY_TERMS_FOUND * len(terms) for terms in (query.split() for query in queries)
+        sum(map(found, set(terms))) >= MIN_QUERY_TERMS_FOUND * len(terms) for terms in (query.split() for query in queries)
     )
 
 

@@ -408,7 +408,7 @@ Unless the two texts are word for word the same, the first three also need at le
 
 | `signal_kind` | Found from | Joins streams when |
 | --- | --- | --- |
-| `wire_credit` | Dateline, byline, "Reporting by" line, closing credit, copyright line or publisher naming Associated Press, Reuters, Agence France-Presse, Bloomberg News, Press Trust of India, Deutsche Presse-Agentur or Storyful. An author field may name a person and then the service. A closing credit may be short, such as `AP/Reuters`, `(Outlet with AFP)` or `REUTERS` after the last sentence, and may be followed by a publication date line. Photo and image credits such as "Credit: Reuters" do not count. | another article has the same credit and shares names. An article whose closing credit lists several services is placed with one of them, as a citation, and does not join the others |
+| `wire_credit` | Dateline, byline, "Reporting by" line, closing credit, copyright line or publisher naming Associated Press, Reuters, Agence France-Presse, Bloomberg News, Press Trust of India, Deutsche Presse-Agentur or Storyful. An author field may name a person and then the service. A closing credit may be short, such as `AP/Reuters`, `(Outlet with AFP)` or `REUTERS` after the last sentence, and may be followed by a publication date line. Photo and image credits such as "Credit: Reuters" do not count. | another article has the same credit and shares names. A service named only in a closing credit beside others does not join streams: the article stays with the service that its byline or dateline names, or, if none does, is placed with one of those listed, as a citation |
 | `press_release_origin` | PR Newswire, Business Wire or GlobeNewswire credit, or a link to a press release | same credit and shared names, or the same link |
 | `syndication_notice` | "Originally published by", "Distributed by" and similar, a canonical link to another site, or two fetched articles with the same address | same notice and shared names, the named outlet is in the set and shares names, or the same address |
 | `single_social_origin` | A link to a post, a handle next to wording such as "in a post on X", or words quoted from a post on a named platform | same post; or same handle, shared names and dates not known to be more than 72 hours apart; or same platform, a speaker name in common and the same quoted words |
@@ -721,7 +721,7 @@ It uses the newest claim list, the newest evidence run made for that list, and t
 | `notice`, `limitations`, `limitations_ref` | Shown before the results. `limitations` combines those of every stage used. |
 | `document` | Stored details only, never the full text. |
 | `provenance_receipt` | How the document arrived: `input_method`, `raw_sha256`, `text_sha256`, `fetched_at`, `url`, `url_was_fetched`, `notice`. For pasted text, `url` is the user's unverified link. |
-| `independence_summary` | `report_id`, `total_articles`, `independent_evidence_streams`, `streams_may_be_too_high`, `warnings`. The stream total is null when no stored report covers every evidence document. |
+| `independence_summary` | `report_id`, `total_articles`, `independent_evidence_streams`, `streams_may_be_too_high` (also true for a count of two or more made under older rules), `warnings`. The stream total is null when no stored report covers every evidence document. |
 | `scored_claims[]` | Described below. There is no article-level status or score. |
 | `coverage_matrix` | Described below. Null when there is nothing to compare, no covering report, or a stored text that cannot be read. |
 | `unmentioned_details` | Details in other reports that were not found in this article. Described below. Null only in briefings stored before this field existed. |
@@ -1034,7 +1034,6 @@ Implemented `SourceGraph` fields:
 {
   "sources": [],
   "independent_evidence_streams": 1,
-  "streams_may_be_too_high": false,
   "wire_dependencies": {},
   "citation_dependencies": {},
   "independence_notes": [],

@@ -124,6 +124,9 @@ def test_a_report_that_spells_out_a_short_name_still_has_the_words_searched_for(
 
     assert _mentions_search_terms(candidate, ["us uk ai pact signed"])
     assert not _mentions_search_terms(candidate, ["us eu un pact signed"])
+    long_forms = document("c", "The United States and the United Kingdom met on Monday.", "Talks")
+    assert _mentions_search_terms(long_forms, ["us uk pact signed"])
+    assert not _mentions_search_terms(document("d", "Island nations agreed a ban.", "Ban"), ["un vehicle ban"])
 
 
 def test_a_long_report_that_opens_on_the_story_is_still_related():
@@ -179,6 +182,7 @@ def test_a_name_only_the_headline_gives_is_still_used():
     claims = [("c1", "The death toll rose overnight.")]
 
     assert plan_searches("Ferry sinks off Velland", claims, ["rescue"]).claims[0].query == "velland death toll rose overnight"
+    assert plan_searches("Ferry sinks off Velland", claims, ["rose", "velland"]).claims[0].query == "velland death toll rose overnight"
     assert plan_searches("Ferry sinks off Velland on Tuesday", claims, ["rescue"]).claims[0].query == "velland death toll rose overnight"
     assert plan_searches("Ferry Sinks During Heavy Storm", claims, ["tarsk"]).claims[0].query == "tarsk death toll rose overnight"
 
@@ -290,6 +294,7 @@ def test_a_capital_agency_name_after_the_last_sentence_is_a_credit():
     [
         f"{BODY}\n\nPhoto: AP/Reuters",
         f"{BODY}\n\n(Photos with AFP)",
+        f"{BODY}\n\nReuters journalists confirmed the minister contributed to the campaign.",
         f"{BODY}\n\n(Harbor TV video and graphics with Reuters)",
         f"{BODY}\n\nShe left with Reuters to cover the war",
         f"{BODY}\n\nFollow the AP exam timetable (students with AP classes)",
@@ -340,6 +345,17 @@ def test_a_report_built_from_two_agencies_does_not_join_them_into_one(store):
     assert report.independent_evidence_streams == 2
     members = next(item.member_document_ids for item in report.clusters if both in item.member_document_ids)
     assert members == [first, both]
+
+
+def test_a_second_agency_in_the_closing_line_does_not_join_the_story_of_the_first(store):
+    first = add(store, f"BRINDLE HARBOR (AP) — {INDEPENDENT[0]}")
+    second = add(store, f"BRINDLE HARBOR (Reuters) - {INDEPENDENT[1]}")
+    for ending in ("With Reuters", "AP/Reuters"):
+        both = add(store, f"BRINDLE HARBOR (AP) — {INDEPENDENT[2]}\n\n{ending}")
+        report = analyze_coverage(first, [second, both], store)
+
+        assert report.independent_evidence_streams == 2
+        assert sorted(len(item.member_document_ids) for item in report.clusters) == [1, 2]
 
 
 def test_the_count_says_up_to_only_when_it_may_be_too_high(store):
