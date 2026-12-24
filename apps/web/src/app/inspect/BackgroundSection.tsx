@@ -4,8 +4,6 @@ import { countOf, formatPublished, webAddress } from './format';
 import type { BackgroundContext, BackgroundTopic } from './types';
 import styles from './inspect.module.css';
 
-const TOPICS_SHOWN = 2;
-
 const KINDS: Record<BackgroundTopic['kind'], string> = {
   person: 'Person',
   organisation: 'Organisation',
@@ -42,54 +40,51 @@ function Extract({ label, texts }: { label: string; texts: string[] }) {
 
 function Topic({ topic, context }: { topic: BackgroundTopic; context: BackgroundContext }) {
   return (
-    <li className={styles.claim}>
-      <p className={styles.metaLabel}>{KINDS[topic.kind]}</p>
-      <h3 className={styles.panelTitle}>{topic.title}</h3>
-      <blockquote className={styles.quote} cite={webAddress(topic.url) ?? undefined}>
-        <p>{topic.summary}</p>
-      </blockquote>
-      <p className={styles.claimMeta}>
-        <PageLink address={topic.url} label={`${context.source}: ${topic.title}`} />
-        {', '}
-        <PageLink address={context.license_url} label={context.license} />
-        {` · page last edited ${formatPublished(topic.last_edited)}`}
-      </p>
-      <p className={styles.muted}>{topic.reference_note}</p>
+    <li className={styles.topic}>
+      <details className={styles.claimRow}>
+        <summary className={styles.claimSummary}>
+          <span className={styles.claimSummaryBody}>
+            <h3 className={styles.claimRowText}>{topic.title}</h3>
+            <span className={styles.claimMeta}>{topic.description ?? KINDS[topic.kind]}</span>
+          </span>
+        </summary>
+        <div className={styles.claimBody}>
+          <p className={styles.metaLabel}>{KINDS[topic.kind]}</p>
+          <blockquote className={styles.quote} cite={webAddress(topic.url) ?? undefined}>
+            <p>{topic.summary}</p>
+          </blockquote>
+          <p className={styles.claimMeta}>
+            <PageLink address={topic.url} label={`${context.source}: ${topic.title}`} />
+            {', '}
+            <PageLink address={context.license_url} label={context.license} />
+            {` · page last edited ${formatPublished(topic.last_edited)}`}
+          </p>
+          <p className={styles.muted}>{topic.reference_note}</p>
+          {topic.history.length > 0 ? <Extract label={`${topic.history_heading}, from the page`} texts={topic.history} /> : null}
+          <details>
+            <summary className={styles.techSummary}>{`More about ${topic.title}`}</summary>
+            <Quoted texts={topic.more} />
+            <p className={styles.muted}>
+              {topic.shortened ? 'Shortened here. The full page has more. ' : ''}
+              <PageLink address={topic.version_url} label="Open the exact version quoted" />
+              {`. Matched to this article by these shared words: ${topic.matched_words.join(', ')}.`}
+              {topic.instruction_like_skipped > 0
+                ? ` ${countOf(topic.instruction_like_skipped, 'sentence was', 'sentences were')} left out for reading like an instruction to a language model.`
+                : ''}
+            </p>
+          </details>
+        </div>
+      </details>
       {topic.reference_warning ? (
         <p className={`${styles.badge} ${styles.toneMiddle}`}>
           <span className={styles.badgeLabel}>Heads up</span> {topic.reference_warning}
         </p>
       ) : null}
-      {topic.history.length > 0 ? <Extract label={`${topic.history_heading}, from the page`} texts={topic.history} /> : null}
-      <details>
-        <summary className={styles.techSummary}>{`More about ${topic.title}`}</summary>
-        <Quoted texts={topic.more} />
-        <p className={styles.muted}>
-          {topic.shortened ? 'Shortened here. The full page has more. ' : ''}
-          <PageLink address={topic.version_url} label="Open the exact version quoted" />
-          {`. Matched to this article by these shared words: ${topic.matched_words.join(', ')}.`}
-          {topic.instruction_like_skipped > 0
-            ? ` ${countOf(topic.instruction_like_skipped, 'sentence was', 'sentences were')} left out for reading like an instruction to a language model.`
-            : ''}
-        </p>
-      </details>
     </li>
   );
 }
 
-function TopicList({ topics, context, label }: { topics: BackgroundTopic[]; context: BackgroundContext; label: string }) {
-  return (
-    <ul className={styles.claimList} aria-label={label}>
-      {topics.map((topic) => (
-        <Topic key={topic.url} topic={topic} context={context} />
-      ))}
-    </ul>
-  );
-}
-
 export function BackgroundSection({ context }: { context: BackgroundContext }) {
-  const first = context.topics.slice(0, TOPICS_SHOWN);
-  const rest = context.topics.slice(TOPICS_SHOWN);
   return (
     <section className={styles.section} aria-labelledby="background-heading">
       <h2 id="background-heading" className={styles.sectionTitle}>
@@ -97,19 +92,20 @@ export function BackgroundSection({ context }: { context: BackgroundContext }) {
       </h2>
       <p className={styles.muted}>
         {context.summary}
-        {first.length > 0 ? ` ${context.caution}` : ''}
+        {context.topics.length > 0 ? ` ${context.caution}` : ''}
       </p>
-      {first.length > 0 ? (
+      {context.topics.length > 0 ? (
         <>
-          <TopicList topics={first} context={context} label="Background topics" />
+          <ul className={styles.claimRows} aria-label="Background topics">
+            {context.topics.map((topic) => (
+              <Topic key={topic.url} topic={topic} context={context} />
+            ))}
+          </ul>
           <details className={styles.textDetails}>
             <summary className={styles.summaryButton}>
-              {rest.length > 0
-                ? `${countOf(rest.length, 'more topic', 'more topics')}, and how these were found`
-                : 'How these were found'}
+              How these were found
             </summary>
             <div className={styles.panelBody}>
-              {rest.length > 0 ? <TopicList topics={rest} context={context} label="More background topics" /> : null}
               <p className={styles.muted}>
                 {context.model ? `A language model (${context.model}) named topics from the article. ` : ''}
                 Fixed rules compared each topic and each page with the article. The extracts are Wikipedia&apos;s own words.

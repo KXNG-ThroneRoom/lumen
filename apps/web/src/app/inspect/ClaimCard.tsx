@@ -1,17 +1,11 @@
 'use client';
 
 import { claimStatus, countOf, formatBandValue, isJudgmentKind, kindLabel, proximityLabel, webAddress } from './format';
+import { forecastMayDiffer, isForecast, reportsDiffer } from './glance';
 import type { ChallengeTarget, EvidenceQuote, ExtractedClaim, ScoredClaim, StoredDocument } from './types';
 import styles from './inspect.module.css';
 
 export type RelatedDocuments = Record<string, StoredDocument>;
-
-const TONE_CLASS: Record<string, string> = {
-  good: styles.toneGood,
-  middle: styles.toneMiddle,
-  bad: styles.toneBad,
-  plain: '',
-};
 
 export function sourceName(document: StoredDocument | undefined, documentId: string): string {
   if (!document) return `Stored article ${documentId}`;
@@ -91,8 +85,33 @@ function Band({ claim, compared }: { claim: ScoredClaim; compared: boolean }) {
         <span>0 little evidence</span>
         <span>1 strong evidence</span>
       </p>
+      <p className={styles.muted}>This is what fixed rules give the evidence found, not the chance that the claim is right.</p>
     </div>
   );
+}
+
+function RowReason({ claim, compared }: { claim: ScoredClaim; compared: boolean }) {
+  if (forecastMayDiffer(claim)) return <span className={styles.differsLabel}>a forecast, other reports may differ</span>;
+  if (isForecast(claim)) return 'a forecast';
+  const differs = reportsDiffer(claim);
+  const forCount = claim.supporting_independent_streams;
+  const againstCount = claim.contradicting_independent_streams;
+  const bothCount = claim.conflicting_independent_streams;
+  if (compared && forCount + againstCount + bothCount > 0) {
+    return (
+      <>
+        {`${forCount} for, `}
+        <span className={differs ? styles.differsLabel : undefined}>
+          {`${againstCount} against${bothCount > 0 ? `, ${bothCount} both ways` : ''}`}
+        </span>
+      </>
+    );
+  }
+  if (differs) return <span className={styles.differsLabel}>differs, same origin</span>;
+  if (claim.status === 'not_checkable') return claim.kind === 'opinion' ? 'an opinion' : 'no report could settle it';
+  if (!compared) return 'nothing compared';
+  if (claim.supporting_quotes.length > 0) return 'same origin only';
+  return 'no passage settled it';
 }
 
 export function ClaimCard({
@@ -117,7 +136,8 @@ export function ClaimCard({
   const status = claimStatus(claim.status);
   const compared = otherAccounts > 0 && claim.status !== 'unchecked';
   const checkable = claim.status !== 'not_checkable';
-  const forecast = claim.verifiability === 'not_checkable_future';
+  const forecast = isForecast(claim);
+  const differs = reportsDiffer(claim);
   const chips = claim.evidence_state_vector.filter((chip) => chip.state !== 'not_applicable' && chip.state !== 'absent');
   const attributionWarning = detail?.attribution_warning?.trim();
   const note = detail?.ambiguity_note?.trim();
@@ -133,214 +153,232 @@ export function ClaimCard({
   const relatedBelow = relatedTotal > 0 ? ` ${countOf(relatedTotal, 'related passage', 'related passages')} did not settle it. See below.` : '';
   const quoteCount = claim.supporting_quotes.length + claim.contradicting_quotes.length + claim.conflicting_quotes.length;
 
+  const cautions = [
+    attributionWarning ? 'check who said this' : null,
+    disputedQuotes.length > 0 ? 'checkers disagree on a passage' : null,
+    skipped.size > 0 ? 'a passage was left out' : null,
+  ].filter(Boolean);
+
   return (
-    <li className={`${styles.claim} ${isJudgmentKind(claim.kind) ? styles.claimJudgment : ''}`}>
-      <p className={styles.kindRow}>
-        <span className={styles.kindLabel}>Claim {number}</span>
-        <span className={styles.kindLabel}>{kindLabel(claim.kind)}</span>
-        <span className={`${styles.kindLabel} ${styles.statusLabel} ${TONE_CLASS[status.tone]}`}>{status.label}</span>
-      </p>
-      <h3 className={styles.claimText}>{claim.text}</h3>
-      <figure className={styles.quoteBlock}>
-        <figcaption className={styles.metaLabel}>Exact words:</figcaption>
-        <blockquote className={styles.quote}>
-          <p>“{claim.quote}”</p>
-        </blockquote>
-      </figure>
-      <p className={styles.claimMeta}>
-        <span className={styles.metaLabel}>Who says so:</span> {claim.asserted_by}
-      </p>
-
-      {attributionWarning ? (
-        <p className={`${styles.inlineProblem} ${styles.toneMiddle}`}>
-          <span className={styles.badgeLabel}>Check who said this:</span> {attributionWarning}
-        </p>
-      ) : null}
-      {note ? (
-        <p className={`${styles.inlineProblem} ${styles.toneMiddle}`}>
-          <span className={styles.badgeLabel}>Unclear on its own:</span> {note}
-        </p>
-      ) : null}
-
-      <Band claim={claim} compared={compared} />
-
-      {forecast && compared && quoteCount > 0 ? (
-        <p className={styles.muted}>
-          This is a forecast, so the articles compared cannot settle it. Software sorted the passages below, and they may not really agree
-          or differ. Read them.
-        </p>
-      ) : null}
-      {compared && (checkable || quoteCount > 0) ? (
-        <div className={styles.sides}>
-          <Passages
-            title={`${forecast ? 'Says the same' : 'For'}: ${countOf(claim.supporting_independent_streams, 'independent source', 'independent sources')}`}
-            tone={forecast ? styles.toneMiddle : styles.toneGood}
-            quotes={claim.supporting_quotes}
-            empty={`No ${forecast ? 'matching' : 'supporting'} passage was found in the articles compared.${relatedBelow}`}
-            related={related}
-          />
-          <Passages
-            title={`${forecast ? 'May differ' : 'Against'}: ${countOf(claim.contradicting_independent_streams, 'independent source', 'independent sources')}`}
-            tone={forecast ? styles.toneMiddle : styles.toneBad}
-            quotes={claim.contradicting_quotes}
-            empty={`No ${forecast ? 'differing' : 'contradicting'} passage was found in the articles compared.${disputedBelow}`}
-            related={related}
-          />
-          <Passages
-            title={`Points both ways: ${countOf(claim.conflicting_independent_streams, 'independent source', 'independent sources')}`}
-            tone={styles.toneMiddle}
-            quotes={claim.conflicting_quotes}
-            empty={null}
-            related={related}
-          />
-        </div>
-      ) : null}
-      {compared && disputedQuotes.length > 0 ? (
-        <Passages
-          title="Checkers disagree, not counted for or against"
-          tone={styles.toneMiddle}
-          quotes={disputedQuotes}
-          empty={null}
-          related={related}
-        />
-      ) : null}
-      {compared && relatedQuotes.length > 0 ? (
-        <details className={styles.tech}>
-          <summary className={styles.techSummary}>
-            {countOf(relatedTotal, 'related passage', 'related passages')} that did not settle this
-          </summary>
-          <p className={styles.muted}>
-            These are about the same subject, but were not read as clearly for or against the claim. They are not counted.
-            {relatedTotal > relatedQuotes.length ? ` Showing ${relatedQuotes.length} of ${relatedTotal}.` : ''}
+    <li>
+      <details className={`${styles.claimRow} ${differs ? styles.claimDiffers : ''}`}>
+        <summary className={styles.claimSummary}>
+          <span className={styles.claimSummaryBody}>
+            <span className={styles.claimMeta}>
+              {number}. <strong className={styles.statusLabel}>{status.label}</strong>
+              {' · '}
+              <RowReason claim={claim} compared={compared} />
+            </span>
+            <h3 className={styles.claimRowText}>{claim.text}</h3>
+            {cautions.length > 0 ? <span className={styles.differsLabel}>{`Caution: ${cautions.join('; ')}`}</span> : null}
+          </span>
+        </summary>
+        <div className={styles.claimBody}>
+          <p className={styles.kindRow}>
+            <span className={`${styles.kindLabel} ${isJudgmentKind(claim.kind) ? styles.kindJudgment : ''}`}>{kindLabel(claim.kind)}</span>
           </p>
-          <div className={styles.side}>
-            {relatedQuotes.map((item) => (
-              <PassageQuote key={item.edge_id} item={item} related={related} />
-            ))}
+          <figure className={styles.quoteBlock}>
+            <figcaption className={styles.metaLabel}>Exact words:</figcaption>
+            <blockquote className={styles.quote}>
+              <p>“{claim.quote}”</p>
+            </blockquote>
+          </figure>
+          <p className={styles.claimMeta}>
+            <span className={styles.metaLabel}>Who says so:</span> {claim.asserted_by}
+          </p>
+
+          {attributionWarning ? (
+            <p className={`${styles.inlineProblem} ${styles.toneMiddle}`}>
+              <span className={styles.badgeLabel}>Check who said this:</span> {attributionWarning}
+            </p>
+          ) : null}
+          {note ? (
+            <p className={`${styles.inlineProblem} ${styles.toneMiddle}`}>
+              <span className={styles.badgeLabel}>Unclear on its own:</span> {note}
+            </p>
+          ) : null}
+
+          <Band claim={claim} compared={compared} />
+
+          {forecast && compared && quoteCount > 0 ? (
+            <p className={styles.muted}>
+              This is a forecast, so the articles compared cannot settle it. Software sorted the passages below, and they may not really agree
+              or differ. Read them.
+            </p>
+          ) : null}
+          {compared && (checkable || quoteCount > 0) ? (
+            <div className={styles.sides}>
+              <Passages
+                title={`${forecast ? 'Says the same' : 'For'}: ${countOf(claim.supporting_independent_streams, 'independent source', 'independent sources')}`}
+                tone={forecast ? styles.toneMiddle : styles.toneGood}
+                quotes={claim.supporting_quotes}
+                empty={`No ${forecast ? 'matching' : 'supporting'} passage was found in the articles compared.${relatedBelow}`}
+                related={related}
+              />
+              <Passages
+                title={`${forecast ? 'May differ' : 'Against'}: ${countOf(claim.contradicting_independent_streams, 'independent source', 'independent sources')}`}
+                tone={forecast ? styles.toneMiddle : styles.toneBad}
+                quotes={claim.contradicting_quotes}
+                empty={`No ${forecast ? 'differing' : 'contradicting'} passage was found in the articles compared.${disputedBelow}`}
+                related={related}
+              />
+              <Passages
+                title={`Points both ways: ${countOf(claim.conflicting_independent_streams, 'independent source', 'independent sources')}`}
+                tone={styles.toneMiddle}
+                quotes={claim.conflicting_quotes}
+                empty={null}
+                related={related}
+              />
           </div>
-        </details>
-      ) : null}
-      {Array.from(skipped, ([documentId, count]) => (
-        <p key={documentId} className={`${styles.inlineProblem} ${styles.toneMiddle}`}>
-          <span className={styles.badgeLabel}>Left out:</span> {countOf(count, 'related sentence', 'related sentences')} in{' '}
-          <SourceLink document={related[documentId]} documentId={documentId} />, because{' '}
-          {count === 1 ? 'it reads' : 'they read'} like an instruction to a language model. Lumen did not count{' '}
-          {count === 1 ? 'it' : 'them'} for or against this claim.
-        </p>
-      ))}
-      {!compared && checkable ? (
-        <p className={styles.muted}>No other article has been compared with this claim, so there is no evidence for or against it here.</p>
-      ) : null}
-
-      {signals.map((text) => (
-        <p key={text} className={styles.claimMeta}>
-          {text}
-        </p>
-      ))}
-
-      <div>
-        <h4 className={styles.sideTitle}>Why this result</h4>
-        <ul className={styles.plainList}>
-          {claim.confidence_reasons.map((reason) => (
-            <li key={reason}>{reason}</li>
+          ) : null}
+          {compared && disputedQuotes.length > 0 ? (
+            <Passages
+              title="Checkers disagree, not counted for or against"
+              tone={styles.toneMiddle}
+              quotes={disputedQuotes}
+              empty={null}
+              related={related}
+            />
+          ) : null}
+          {compared && relatedQuotes.length > 0 ? (
+            <details className={styles.tech}>
+              <summary className={styles.techSummary}>
+                {countOf(relatedTotal, 'related passage', 'related passages')} that did not settle this
+              </summary>
+              <p className={styles.muted}>
+                These are about the same subject, but were not read as clearly for or against the claim. They are not counted.
+                {relatedTotal > relatedQuotes.length ? ` Showing ${relatedQuotes.length} of ${relatedTotal}.` : ''}
+              </p>
+              <div className={styles.side}>
+                {relatedQuotes.map((item) => (
+                  <PassageQuote key={item.edge_id} item={item} related={related} />
+                ))}
+            </div>
+            </details>
+          ) : null}
+          {Array.from(skipped, ([documentId, count]) => (
+            <p key={documentId} className={`${styles.inlineProblem} ${styles.toneMiddle}`}>
+              <span className={styles.badgeLabel}>Left out:</span> {countOf(count, 'related sentence', 'related sentences')} in{' '}
+              <SourceLink document={related[documentId]} documentId={documentId} />, because{' '}
+              {count === 1 ? 'it reads' : 'they read'} like an instruction to a language model. Lumen did not count{' '}
+              {count === 1 ? 'it' : 'them'} for or against this claim.
+            </p>
           ))}
-        </ul>
-      </div>
+          {!compared && checkable ? (
+            <p className={styles.muted}>No other article has been compared with this claim, so there is no evidence for or against it here.</p>
+          ) : null}
 
-      <div>
-        <h4 className={styles.sideTitle}>What would change this</h4>
-        <ul className={styles.plainList}>
-          {claim.what_would_change_this.map((item) => (
-            <li key={item}>{item}</li>
+          {signals.map((text) => (
+            <p key={text} className={styles.claimMeta}>
+              {text}
+            </p>
           ))}
-        </ul>
-      </div>
 
-      {claim.prior_checks.length > 0 ? (
-        <div>
-          <h4 className={styles.sideTitle}>Examined before by others</h4>
-          <ul className={styles.plainList}>
-            {claim.prior_checks.map((check) => {
-              const address = webAddress(check.source_url);
-              return (
-                <li key={check.match_id}>
-                  {check.display_text}{' '}
-                  {address ? (
-                    <a href={address} target="_blank" rel="noopener noreferrer" className={styles.link}>
-                      Source
-                    </a>
-                  ) : null}
-                  <span className={styles.claimMeta}> {check.disclaimer}</span>
-                </li>
-              );
-            })}
-          </ul>
+          <div>
+            <h4 className={styles.sideTitle}>Why this result</h4>
+            <ul className={styles.plainList}>
+              {claim.confidence_reasons.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
         </div>
-      ) : null}
 
-      {chips.length > 0 ? (
-        <ul className={styles.chips} aria-label="What the rules noticed">
-          {chips.map((chip) => (
-            <li
-              key={`${chip.rule_id}-${chip.dimension}-${chip.label}`}
-              className={`${styles.chip} ${chip.state === 'flagged' || chip.state === 'disagreed' ? styles.toneMiddle : ''}`}
-            >
-              {chip.label} <code className={styles.ruleId}>{chip.rule_id}</code>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+          <div>
+            <h4 className={styles.sideTitle}>What would change this</h4>
+            <ul className={styles.plainList}>
+              {claim.what_would_change_this.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+        </div>
 
-      <details className={styles.tech}>
-        <summary className={styles.techSummary}>Every rule applied</summary>
-        <dl className={styles.techList}>
-          {claim.evidence_state_vector.map((chip) => (
-            <div key={`${chip.rule_id}-${chip.dimension}-${chip.label}`} className={styles.techRow}>
-              <dt>
-                {chip.rule_id} ({chip.state.replace(/_/g, ' ')})
-              </dt>
-              <dd>
-                {chip.label}. Effect: {chip.effect}.
-              </dd>
-            </div>
-          ))}
-          {claim.applied_caps.map((cap) => (
-            <div key={cap} className={styles.techRow}>
-              <dt>Limit applied</dt>
-              <dd>{cap}</dd>
-            </div>
-          ))}
-          <div className={styles.techRow}>
-            <dt>Rule set</dt>
-            <dd>{ruleVersion}</dd>
+          {claim.prior_checks.length > 0 ? (
+            <div>
+              <h4 className={styles.sideTitle}>Examined before by others</h4>
+              <ul className={styles.plainList}>
+                {claim.prior_checks.map((check) => {
+                  const address = webAddress(check.source_url);
+                  return (
+                    <li key={check.match_id}>
+                      {check.display_text}{' '}
+                      {address ? (
+                        <a href={address} target="_blank" rel="noopener noreferrer" className={styles.link}>
+                          Source
+                        </a>
+                      ) : null}
+                      <span className={styles.claimMeta}> {check.disclaimer}</span>
+                    </li>
+                  );
+                })}
+              </ul>
           </div>
-        </dl>
-      </details>
+          ) : null}
 
-      <p className={styles.claimFoot}>
-        <span className={styles.claimMeta}>
-          {!checkable && quoteCount === 0
-            ? 'Listing a claim does not check it.'
-            : compared
-              ? `Based on ${countOf(otherAccounts, 'other article', 'other articles')} only. A real quote can still be read wrongly.`
-              : 'Listing a claim does not check it.'}
-        </span>
-        <button
-          type="button"
-          className={styles.textButton}
-          onClick={() =>
-            onChallenge({
-              kind: 'claim',
-              id: claim.claim_id,
-              label: `Claim ${number}`,
-              quotedText: claim.quote,
-              ruleVersion,
-            })
-          }
-        >
-          Challenge this
-        </button>
-      </p>
+          {chips.length > 0 ? (
+            <ul className={styles.chips} aria-label="What the rules noticed">
+              {chips.map((chip) => (
+                <li
+                  key={`${chip.rule_id}-${chip.dimension}-${chip.label}`}
+                  className={`${styles.chip} ${chip.state === 'flagged' || chip.state === 'disagreed' ? styles.toneMiddle : ''}`}
+                >
+                  {chip.label} <code className={styles.ruleId}>{chip.rule_id}</code>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+
+          <details className={styles.tech}>
+            <summary className={styles.techSummary}>Every rule applied</summary>
+            <dl className={styles.techList}>
+              {claim.evidence_state_vector.map((chip) => (
+                <div key={`${chip.rule_id}-${chip.dimension}-${chip.label}`} className={styles.techRow}>
+                  <dt>
+                    {chip.rule_id} ({chip.state.replace(/_/g, ' ')})
+                  </dt>
+                  <dd>
+                    {chip.label}. Effect: {chip.effect}.
+                  </dd>
+              </div>
+              ))}
+              {claim.applied_caps.map((cap) => (
+                <div key={cap} className={styles.techRow}>
+                  <dt>Limit applied</dt>
+                  <dd>{cap}</dd>
+              </div>
+              ))}
+              <div className={styles.techRow}>
+                <dt>Rule set</dt>
+                <dd>{ruleVersion}</dd>
+            </div>
+            </dl>
+          </details>
+
+          <p className={styles.claimFoot}>
+            <span className={styles.claimMeta}>
+              {!checkable && quoteCount === 0
+                ? 'Listing a claim does not check it.'
+                : compared
+                  ? `Based on ${countOf(otherAccounts, 'other article', 'other articles')} only. A real quote can still be read wrongly.`
+                  : 'Listing a claim does not check it.'}
+            </span>
+            <button
+              type="button"
+              className={styles.textButton}
+              onClick={() =>
+                onChallenge({
+                  kind: 'claim',
+                  id: claim.claim_id,
+                  label: `Claim ${number}`,
+                  quotedText: claim.quote,
+                  ruleVersion,
+                })
+              }
+            >
+              Challenge this
+            </button>
+          </p>
+        </div>
+      </details>
     </li>
   );
 }

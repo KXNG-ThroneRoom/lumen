@@ -2,6 +2,14 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-24 — `/inspect` opens with a short summary
+
+- **A result now starts with "At a glance":** the number of claims, articles read and independent sources, then one line each for where reports differ, what others add, what is still open, history, and gaps in the search. Each line links to its section.
+- **Every number is counted by fixed rules from the stored briefing.** There is no new model call and no new API field. Nothing rates the article as a whole, and the page says so beside the counts.
+- **Claims are closed rows, and those where reports differ come first.** Five show at first, with a button for all of them. Claim numbers keep the article's order. Each row shows the status and the independent sources for and against.
+- **Background topics, the source list, open questions, search notes and the full list of limits are closed at first.** The main cautions stay visible, and a failed ledger check is now shown at the top of the result.
+- **The page follows the device's light or dark setting.** Before, it was dark only.
+
 ## 2026-12-24 — Fewer invented contradictions, and related passages are shown
 
 A trial on seven real articles listed nine passages "Against" a claim. Seven were wrong, and all seven came from the fixed rules alone.

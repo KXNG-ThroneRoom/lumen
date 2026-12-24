@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import ts from 'typescript';
 
 const root = process.cwd();
 const requiredFiles = [
@@ -352,6 +353,79 @@ for (const file of components) {
   if (overclaimingFragments.some((fragment) => body.includes(fragment))) {
     throw new Error(`${file} contains overclaiming language`);
   }
+}
+
+const inspectExpectations = new Map([
+  [
+    'src/app/inspect/GlanceSection.tsx',
+    ['At a glance', 'Nothing here rates it as a whole.', 'briefing.notice', 'briefing.limitations.map', 'model_assisted', 'Where reports differ', 'Still open', 'Gaps'],
+  ],
+  ['src/app/inspect/BriefingSection.tsx', ['CLAIMS_SHOWN', 'aria-expanded={showAll}', 'orderClaims(claims)', 'Show all ']],
+  ['src/app/inspect/ClaimCard.tsx', ['<details', '<summary', 'Why this result', 'What would change this', 'not the chance that the claim is right']],
+  ['src/app/inspect/InspectResultView.tsx', ['<GlanceSection', '!ledger.valid', 'it does not replace judgment', 'Unknown, unresolved, and contested are valid outcomes.']],
+  ['src/app/inspect/SourcesSection.tsx', ['summary.warnings.map']],
+]);
+
+for (const [file, phrases] of inspectExpectations) {
+  const body = readFileSync(join(root, file), 'utf8');
+  for (const phrase of phrases) {
+    if (!body.includes(phrase)) {
+      throw new Error(`${file} missing required result-page phrase: ${phrase}`);
+    }
+  }
+  for (const fragment of ['truth score', 'verified as true', 'fact-checked', 'debunked', 'trust score', 'overall score']) {
+    if (body.toLowerCase().includes(fragment)) {
+      throw new Error(`${file} contains verdict or article-score wording: ${fragment}`);
+    }
+  }
+}
+
+const glanceSource = readFileSync(join(root, 'src/app/inspect/glance.ts'), 'utf8');
+const glanceModule = ts.transpileModule(glanceSource, {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const { orderClaims, summarize } = await import(`data:text/javascript;base64,${Buffer.from(glanceModule).toString('base64')}`);
+
+function sampleClaim(status, overrides = {}) {
+  return { status, supporting_quotes: [], contradicting_quotes: [], conflicting_quotes: [], ...overrides };
+}
+
+const glanceClaims = [
+  sampleClaim('not_checkable', { verifiability: 'not_checkable_opinion' }),
+  sampleClaim('unknown'),
+  sampleClaim('plausible', { supporting_quotes: [{}] }),
+  sampleClaim('unresolved', { disputed_quotes: [{}] }),
+  sampleClaim('not_checkable', { verifiability: 'not_checkable_future', contradicting_quotes: [{}] }),
+  sampleClaim('contested', { contradicting_quotes: [{}] }),
+  sampleClaim('unresolved', { conflicting_quotes: [{}] }),
+];
+const glanceOrder = orderClaims(glanceClaims).map((item) => item.number).join(',');
+if (glanceOrder !== '6,7,5,4,3,2,1') {
+  throw new Error(`claims are not listed with differing reports first: ${glanceOrder}`);
+}
+const glance = summarize({
+  scored_claims: glanceClaims,
+  independence_summary: { total_articles: 3, independent_evidence_streams: 1, warnings: ['a', 'b'] },
+});
+const glanceExpected = {
+  claims: 7,
+  articles: 3,
+  independentSources: 1,
+  compared: true,
+  onlySharedOrigin: true,
+  differing: 2,
+  forecastsMayDiffer: 1,
+  checkersDisagree: 1,
+  openByStatus: [
+    { status: 'unresolved', count: 2 },
+    { status: 'unknown', count: 1 },
+  ],
+  notCheckable: 2,
+  searchNotes: 2,
+};
+const glanceMismatch = summarizeMismatch(glance, glanceExpected);
+if (glanceMismatch) {
+  throw new Error(`summary counts drifted from the briefing: ${glanceMismatch}`);
 }
 
 console.log(`Static UI scaffold verified: ${requiredFiles.length} files, ${components.length} support components, simplified tabbed demo.`);

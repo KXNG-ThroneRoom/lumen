@@ -47,13 +47,20 @@ Open the local Next.js URL printed by the dev server, usually `http://localhost:
 
 The `/inspect` page has one main flow. Add an article link, pasted text or a screenshot, press "Show me the evidence", and the page saves it, runs the analysis and shows the briefing.
 
+The result opens with a short summary, and the rest unfolds from it:
+
+- **At a glance** gives the number of claims, articles read and independent sources, then one line each for where reports differ, what others add, what is still open, history, and gaps in the search. Each line links to its section. Fixed rules in `src/app/inspect/glance.ts` count these from the stored briefing. No model is called, and nothing rates the article as a whole.
+- **Claims** are closed rows: number, status, sources for and against, and up to two lines of the claim. Where reports differ comes first, then forecasts that may differ, then passages the checkers disagree on. Numbers keep the article's order. Five rows show at first, and a button shows all.
+- **Limits stay in reach.** The main cautions are always visible. The full list of limits, the notes on the search, and each claim's reasons are one tap away. If the ledger check fails, the warning is the first thing on the page.
+- **Light and dark** follow the device setting on this page. The home page is dark only.
+
 | Part of the page | What it shows | API routes |
 | --- | --- | --- |
 | Input | Article link, pasted text, or a PNG, JPEG or WebP image up to 7 MB | `POST /ingest/url`, `/ingest/text`, `/ingest/screenshot` |
 | In other reports, not found here | Up to six details from other reports, with exact quotes, links and the number of independent sources. Two are open, the rest unfold | `POST /documents/{id}/analyze`, `GET /documents/{id}/briefing` |
-| History and context | Up to four topics in Wikipedia's own words, with the page link, license, last edit and a count of government sites among its links to outside sites. Two are shown, the rest unfold, and each opens for more. The words sent to Wikipedia unfold too | `POST /documents/{id}/analyze`, `GET /documents/{id}/briefing` |
-| Claims and evidence | Each claim with its exact quote, status, confidence band, passages for and against, reasons, what would change it, rule IDs and limits | `POST /documents/{id}/analyze`, `GET /documents/{id}/briefing` |
-| Independent sources | Articles grouped by origin, the wire services they credit, the words sent out in each search, and a form to compare more links or text | `GET /documents/{id}/coverage` |
+| History and context | Up to four topics, closed at first. Each opens to Wikipedia's own words, with the page link, license, last edit and a count of government sites among its links to outside sites. A warning about one country's sites is always visible. The words sent to Wikipedia unfold too | `POST /documents/{id}/analyze`, `GET /documents/{id}/briefing` |
+| Claims and evidence | Closed rows that open to the exact quote, status, confidence band, passages for and against, reasons, what would change it, rule IDs and limits | `POST /documents/{id}/analyze`, `GET /documents/{id}/briefing` |
+| Independent sources | The count, then articles grouped by origin and notes on gaps, which unfold, the words sent out in each search, and a form to compare more links or text | `GET /documents/{id}/coverage` |
 | What Lumen did | The recorded steps and the ledger check | `GET /documents/{id}`, `GET /ledger/verify` |
 | Look closer | Where the item came from or image details, headline and wording analysis, and challenges | `/provenance`, `/framing`, `/challenges` |
 
@@ -93,4 +100,4 @@ npm run verify:static
 npm run typecheck
 ```
 
-`npm run verify:static` checks that the simplified tabbed page still contains the controlled claim story, required tabs, the small v0.6 local/manual-only boundary, no retired interface wording in the page, backend fixture parity, and demo-doc wording that matches this public surface.
+`npm run verify:static` checks that the simplified tabbed page still contains the controlled claim story, required tabs, the small v0.6 local/manual-only boundary, no retired interface wording in the page, backend fixture parity, and demo-doc wording that matches this public surface. For `/inspect` it checks that the summary, limits and warnings are still in place, that differing claims are listed first, and that the summary counts are right on a sample.

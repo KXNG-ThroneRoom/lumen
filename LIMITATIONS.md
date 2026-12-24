@@ -167,6 +167,8 @@ Related references:
 - **A result link is open to anyone who can open this Lumen.** The address holds the document ID, and there is no login.
 - **Images are limited to 7 MB** on the page. The API accepts up to 10 MB.
 - **Claims appear before the evidence does.** Until the analysis finishes, the list is incomplete.
+- **The summary at the top is a count, not a judgment.** It repeats any mistake in the briefing under it: a misread passage is counted as a report that differs. "None found" means no differing passage was found in the reports compared, not that they agree.
+- **Closed rows leave things out.** A long claim is cut after two lines, and its confidence band, reasons and quotes show only when it is opened. Five claims show at first. Full limits and search notes are also closed at first.
 
 ### Same-treatment checks
 
