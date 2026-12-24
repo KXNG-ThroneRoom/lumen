@@ -281,7 +281,7 @@ def _undecided_question(claim: ScoredClaim) -> str:
 def _limited_support_question(claim: ScoredClaim) -> str:
     if claim.supporting_independent_streams == 1:
         return "only one independent source supports it. Is there another that did its own reporting?"
-    return "the support found is limited. Which source addresses it most directly?"
+    return "the evidence found does not settle it. Which source addresses it most directly?"
 
 
 def unresolved_questions(claims: list[ScoredClaim]) -> list[str]:

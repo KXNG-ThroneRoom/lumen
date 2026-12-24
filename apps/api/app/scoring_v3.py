@@ -676,10 +676,12 @@ def score_real_claims(
         ]
         unsettled = [edge for edge in (summary.context_edges if summary else []) if edge.stance is EvidenceStance.INSUFFICIENT]
         disputed = [edge for edge in unsettled if edge.checkers_disagree]
+        sided = {_stream_key(edge) for edge in (*summary.supporting_edges, *summary.contradicting_edges, *conflicting_edges)} if summary else set()
+        stating_a_part = [edge for edge in unsettled if _states_a_part(edge) and _stream_key(edge) not in sided]
         partial = _distinct_wording(
-            _one_stream_each_first([edge for edge in unsettled if _states_a_part(edge)], own_stream, own_cluster)
+            _one_stream_each_first(stating_a_part, own_stream, own_cluster)
         )
-        settled_nothing = [edge for edge in unsettled if not edge.checkers_disagree and not _states_a_part(edge)]
+        settled_nothing = [edge for edge in unsettled if not edge.checkers_disagree and edge not in stating_a_part]
         quiet = _distinct_wording(_one_stream_each_first(settled_nothing, own_stream, own_cluster))
         scored.append(
             ScoredClaim(

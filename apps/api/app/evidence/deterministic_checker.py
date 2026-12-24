@@ -30,12 +30,12 @@ MIN_PART_KEYS = 2
 JOINTS = frozenset("and but because while".split())
 ANYONE = frozenset(stem(word) for word in "man woman person people suspect boy girl".split())
 LEADING_ELSEWHERE = frozenset("of by for from with against in at on to near about over under after before than like".split())
+LINKING = frozenset("pose poses posed show shows showed shown exhibit exhibits exhibited display displays displayed deemed considered".split())
 UNDERCUT = frozenset(
     "almost nearly barely hardly scarcely falsely wrongly supposedly purportedly rumor rumors rumour rumours hoax myth".split()
 )
 BEING = frozenset("is are was were be been being got".split())
 VERB_HELPERS = frozenset("is are was were has have had will would can could".split())
-MIN_PART_OVERLAP = 0.6
 EXACT_FIGURE_TOLERANCE = 0.0005
 CONVERSION_TOLERANCE = 0.03
 DEGREE_TOLERANCE = 1.0
@@ -594,6 +594,35 @@ def _keeps_the_subject(claim: Reading, part: Reading, passage: Reading) -> bool:
     return not lead & LEADING_ELSEWHERE
 
 
+def _content(reading: Reading, start: int = 0) -> list[tuple[str, int]]:
+    skipped = FUNCTION_WORDS | VERB_HELPERS
+    return [
+        (stem(piece.raw), at)
+        for at, piece in enumerate(reading.pieces)
+        if at >= start and piece.raw[0].isalpha() and piece.lower not in skipped
+    ]
+
+
+def _states_every_word(part: Reading, passage: Reading) -> bool:
+    said = next((at for at, piece in enumerate(part.pieces) if piece.lower in ASSERTIONS), -1)
+    given = _content(passage)
+    linking = {word for word, at in _content(part, said + 1) if part.pieces[at].lower in LINKING}
+    wanted = [word for word, _ in _content(part, said + 1) if word not in linking | ANYONE]
+    places, after = [], -1
+    for word in wanted:
+        after = next((at for found, at in given if found == word and at > after), len(passage.pieces))
+        places.append(after)
+    if not places or places[-1] >= len(passage.pieces):
+        return False
+    if linking <= {word for word, _ in given}:
+        return True
+    subject = _subject(part)
+    first = next((at for word, at in zip(wanted, places, strict=True) if word != subject), -1)
+    light = {at for at, piece in enumerate(passage.pieces) if piece.lower in LINKING}
+    verb = max((at for at in _verbs(passage) | light if at < first), default=-1)
+    return verb >= 0 and passage.pieces[verb].lower in LINKING | {"had", "has", "have"}
+
+
 def _owners(reading: Reading) -> set[str]:
     owning = (term for term in reading.terms if reading.pieces[term.index].lower.replace("’", "'").endswith(("'s", "s'")))
     return {term.key for term in owning}
@@ -624,7 +653,7 @@ def states_part(claim_text: str, part_text: str, passage_text: str) -> bool:
         return False
     if not _facts(part) <= _facts(passage) | passage.keys:
         return False
-    if len(part.keys & passage.keys) < MIN_PART_OVERLAP * len(part.keys):
+    if not _states_every_word(part, passage):
         return False
     if any(item.axis == other.axis and item.sign != other.sign for item in part.axes for other in passage.axes):
         return False

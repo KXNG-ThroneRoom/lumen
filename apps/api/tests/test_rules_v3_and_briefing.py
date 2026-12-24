@@ -1081,6 +1081,7 @@ def test_a_source_that_already_takes_a_side_is_not_counted_again_for_a_part():
     support = edges(EvidenceStance.SUPPORTED, 1)
     scored = scored_with(*support, *stating_a_part(1, "supported"))
     assert support[0].cluster_id == "supported-0" and scored.partial_independent_streams == 0
+    assert scored.partial_quotes == [] and len(scored.related_quotes) == 1
 
 
 def test_the_page_never_says_nothing_was_found_beside_related_passages():

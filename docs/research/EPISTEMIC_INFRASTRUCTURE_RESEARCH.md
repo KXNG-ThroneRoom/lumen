@@ -53,7 +53,7 @@ With a model, only the closest few sentences per claim and document are shown to
 
 ## Scoring and uncertainty
 
-The research advises against a bare scalar: Ad Fontes separates bias from reliability, and NewsGuard publishes nine named criteria. Lumen's `scoring_v3.py` (`lumen.rules.v0.3`) returns a status, a band, and chips that each name a rule id, with reasons, caps and "what would change this". **Built.** The points, caps and widths are judgment calls, not calibrated, and the band is not a probability. Unnamed sourcing and a missing comparison base cap the point.
+The research advises against a bare scalar: Ad Fontes separates bias from reliability, and NewsGuard publishes nine named criteria. Lumen's `scoring_v3.py` (`lumen.rules.v0.4`) returns a status, a band, and chips that each name a rule id, with reasons, caps and "what would change this". **Built.** The points, caps and widths are judgment calls, not calibrated, and the band is not a probability. Unnamed sourcing and a missing comparison base cap the point.
 
 ## Framing and rhetorical devices
 

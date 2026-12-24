@@ -39,7 +39,7 @@ EVIDENCE_LIMITATIONS: list[str] = [
     "key word of the claim. Otherwise it is listed but adds no stream to either side. A contradiction left out this way is "
     "always flagged as a checker disagreement; support is flagged only if the model read that document the opposite way.",
     "When a claim joins two statements, such as with 'and' or 'because', fixed rules check whether a passage states one of them: "
-    "the same names, figures and dates, and most of the key words. It is shown as support for that part and never counted as "
+    "the same names, figures, dates and key words. It is shown as support for that part and never counted as "
     "support for the claim. Parts from different passages are not added together.",
     "Sentences longer than 60 words or 360 characters are never quoted or compared, and a model is shown only the closest "
     "few sentences per claim, or up to 16 when few are close.",
