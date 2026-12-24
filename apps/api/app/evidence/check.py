@@ -16,7 +16,7 @@ from ..claims.instructions import instruction_spans, touches_instruction
 from ..claims.matching import locate_quote, paragraph_of, paragraph_spans, sentence_containing, spans_multiple_sentences
 from ..claims.types import ExtractedClaim, ExtractionRun, VerifiabilityKind
 from ..coverage import RECORD_KIND as COVERAGE_RECORD_KIND
-from ..coverage import DependencySignal, IndependenceReport, current_coverage_report, group_documents, load_document
+from ..coverage import CoverageError, DependencySignal, IndependenceReport, current_coverage_report, group_documents, load_document
 from ..llm.prompts import load_prompt
 from ..llm.types import Effort, LLMCallRecord, LLMClient, PromptSpec
 from ..storage import StorageError, Store, StoredDocument
@@ -170,7 +170,10 @@ def _group_by_origin(
         return _Grouping(reported, report.dependency_signals, report.report_id, [])
     known = sorted({subject_document_id, *evidence_ids, *reported})
     stored = [item for item in known if (found := store.get_document(item)) is not None and found.text_sha256 is not None]
-    _, graph = group_documents(load_document(item, store) for item in stored)
+    try:
+        _, graph = group_documents(load_document(item, store) for item in stored)
+    except CoverageError as exc:
+        raise EvidenceError(exc.code, exc.message) from exc
     clusters = {member: item.cluster_id for item in graph.clusters for member in item.member_document_ids}
     return _Grouping(clusters, graph.signals, None, uncovered)
 
@@ -541,7 +544,10 @@ def check_evidence(
     if subject is None or subject.text_sha256 is None:
         raise EvidenceError("document_not_found", f"No stored document with text has the ID {subject_document_id}.")
     claims = _load_claims(store, subject_document_id, claims_run_id)
-    report = coverage_report or current_coverage_report(store, subject_document_id)
+    try:
+        report = coverage_report or current_coverage_report(store, subject_document_id)
+    except CoverageError as exc:
+        raise EvidenceError(exc.code, exc.message) from exc
     requested = set(evidence_document_ids)
     documents = [_stored_document(store, item) for item in sorted(requested - {subject_document_id})]
     own_copies = [item.document_id for item in documents if item.text_sha256 == subject.text_sha256]

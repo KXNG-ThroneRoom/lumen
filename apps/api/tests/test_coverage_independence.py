@@ -1238,14 +1238,65 @@ def test_a_pasted_article_from_another_outlet_is_not_joined_by_its_headline(stor
     assert analyze_coverage(short_capture, [short], store).independent_evidence_streams == 2
 
 
-def test_a_supplied_address_can_join_a_publisher_but_a_shortened_link_cannot(store):
-    fetched = fetch(store, "https://www.ledger.com/1", page("One", INDEPENDENT[0]))
-    pasted = add(store, INDEPENDENT[1], unverified_source_url="https://ledger.com/2")
-    first = add(store, f"{INDEPENDENT[1]} Again.", unverified_source_url="https://bit.ly/a")
-    second = add(store, INDEPENDENT[2], unverified_source_url="https://bit.ly/b")
+@pytest.mark.parametrize("subject", [0, 1, 2])
+def test_a_supplied_address_never_bridges_two_outlets(store, subject):
+    ledger = fetch(store, "https://ledger.example.com/g", page(HEADLINE, PAGE_TEXT))
+    gazette = fetch(store, "https://gazette.example.org/a", page("Council meets", INDEPENDENT[1]))
+    capture = add(store, f"{HEADLINE}\n\n{FIGURES}", unverified_source_url="https://gazette.example.org/a")
+    ids = [capture, ledger, gazette]
 
-    assert analyze_coverage(pasted, [fetched], store).independent_evidence_streams == 1
-    assert analyze_coverage(first, [second], store).independent_evidence_streams == 2
+    report = analyze_coverage(ids[subject], ids, store)
+
+    assert shape(report) == [1, 2]
+    assert next(item for item in report.clusters if gazette in item.member_document_ids).member_document_ids == [gazette]
+    assert not any("gazette.example.org" in item.matched_text for item in report.dependency_signals)
+
+
+def test_a_supplied_address_is_never_a_reason_to_join(store):
+    fetched = fetch(store, "https://www.ledger.com/1", page("One", INDEPENDENT[0]))
+    same_page = add(store, INDEPENDENT[1], unverified_source_url="https://www.ledger.com/1")
+    same_outlet = add(store, INDEPENDENT[2], unverified_source_url="https://www.ledger.com/2")
+
+    report = analyze_coverage(fetched, [same_page, same_outlet], store)
+
+    assert report.independent_evidence_streams == 3
+    assert report.dependency_signals == []
+
+
+def dated_page(store: Store, name: str, text: str, published: str | None) -> str:
+    return fetch(store, f"https://{name}/a", page(HEADLINE, text, published=published))
+
+
+def test_a_headline_reused_long_after_does_not_join_the_older_page(store):
+    capture = add(store, HEADLINE, published_at="2024-03-14T08:00:00Z")
+    older = dated_page(store, "ledger.example.com", INDEPENDENT[0], "2024-03-14T08:00:00Z")
+    newer = dated_page(store, "gazette.example.org", INDEPENDENT[1], "2026-03-14T08:00:00Z")
+    near = dated_page(store, "courier.example.net", INDEPENDENT[2], "2026-03-01T08:00:00Z")
+
+    report = analyze_coverage(capture, [older, newer, near], store)
+
+    assert shape(report) == [1, 3]
+    assert next(item for item in report.clusters if older in item.member_document_ids).member_document_ids == [older]
+    assert any(f"a headline that {older} also has" in item for item in report.warnings)
+
+
+def test_the_page_whose_text_a_capture_shows_is_joined_whatever_the_dates_say(store):
+    capture = add(store, f"{HEADLINE}\n\n{FIGURES}")
+    shown = dated_page(store, "ledger.example.com", PAGE_TEXT, "2024-03-14T08:00:00Z")
+    copied = dated_page(store, "evil.example.net", f"{FIGURES}\n\n{story_words(80, seed=3)}", "2026-03-14T08:00:00Z")
+    reused = dated_page(store, "gazette.example.org", INDEPENDENT[1], "2025-03-14T08:00:00Z")
+
+    report = analyze_coverage(capture, [shown, copied, reused], store)
+
+    assert shape(report) == [1, 3]
+    assert next(item for item in report.clusters if reused in item.member_document_ids).member_document_ids == [reused]
+
+
+def test_pages_without_dates_still_join_the_capture(store):
+    capture = add(store, HEADLINE)
+    pages = [dated_page(store, name, INDEPENDENT[index], None) for index, name in enumerate(("ledger.example.com", "gazette.example.org"))]
+
+    assert analyze_coverage(capture, pages, store).independent_evidence_streams == 1
 
 
 def store_older_report(store: Store, report: IndependenceReport) -> IndependenceReport:
@@ -1288,6 +1339,27 @@ def test_a_report_made_under_older_rules_is_counted_again_before_it_is_used(stor
     assert after["latest"]["analyzed_document_ids"] == before["latest"]["analyzed_document_ids"]
     client.post(f"/documents/{first}/analyze", json={"deterministic_only": True})
     assert client.get(f"/documents/{first}/coverage").json()["report_count"] == 2
+
+
+def test_a_damaged_document_in_an_older_report_gives_a_clear_error(store, client):
+    first = fetch(store, "https://www.ledger.com/1", page("One", INDEPENDENT[0]))
+    second = fetch(store, "https://www.ledger.com/2", page("Two", INDEPENDENT[1]))
+    text = store.get_blob(str(store.get_document(first).text_sha256)).decode("utf-8")
+    extract_claims(text, document_id=first, llm=FakeLLM([{"claims": []}]), store=store)
+    store_older_report(store, analyze_coverage(first, [second], store))
+    damaged = str(store.get_document(second).text_sha256)
+    blob = next(item for item in store.blob_dir.rglob("*") if item.name == damaged)
+    blob.chmod(0o600)
+    blob.write_bytes(b"x")
+
+    for path, body in (
+        ("evidence", {"deterministic_only": True}),
+        ("evidence", {"deterministic_only": True, "evidence_document_ids": [first]}),
+        ("analyze", {"deterministic_only": True}),
+    ):
+        refused = client.post(f"/documents/{first}/{path}", json=body)
+        assert refused.status_code == 422, path
+        assert refused.json()["detail"]["code"] == "stored_text_unavailable"
 
 
 def test_two_articles_from_one_publisher_are_one_stream_with_the_reason_shown(store):

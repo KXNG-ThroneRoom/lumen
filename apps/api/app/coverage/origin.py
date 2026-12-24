@@ -9,8 +9,8 @@ from hashlib import sha256
 from itertools import combinations
 
 from .documents import CoverageDocument, share_entities, share_subject, url_host, url_key
-from .publisher import publisher_domain, publisher_host, shared_publisher
-from .similarity import containment, split_words
+from .publisher import publisher_domain, shared_publisher
+from .similarity import Fingerprint, containment, split_words
 from .social import handle_mentions, post_references, quoted_posts
 from .types import MAX_RECEIPT_CHARS, CoverageCluster, DependencySignal, OverlapReceipt, SignalKind
 
@@ -21,6 +21,8 @@ JOINING_KINDS = COPY_KINDS | {"shared_narration"}
 MIN_HEADLINE_WORDS = 6
 MAX_CAPTION_WORDS = 40
 MIN_CAPTURE_CONTAINMENT = 0.20
+MIN_CAPTURE_RUNS = 10
+CAPTURE_WINDOW = timedelta(days=30)
 CREDIT_EDGE_CHARS = 300
 IMAGE_CREDIT_CHARS = 200
 _QUOTED_FROM = "the same words quoted from a "
@@ -530,18 +532,44 @@ def _shown_headline(capture: CoverageDocument, page: CoverageDocument) -> str | 
     return shown if rest <= MAX_CAPTION_WORDS or alike >= MIN_CAPTURE_CONTAINMENT else None
 
 
-def _captured_pages(ordered: list[CoverageDocument]) -> list[tuple[CoverageDocument, CoverageDocument, str]]:
-    return [
-        (capture, page, headline)
-        for capture in ordered
-        if capture.host is None
-        for page in ordered
-        if page.host is not None and (headline := _shown_headline(capture, page)) is not None
-    ]
+@dataclass(frozen=True)
+class _Capture:
+    capture: CoverageDocument
+    page: CoverageDocument
+    headline: str
+    joined: bool
+
+
+def _shares_body(capture: CoverageDocument, page: CoverageDocument, headline: str) -> bool:
+    title = Fingerprint(headline).shingles
+    body = capture.fingerprint.shingles - title
+    shared = body & page.fingerprint.shingles
+    return len(shared) >= MIN_CAPTURE_RUNS and len(shared) >= MIN_CAPTURE_CONTAINMENT * len(body)
+
+
+def _captured_pages(ordered: list[CoverageDocument]) -> list[_Capture]:
+    found = []
+    for capture in ordered:
+        if capture.host is not None:
+            continue
+        shown = [
+            (page, headline)
+            for page in ordered
+            if page.host is not None and (headline := _shown_headline(capture, page)) is not None
+        ]
+        same_text = [page for page, headline in shown if _shares_body(capture, page, headline)]
+        newest = [page for page, _ in shown if page.published.moment is not None][-1:]
+        anchors = same_text or newest
+        for page, headline in shown:
+            near = not anchors or any(
+                page is anchor or page.published.within(anchor.published, CAPTURE_WINDOW) is not False for anchor in anchors
+            )
+            found.append(_Capture(capture, page, headline, near))
+    return found
 
 
 def _outside_origins(document: CoverageDocument, evidence: list[OriginEvidence]) -> set[str]:
-    own = publisher_domain(publisher_host(document))
+    own = publisher_domain(document.host)
     names = {_origin_key(item) for item in (document.site_name, document.source_label, document.host) if item}
     domains = {wire.label: wire.domains for wire in WIRE_SERVICES}
     found = set()
@@ -639,7 +667,7 @@ def _stream_warnings(
     citations: Iterable[tuple[str, str]],
     unrelated: Iterable[tuple[str, str]],
     conflicts: Iterable[tuple[str, list[str]]],
-    captures: Iterable[tuple[CoverageDocument, CoverageDocument, str]],
+    captures: Iterable[_Capture],
 ) -> list[str]:
     warnings: list[str] = []
     undated = [item.document_id for item in ordered if item.published.moment is None]
@@ -702,8 +730,15 @@ def _stream_warnings(
                 "post each one relies on. They were not grouped by it."
             )
     shown_on: dict[str, list[str]] = defaultdict(list)
-    for capture, page, _ in captures:
-        shown_on[capture.document_id].append(page.document_id)
+    for item in captures:
+        if item.joined:
+            shown_on[item.capture.document_id].append(item.page.document_id)
+        elif stream_of[item.capture.document_id] != stream_of[item.page.document_id]:
+            warnings.append(
+                f"{item.capture.document_id} shows a headline that {item.page.document_id} also has, but that page was "
+                f"published more than {CAPTURE_WINDOW.days} days apart from the closest match, so it was not joined. If it is "
+                "the page shown, do not read it as independent support."
+            )
     for capture_id, pages in shown_on.items():
         if len(pages) > 1:
             warnings.append(
@@ -740,9 +775,10 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
         if item.match_kind in JOINING_KINDS
     ]
     captures = _captured_pages(ordered)
-    for capture, page, _ in captures:
-        detail = f"a headline from {page.host}, shown in text that Lumen did not read from a web address"
-        links.append(_Link(capture.document_id, page.document_id, "captured_page", detail))
+    joined_captures = [item for item in captures if item.joined]
+    for item in joined_captures:
+        detail = f"a headline from {item.page.host}, shown in text that Lumen did not read from a web address"
+        links.append(_Link(item.capture.document_id, item.page.document_id, "captured_page", detail))
     links.extend(_shared_origin_links(ordered, evidence))
     conflicts: list[tuple[str, list[str]]] = []
     for found, unclear in (_handle_links(ordered, evidence), _quote_links(ordered, evidence)):
@@ -754,9 +790,9 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
         for document_id, items in evidence.items()
         for item in items
     }
-    for capture, page, headline in captures:
-        shown = _receipt(capture, headline)
-        signals.add((capture.document_id, "captured_page", shown, page.outlet, page.document_id))
+    for item in joined_captures:
+        shown = _receipt(item.capture, item.headline)
+        signals.add((item.capture.document_id, "captured_page", shown, item.page.outlet, item.page.document_id))
     for earlier, later in combinations(ordered, 2):
         same_page = sorted(earlier.page_urls.keys() & later.page_urls.keys())
         if same_page:
@@ -791,9 +827,9 @@ def build_origin_graph(documents: Iterable[CoverageDocument], receipts: list[Ove
         _streams([item.document_id for item in ordered], links, edges, reach), by_id, evidence, receipts
     )
     for link in publisher_links:
-        address = by_id[link.right].final_url or next(iter(by_id[link.right].page_urls.values()), link.detail)
         label = link.detail.removeprefix("the publisher ")
-        signals.add((link.right, "same_publisher", _receipt(by_id[link.right], address), label, link.left))
+        address = _receipt(by_id[link.right], by_id[link.right].final_url or "")
+        signals.add((link.right, "same_publisher", address, label, link.left))
 
     clusters: list[CoverageCluster] = []
     stream_of: dict[str, str] = {}
