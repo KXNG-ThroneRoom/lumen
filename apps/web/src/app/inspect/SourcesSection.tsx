@@ -8,6 +8,7 @@ import type { AnalyzeOptions, CoverageCluster, CoverageReport, DocumentBriefing 
 import styles from './inspect.module.css';
 
 const MAX_LINKS = 10;
+const NOTES_LEFT_OPEN = 2;
 
 function CompareForm({
   documentId,
@@ -189,6 +190,9 @@ export function SourcesSection({
               'independent sources',
             )}, counting this one.`}
       </p>
+      {alone ? null : (
+        <p className={styles.muted}>The count can be too high or too low, because links between outlets are not always visible.</p>
+      )}
 
       {alone ? (
         <p>
@@ -200,44 +204,51 @@ export function SourcesSection({
       ) : null}
 
       {coverage && !alone ? (
-        <ol className={styles.claimList}>
-          {coverage.clusters.map((cluster, index) => (
-            <li key={cluster.cluster_id} className={styles.claim}>
-              <h3 className={styles.panelTitle}>
-                Source {index + 1}: {originName(cluster)}
-              </h3>
-              <ul className={styles.plainList}>
-                {cluster.member_document_ids.map((id) => (
-                  <li key={id}>
-                    <SourceLink document={id === documentId ? briefing.document : related[id]} documentId={id} />
-                    {id === documentId ? ' (this article)' : ''}
-                  </li>
-                ))}
-              </ul>
-              {cluster.wire_services.length > 0 ? (
-                <p className={styles.claimMeta}>Wire services credited: {cluster.wire_services.join(', ')}</p>
-              ) : null}
-              {cluster.dependency_reasons.map((reason) => (
-                <p key={reason} className={styles.claimMeta}>
-                  {named(reason)}
-                </p>
+        <details className={styles.textDetails}>
+          <summary className={styles.summaryButton}>See who reported what</summary>
+          <div className={styles.panelBody}>
+            <ol className={styles.claimList}>
+              {coverage.clusters.map((cluster, index) => (
+                <li key={cluster.cluster_id} className={styles.claim}>
+                  <h3 className={styles.panelTitle}>
+                    Source {index + 1}: {originName(cluster)}
+                  </h3>
+                  <ul className={styles.plainList}>
+                    {cluster.member_document_ids.map((id) => (
+                      <li key={id}>
+                        <SourceLink document={id === documentId ? briefing.document : related[id]} documentId={id} />
+                        {id === documentId ? ' (this article)' : ''}
+                      </li>
+                    ))}
+                  </ul>
+                  {cluster.wire_services.length > 0 ? (
+                    <p className={styles.claimMeta}>Wire services credited: {cluster.wire_services.join(', ')}</p>
+                  ) : null}
+                  {cluster.dependency_reasons.map((reason) => (
+                    <p key={reason} className={styles.claimMeta}>
+                      {named(reason)}
+                    </p>
+                  ))}
+                </li>
               ))}
-            </li>
-          ))}
-        </ol>
+            </ol>
+          </div>
+        </details>
       ) : null}
 
       {summary.warnings.length > 0 ? (
-        <div className={`${styles.callout} ${styles.toneMiddle}`} role="note">
-          <p className={styles.calloutTitle}>
-            <span className={styles.badgeLabel}>Heads up</span> What the search and comparison could not do
-          </p>
-          <ul className={styles.plainList}>
-            {summary.warnings.map((warning) => (
-              <li key={warning}>{named(warning)}</li>
-            ))}
-          </ul>
-        </div>
+        <details className={`${styles.textDetails} ${styles.toneMiddle}`} open={summary.warnings.length <= NOTES_LEFT_OPEN}>
+          <summary className={styles.summaryButton}>
+            {`Gaps: ${countOf(summary.warnings.length, 'note', 'notes')} on the search and this count`}
+          </summary>
+          <div className={styles.panelBody}>
+            <ul className={styles.plainList}>
+              {summary.warnings.map((warning) => (
+                <li key={warning}>{named(warning)}</li>
+              ))}
+            </ul>
+          </div>
+        </details>
       ) : null}
 
       {search ? (
