@@ -580,47 +580,42 @@ def _subject(reading: Reading) -> str | None:
     return next((term.key for term in reversed(reading.terms) if said < term.index < verb), None)
 
 
-def _keeps_the_subject(claim: Reading, part: Reading, passage: Reading) -> bool:
-    subject = _subject(part) or _subject(claim)
-    if subject is None:
-        return False
-    if subject in ANYONE:
-        return True
-    first = min((term.index for term in passage.terms if term.key in part.keys and term.key != subject), default=-1)
-    before = [term for term in passage.terms if term.index < first and not term.action and not _is_adverb(passage, term)]
-    if not before or before[-1].key != subject:
-        return False
-    lead = {piece.lower for piece in passage.pieces[max(0, before[-1].index - 2) : before[-1].index]}
-    return not lead & LEADING_ELSEWHERE
-
-
-def _content(reading: Reading, start: int = 0) -> list[tuple[str, int]]:
-    skipped = FUNCTION_WORDS | VERB_HELPERS
+def _content(reading: Reading, linking: bool, start: int = 0) -> list[tuple[str, int]]:
+    skipped = FUNCTION_WORDS | VERB_HELPERS | (LINKING if linking else frozenset())
     return [
         (stem(piece.raw), at)
         for at, piece in enumerate(reading.pieces)
-        if at >= start and piece.raw[0].isalpha() and piece.lower not in skipped
+        if at >= start and piece.raw[0].isalnum() and piece.lower not in skipped and not piece.lower.endswith("ly")
     ]
 
 
-def _states_every_word(part: Reading, passage: Reading) -> bool:
-    said = next((at for at, piece in enumerate(part.pieces) if piece.lower in ASSERTIONS), -1)
-    given = _content(passage)
-    linking = {word for word, at in _content(part, said + 1) if part.pieces[at].lower in LINKING}
-    wanted = [word for word, _ in _content(part, said + 1) if word not in linking | ANYONE]
-    places, after = [], -1
-    for word in wanted:
-        after = next((at for found, at in given if found == word and at > after), len(passage.pieces))
-        places.append(after)
-    if not places or places[-1] >= len(passage.pieces):
+def _acts_directly(subject: str, before: tuple[str, int] | None, start: int, passage: Reading) -> bool:
+    if before is None or before[0] != subject:
         return False
-    if linking <= {word for word, _ in given}:
-        return True
-    subject = _subject(part)
-    first = next((at for word, at in zip(wanted, places, strict=True) if word != subject), -1)
-    light = {at for at, piece in enumerate(passage.pieces) if piece.lower in LINKING}
-    verb = max((at for at in _verbs(passage) | light if at < first), default=-1)
-    return verb >= 0 and passage.pieces[verb].lower in LINKING | {"had", "has", "have"}
+    at = before[1]
+    lead = {piece.lower for piece in passage.pieces[max(0, at - 2) : at]}
+    joined = any(piece.lower in JOINTS for piece in passage.pieces[at + 1 : start])
+    return not joined and not lead & LEADING_ELSEWHERE and "," not in passage.text[passage.pieces[at].end : passage.pieces[start].start]
+
+
+def _states_in_one_run(claim: Reading, part: Reading, passage: Reading) -> bool:
+    said = next((at for at, piece in enumerate(part.pieces) if piece.lower in ASSERTIONS), -1)
+    linking = any(piece.lower in LINKING for piece in part.pieces[said + 1 :])
+    subject = _subject(part) or _subject(claim)
+    run = [word for word, _ in _content(part, linking, said + 1)]
+    run = run[1:] if run and run[0] == subject else run
+    given = _content(passage, linking)
+    light = LINKING | {"had", "has", "have"}
+    for at in range(len(given) - len(run) + 1 if run and subject else 0):
+        if [word for word, _ in given[at : at + len(run)]] != run:
+            continue
+        start = given[at][1]
+        verb = next((index for index in range(start - 1, -1, -1) if index in _verbs(passage) or passage.pieces[index].lower in light), None)
+        if linking and (verb is None or passage.pieces[verb].lower not in light):
+            continue
+        if subject in ANYONE or _acts_directly(subject, given[at - 1] if at else None, start, passage):
+            return True
+    return False
 
 
 def _owners(reading: Reading) -> set[str]:
@@ -653,11 +648,11 @@ def states_part(claim_text: str, part_text: str, passage_text: str) -> bool:
         return False
     if not _facts(part) <= _facts(passage) | passage.keys:
         return False
-    if not _states_every_word(part, passage):
+    if not _states_in_one_run(claim, part, passage):
         return False
     if any(item.axis == other.axis and item.sign != other.sign for item in part.axes for other in passage.axes):
         return False
-    if _undergone(part, passage.keys) != _undergone(passage, part.keys) or not _keeps_the_subject(claim, part, passage):
+    if _undergone(part, passage.keys) != _undergone(passage, part.keys):
         return False
     if {piece.lower for piece in passage.pieces} & UNDERCUT - {piece.lower for piece in claim.pieces}:
         return False
