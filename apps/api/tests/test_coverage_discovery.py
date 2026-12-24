@@ -8,6 +8,7 @@ import pytest
 
 from app.coverage import analyze_coverage
 from app.coverage.analyze import ENOUGH_RELATED
+from app.coverage.similarity import join_digit_groups
 from app.coverage.discovery import MAX_CLAIM_QUERIES, SEARCH_URL_ENV_VAR, discover_urls, plan_searches, read_together
 from app.fetch import FetchError, clear_robots_cache
 from app.storage import Store
@@ -395,6 +396,7 @@ def test_search_words_keep_numbers_whole():
         ("c1", "Nearly 275,000 Indians are facing removal from Canada."),
         ("c2", "The 1,370-page legislation was signed by the president."),
     ]
+    assert join_digit_groups("in 2024,500 people and 2,75,000 more") == "in 2024,500 people and 275000 more"
     queries = [item.query for item in plan_searches("Removals rise", claims).claims]
 
     assert "275000 indians" in queries[0] and "1370 page legislation" in queries[1]

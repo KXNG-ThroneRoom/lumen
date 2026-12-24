@@ -179,22 +179,30 @@ def forecasts(claim_text: str, quote: str) -> bool:
 
 _SAID = (
     r"(?:said|says|told|stated|claimed|argued|argues|warned|warns|announced|announces|insisted|insists|denied|denies|"
-    r"acknowledged|confirmed|confirms|added|vowed|pledged|promised|predicted|predicts|declared|wrote)"
+    r"vowed|pledged|promised|predicted|predicts|declared)"
 )
 _SPEECH_VERB = re.compile(rf"\b{_SAID}\b(?!\s+by\b)", re.I)
 _SPEECH_TAG = re.compile(
     rf",\s*(?P<subject>[^,]{{1,80}}?)\s+(?:(?:has|have)\s+)?{_SAID}(?:\s+(?:today|yesterday|on\s+\w+day))?\s*\.?$", re.I
 )
 _NOT_THE_MAIN_CLAUSE = re.compile(r"\b(?:that|who|whom|which|if|unless|whether|because|will|would|could|shall|won[’']t)\b", re.I)
+_RELATIVE_FORECAST = re.compile(
+    r"\b(?:that|which|who)\s+(?:will|would|shall|won[’']t|could|may|might|plans\s+to|"
+    r"(?:is|are)\s+(?:going|expected|set|scheduled|due|planning)\s+to)\b",
+    re.I,
+)
+_AFTER_THE_SUBJECT = re.compile(r"(?:\s+(?:has|have|had|also|later|then|today|yesterday|on\s+\w+day))+\s*$", re.I)
 _NOT_A_VERB_AFTER = _NOT_REPORTING_BEFORE | {"to", "may", "might", "not"}
-_SPEECH_CONTEXT = re.compile(
-    r"\b(?:saying|announcing|warning|telling|stating|claiming|arguing|predicting|confirming|vowing|pledging|promising|"
-    r"insisting|declaring|vowed|pledged|promised|declared|wrote|writes)\b",
+_SPEECH_ACT = re.compile(
+    rf"\b(?:{_SAID}|saying|telling|stating|claiming|arguing|warning|announcing|insisting|denying|vowing|pledging|"
+    r"promising|predicting|declaring|statement|according to)\b",
     re.I,
 )
 
 
-def _shares_a_name(subject: str, speaker: str) -> bool:
+def _is_the_speaker(subject: str, speaker: str) -> bool:
+    if _NOT_THE_MAIN_CLAUSE.search(subject) or not identifies_speaker(_AFTER_THE_SUBJECT.sub("", subject)):
+        return False
     return bool(
         {word.casefold() for word in content_words(subject)} & {word.casefold() for word in content_words(speaker)}
     )
@@ -206,19 +214,17 @@ def _main_clause_reports(claim_text: str, speaker: str) -> bool:
         words = subject.split()
         if not words or words[-1].casefold() in _NOT_A_VERB_AFTER or words[-1].endswith(("'s", "’s")):
             continue
-        if not _NOT_THE_MAIN_CLAUSE.search(subject) and _shares_a_name(subject, speaker):
+        if _is_the_speaker(subject, speaker):
             return True
     tag = _SPEECH_TAG.search(claim_text)
-    if tag is None:
-        return False
-    subject = tag.group("subject")
-    return not _NOT_THE_MAIN_CLAUSE.search(subject) and _shares_a_name(subject, speaker)
+    return tag is not None and _is_the_speaker(tag.group("subject"), speaker)
 
 
 def reports_a_named_speaker(claim_text: str, speaker: str, passage: str) -> bool:
     return (
         identifies_speaker(speaker)
-        and bool(_CLAIM_REPORTING.search(passage) or _SPEECH_CONTEXT.search(passage))
+        and not _RELATIVE_FORECAST.search(claim_text)
+        and bool(_SPEECH_ACT.search(passage))
         and _main_clause_reports(claim_text, speaker)
     )
 
@@ -409,6 +415,11 @@ def _decide(
         note = f'The claim begins with "{pronoun.group(1)}", and the claim text does not say who or what that refers to.'
 
     missing_denominator = lacks_denominator(quote, paragraph, kind)
+    anonymous = has_anonymous_attribution(
+        sentence,
+        identified_speaker=asserted_by if is_attributed(asserted_by) and warning is None else None,
+        paragraph=paragraph,
+    )
 
     return _Accepted(
         start=start,
@@ -426,15 +437,12 @@ def _decide(
             about_future=about_future,
             reports_a_speaker=is_attributed(asserted_by)
             and warning is None
+            and not anonymous
             and reports_a_named_speaker(claim_text, asserted_by, paragraph),
             reported_speech=reads_as_reported_speech(sentence),
             missing_denominator=missing_denominator,
         ),
-        anonymous_attribution=has_anonymous_attribution(
-            sentence,
-            identified_speaker=asserted_by if is_attributed(asserted_by) and warning is None else None,
-            paragraph=paragraph,
-        ),
+        anonymous_attribution=anonymous,
         missing_denominator=missing_denominator,
         normalized=quote != prop.quote,
     )

@@ -1054,7 +1054,6 @@ def test_every_rejection_reason_has_plain_wording_on_the_page():
 
 MINORITY = "The AfD does not have an absolute majority in the state parliament and will need the support of other parties."
 BOTH_SIDES = 'On Wednesday, President Donald Trump said "both sides will avoid further escalation" on tariffs.'
-MOTION = "AfD lawmakers lost no time in announcing that they would file a motion to cancel the contract this week."
 
 
 @pytest.mark.parametrize(
@@ -1094,7 +1093,6 @@ def test_the_forecast_half_of_a_sentence_stays_a_forecast(text, claim):
     [
         (BOTH_SIDES, '"both sides will avoid further escalation" on tariffs',
          "Trump said both sides will avoid further escalation on tariffs.", "President Donald Trump"),
-        (MOTION, MOTION, "AfD lawmakers announced that they would file a motion to cancel the contract.", "AfD lawmakers"),
         (
             "The Alliance (BSW), who on Monday said they would vote in favor of the cancellation, is a likely helper.",
             "who on Monday said they would vote in favor of the cancellation",
@@ -1113,8 +1111,8 @@ def test_the_forecast_half_of_a_sentence_stays_a_forecast(text, claim):
             "Bessent and Greer said they will intensify their efforts.",
             "Scott Bessent and Jamieson Greer",
         ),
-        ("The bridge will reopen, the minister said.", "The bridge will reopen, the minister said.",
-         "The bridge will reopen, the minister said.", "the minister"),
+        ("The bridge will reopen, Lena Hartigan said.", "The bridge will reopen, Lena Hartigan said.",
+         "The bridge will reopen, Lena Hartigan said.", "Lena Hartigan"),
     ],
 )
 def test_a_report_of_a_named_speakers_forecast_is_checkable_as_what_was_said(text, quote, claim, speaker):
@@ -1134,6 +1132,23 @@ def test_a_report_of_a_named_speakers_forecast_is_checkable_as_what_was_said(tex
         ("Hale said the mine will close.", "Hale is expected to say the mine will close.", "Hale"),
         ("Hale said the mine will close.", "Hale will have said the mine will close.", "Hale"),
         ("Hale said the mine will close.", "The mine will close before Hale's announced review ends.", "Hale"),
+        ("Ukrainian officials said the dam will hold through the winter.",
+         "Ukrainian officials said the dam will hold through the winter.", "Ukrainian officials"),
+        ("Ukrainian Officials said the dam will hold.", "Ukrainian Officials said the dam will hold.", "Ukrainian Officials"),
+        ("Trump aides said tariffs will rise.", "Trump aides said tariffs will rise.", "Trump aides"),
+        ("Trump aides said tariffs will rise.", "Trump aides said tariffs will rise.", "Trump"),
+        ("AfD lawmakers announced that they would file a motion.",
+         "AfD lawmakers announced that they would file a motion.", "AfD lawmakers"),
+        ("The Kremlin said talks will resume.", "The Kremlin said talks will resume.", "the Kremlin"),
+        ("The minister said the bridge will reopen.", "The minister said the bridge will reopen.", "the minister"),
+        ("A Kremlin spokesperson said talks will resume.",
+         "A Kremlin spokesperson said talks will resume.", "a Kremlin spokesperson"),
+        ("Trump wrote the bill that will raise taxes on imports.",
+         "Trump wrote the bill that will raise taxes on imports.", "Trump"),
+        ("Trump added a tariff, saying it will raise prices.", "Trump added a tariff that will raise prices.", "Trump"),
+        ("Trump confirmed prices will rise.", "Trump confirmed prices will rise.", "Trump"),
+        ("Trump announced a tariff that will raise prices.", "Trump announced a tariff that will raise prices.", "Trump"),
+        ("Trump wrote that taxes will rise.", "Trump said taxes will rise.", "Trump"),
     ],
 )
 def test_a_real_forecast_stays_uncheckable(text, claim, speaker):

@@ -32,6 +32,7 @@ HEADLINE_LINE_SIZE = 0.75
 SIZE_BREAK = 1.5
 JOIN_GAP = 1.0
 
+_ICON_MARKS = frozenset("=<>|©®{}\\^~_")
 _SPLIT_RANGE = re.compile(r"(?<=\d[-–])\s(?=\d)")
 _NUMBER = re.compile(r"\d[\d.,]*")
 _CLOCK = re.compile(r"\d{1,2}[:.]\d{2}")
@@ -339,7 +340,7 @@ def _word_count(paragraph: list[Row]) -> int:
 
 def _headline_words(paragraph: list[Row]) -> int:
     return sum(
-        any(ch.isdigit() for ch in word.text) or sum(ch.isalpha() for ch in word.text) >= 2
+        any(ch.isalnum() for ch in word.text) and word.confidence >= MIN_LINE_CONFIDENCE and not _ICON_MARKS & set(word.text)
         for row in paragraph
         for word in row.words
     )

@@ -25,6 +25,9 @@ _GROUPS = (
     r"politicians?|people|rumou?rs|reports(?!\s+(?:by|in|from)\b))"
 )
 _LOOSE_GROUPS = r"(?:some|many|others)"
+_PARENTHESES = re.compile(r"\([^)]*\)")
+_SPEAKER_WORD = re.compile(r"\w+(?:[’'.\-]\w+)*")
+_STAND_INS = frozenset("beijing brussels house kremlin moscow pentagon street tehran washington whitehall".split())
 _CALENDAR = (
     r"(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|April|May|June|July|August|September|"
     r"October|November|December"
@@ -135,13 +138,14 @@ def _names_someone(speaker: str) -> bool:
 
 
 def identifies_speaker(speaker: str) -> bool:
-    who = _speaker_only(speaker)
-    if _ANONYMITY.search(who):
+    who = _PARENTHESES.sub(" ", _speaker_only(speaker)).strip()
+    words = _SPEAKER_WORD.findall(who)
+    if not words or _is_unnamed_group(who):
         return False
-    if not _is_unnamed_group(who):
-        return _names_someone(who)
-    return any(
-        name.casefold() not in FUNCTION_WORDS and not _is_generic(name) for name in _PROPER_NAME.findall(who)
+    last = words[-1]
+    folded = last.casefold()
+    return any(ch.isupper() for ch in last) and folded not in (
+        FUNCTION_WORDS | GENERIC_OPENERS | SPEAKER_PLACEHOLDERS | _STAND_INS
     )
 
 

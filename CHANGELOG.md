@@ -4,9 +4,9 @@ All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are
 
 ## 2026-12-24 — Fixes found on real articles
 
-- **Linked words are no longer cut out of article text.** Some sites wrap a link in markup that the extractor treated as page clutter, so "his tariffs have resulted in higher fertilizer" was read as "his tariffs have fertilizer". Links that are part of a sentence are now kept. On 50 saved pages, one page changed and only by the missing words.
+- **Linked words are no longer cut out of sentences on some sites.** A span marked with the class `link` was treated as page clutter, so "his tariffs have resulted in higher fertilizer" was read as "his tariffs have fertilizer". The words are now kept when the link sits inside a sentence and nothing about it says it is hidden.
 - **A fact is no longer marked as a forecast because its sentence goes on to one,** as in "The party does not have a majority and will need support".
-- **A report of a named speaker's forecast can be checked as what was said.** "Trump said both sides will avoid further escalation" is still labeled a prediction, but whether it was said is checkable. Forecasts the article states itself, or gets from an unnamed source, stay not checkable.
+- **Some reported forecasts can be checked as what was said,** such as "Trump said both sides will avoid further escalation". It is still labeled a prediction. This needs a speaker with a name and a word for speaking such as "said", "announced" or "warned". Forecasts from groups ("officials", "lawmakers", "aides"), from stand-ins ("the Kremlin") or from a title alone ("the minister") stay not checkable.
 - **Numbers stay whole in search words.** "275,000" was searched as "275" and "000".
 - **A site's toolbar is no longer read as a screenshot's headline.**
 

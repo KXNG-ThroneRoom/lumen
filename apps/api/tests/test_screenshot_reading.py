@@ -406,3 +406,10 @@ def test_a_site_toolbar_is_not_taken_for_the_headline():
     layout = read_layout(parse_words(table), 900, 1600)
     assert layout is not None
     assert layout.headline == "Nearly 11,000 Indians face removal proceedings in Canada this year"
+
+
+@pytest.mark.parametrize("headline", ["A New Dawn", "I Am Legend", "U.S. v. Google", "Oil up 5%"])
+def test_a_three_word_headline_with_a_one_letter_word_is_still_a_headline(headline):
+    table = "\n".join([line(headline, 1, 1, 200, 60), line("The harbor authority closed the Salt Point ferry terminal.", 2, 1, 400)])
+    layout = read_layout(parse_words(table), WIDTH, HEIGHT)
+    assert layout is not None and layout.headline == headline
