@@ -1066,3 +1066,43 @@ def test_new_code_carries_no_comments_or_docstrings():
         assert not [item for item in tokenize.generate_tokens(io.StringIO(source).readline) if item.type == tokenize.COMMENT]
         nodes = [node for node in ast.walk(ast.parse(source)) if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef))]
         assert not any(ast.get_docstring(node) for node in nodes)
+
+
+@pytest.mark.parametrize(
+    ("headline", "body"),
+    [
+        ("Prices rose 5%", "Prices rose 5%. Buyers left."),
+        ("Prices rose 5%", "Prices rose 5%.\n\nBuyers left."),
+        ("Prices rose 5%", "Buyers left. Prices rose 5%."),
+        ("Bill Passes 52-48", "The bill passed 52 to 48."),
+        ("Bill Passes 52 to 48", "The bill passed 52\u201348."),
+        ("Bill Passes 52-48", "The bill passed by 52 votes to 48."),
+        ("Bill Passes 52-48", "The bill passed, 52 for and 48 against."),
+        ("Party A Leads 52-48", "Party A leads 52% to 48%."),
+        ("Rovers Win 3-2", "Rovers won three goals to two."),
+        ("Prices Up 5-10%", "Prices rose between 5% and 10%."),
+        ("Detour Adds 5 to 10 Miles", "The detour adds 5-10 miles."),
+        ("Fix Costs $5-10 Million", "The fix costs $5 million to $10 million."),
+        ("Fix Costs $5-$10 Million", "The fix costs between $5 million and $10 million."),
+        ("Fix Costs $5-10M", "The fix costs $5 million to $10 million."),
+    ],
+)
+def test_repeated_headlines_scores_and_ranges_are_not_number_gaps(headline, body):
+    assert gaps(headline, body, "number_mismatch") == []
+
+
+@pytest.mark.parametrize(
+    ("headline", "body", "spans"),
+    [
+        ("Prices rose 5%", "Prices rose 5%\n\nBuyers left.", ["5%"]),
+        ("Prices rose 5%", "Prices rose $5. Buyers left.", ["5%"]),
+        ("Bill Passes 52-48", "The bill passed 51 to 49.", ["52-48"]),
+        ("Bill Passes 52-48", "The bill passed 48 to 52.", ["52-48"]),
+        ("Bill Passes 52 to 48", "The bill passed 51-49.", ["52", "48"]),
+        ("Bill Passes 52-48", "Outside, 52 people met. The room holds 48.", ["52-48"]),
+        ("Rovers Win 3-2", "Rovers got 3 goals and 2 cards.", ["3-2"]),
+        ("Fix Costs $5-10 Million", "The fix costs $6 million to $10 million.", ["$5"]),
+    ],
+)
+def test_real_differences_in_scores_and_ranges_are_still_reported(headline, body, spans):
+    assert [item.headline_span for item in gaps(headline, body, "number_mismatch")] == spans

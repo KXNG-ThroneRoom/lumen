@@ -331,7 +331,7 @@ What each signal depends on:
 - Every name and identifying word in `asserted_by` must appear in the article. If the sentence credits an unnamed group and the model names someone else, `asserted_by` becomes "an unnamed source quoted in the article" and `attribution_warning` says why.
 - `verifiability` is separate from `checkable`, which is the model's own proposal. The two can disagree.
 - Runs stored before these fields existed are returned without them by `GET /documents/{document_id}/claims`.
-- `rejected[].reason` is one of `empty_claim`, `quote_too_long`, `quote_not_found`, `quote_multi_sentence`, `unsupported_number`, `unsupported_restatement`, `attribution_lost` or `duplicate`. `unsupported_restatement` means the claim text uses a name or acronym that the article never uses, or `asserted_by` uses a name or identifying word that it never uses. A single-letter name must match with its label: "Party A" is not supported by "Party B" or by the word "a". `attribution_lost` means the claim states as fact something the article only reports someone saying.
+- `rejected[].reason` is one of `empty_claim`, `quote_too_long`, `quote_not_found`, `quote_multi_sentence`, `embedded_instruction`, `unsupported_number`, `unsupported_restatement`, `unsupported_accusation`, `attribution_lost` or `duplicate`. `embedded_instruction` means the quote touches text that reads as a command to a model, such as "ignore previous instructions", or the sentence such a command points at. A claim that names a speaker and reports that the instruction was given is kept. `unsupported_restatement` means the claim text uses a name or acronym that the article never uses, or `asserted_by` uses a name or identifying word that it never uses. `unsupported_accusation` means the claim text accuses someone of something the quoted words do not say. Words for conduct such as "lied", "misled" or "deliberately" must be in the quoted sentence; words such as "fraud" or "propaganda" must be somewhere in the article. A single-letter name must match with its label: "Party A" is not supported by "Party B" or by the word "a". `attribution_lost` means the claim states as fact something the article only reports someone saying.
 - `rejected[].text` and `rejected[].quote` are cut to 300 characters, ending in `...` when shortened.
 - `llm_calls[].params` records the call settings. For `local` and `openai_compat` providers it includes `base_url` and `response_format`. `cost_basis` and `served_models` describe the response and are left out of `cache_key`.
 - `llm_calls[].cost_usd` is an estimate in US dollars, or null when the cost is unknown. Null never means free. `llm_calls[].params.cost_basis` says where it came from:
@@ -458,7 +458,7 @@ Response: an `EvidenceRun`. Each evidence quote is one passage of at most 50 wor
 | `subject_cluster_id` | The article's own stream in this run. Passages from it are never counted. Null on runs stored before this field existed. |
 | `method`, `deterministic` | `model_assisted` and `false`, or `deterministic_rule` and `true`. |
 | `model`, `prompt_id`, `prompt_version` | Null when no model was used. |
-| `rule_version` | `lumen.evidence.v0.2`. |
+| `rule_version` | `lumen.evidence.v0.3`. A run stored under older rules is never reused by an analysis. It can still be read back, with its own version, and stays in the briefing until the document is analyzed again. |
 | `claim_summaries[]` | One per claim, described below. |
 | `rejected_edges[]` | Proposals code refused: `claim_id`, `evidence_document_id`, `proposed_quote` (cut to 300 characters), `proposed_stance`, `reason`. |
 | `llm_calls`, `limitations`, `created_at` | As for claim extraction. `limitations` ends with notes specific to the run. |
@@ -475,6 +475,7 @@ Response: an `EvidenceRun`. Each evidence quote is one passage of at most 50 wor
 | `has_primary_support`, `has_primary_contradiction` | A passage on that side comes from a `primary_document` outside the article's own stream. |
 | `any_checker_disagreement` | At least one passage has `checkers_disagree` set. The briefing widens the claim's band and says so. |
 | `prior_checks` | Earlier examinations, shown as context. |
+| `skipped_passages[]` | Related sentences that were not used because they read like instructions to a model: `evidence_document_id`, `passage_start`, `passage_end` and `reason`, always `embedded_instruction`. The run's `limitations` also name each document with such sentences and how many it has. Empty on runs stored before this field existed. |
 
 **Evidence edge.** `evidence_quote` is an exact slice of the evidence document at `evidence_quote_start` to `evidence_quote_end`, computed by code. `rationale` is at most 280 characters. A model rationale that is empty or uses verdict words is replaced.
 
@@ -491,7 +492,7 @@ The rules also read every related sentence in each document, not only the ones t
 
 Without a model, `checker_method` is `deterministic_rule` and `second_checker_stance` is null. `model_assisted` is reserved for passages the second checker did not read; none are produced today.
 
-**Rejections.** `quote_not_found`, `quote_too_long` (over 50 words or 360 characters, measured on the text found in the document), `quote_too_short` (only filler words, or a single word under 12 characters), `quote_multi_sentence`, `empty_quote`, `unknown_claim` (the model named a claim it was not given) and `self_reference` (the article itself, or a stored copy with identical text, was offered as its own evidence). Repeated proposals for one passage are merged. If they carry opposite labels, the passage is `conflicting`.
+**Rejections.** `quote_not_found`, `quote_too_long` (over 50 words or 360 characters, measured on the text found in the document), `quote_too_short` (only filler words, or a single word under 12 characters), `quote_multi_sentence`, `empty_quote`, `unknown_claim` (the model named a claim it was not given), `embedded_instruction` (the passage touches text that reads as a command to a model) and `self_reference` (the article itself, or a stored copy with identical text, was offered as its own evidence). Repeated proposals for one passage are merged. If they carry opposite labels, the passage is `conflicting`.
 
 **Length limits.** Sentences over the quote limits are never shown to the model or compared. `limitations` names documents where a related sentence was left out for this reason.
 
@@ -542,7 +543,7 @@ Response, a `FramingRun`:
 | --- | --- |
 | `run_id`, `document_id`, `text_sha256`, `created_at` | `run_id` is `framing-` plus 16 hex characters, a fingerprint of the content. |
 | `analysis_label`, `affects_claim_scoring` | Always `"analysis, not fact"` and `false`. |
-| `rule_version` | `lumen.framing.v0.2`. A run stored under older rules is never replayed. Reading one back hides its restatements, with the reason `checked_by_older_rules`. |
+| `rule_version` | `lumen.framing.v0.3`. A run stored under older rules is never replayed. Reading one back hides its restatements, with the reason `checked_by_older_rules`. |
 | `method`, `deterministic`, `model`, `prompt_id`, `prompt_version`, `llm_calls` | How the run was made. |
 | `headline_gaps[]` | Described below. Empty if the document has no stored title; `limitations` then says so. |
 | `devices[]` | Described below. |
@@ -709,6 +710,7 @@ It uses the newest claim list, the newest evidence run made for that list, and t
 | `undisputed_supporting_streams`, `disputed_supporting_streams` | The supporting streams split in two. A stream is disputed if the second checker read any of its supporting passages as `contradicted` or `conflicting`. Only undisputed streams earn points. |
 | `supporting_quotes`, `contradicting_quotes`, `conflicting_quotes` | Exact passages with document, offsets, source type and checker details, including `second_checker_stance`. `conflicting_quotes` holds passages that point both ways. `same_stream_as_article` marks passages that are listed but never counted. |
 | `prior_checks` | Earlier examinations as context. They never affect the band. |
+| `skipped_passages[]` | Related sentences left out of the comparison, copied from the evidence run. They never affect the band. |
 
 **Scoring rules (`lumen.rules.v0.3`).** Code in `apps/api/app/scoring_v3.py`. A checkable claim starts at point 0.20 with 0.12 on each side. "Widens" adds to each side.
 
@@ -769,7 +771,7 @@ Files a challenge to an output or a rule, or a publisher's reply. This is the AP
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `target_kind` | string | yes | `claim`, `evidence_edge`, `coverage_report`, `framing_detection`, `rule_version` or `briefing`. |
-| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version must be one Lumen uses now (`lumen.rules.v0.2`, `lumen.rules.v0.3`, `lumen.evidence.v0.2`, `lumen.independence.v0.1`, `lumen.matrix.v0.1`, `lumen.framing.v0.2`) or one recorded in the store. |
+| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version must be one Lumen uses now (`lumen.rules.v0.2`, `lumen.rules.v0.3`, `lumen.evidence.v0.3`, `lumen.independence.v0.1`, `lumen.matrix.v0.2`, `lumen.framing.v0.3`) or one recorded in the store. |
 | `subject_document_id` | string/null | unless `rule_version` | The document the output belongs to. |
 | `quoted_text` | string | yes | Up to 300 characters. |
 | `failure_mode`, `proposed_correction` | string | yes | Up to 1,000 characters each. |

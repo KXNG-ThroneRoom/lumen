@@ -96,7 +96,6 @@ export type InspectError = {
   nextStep?: string;
   command?: string;
 };
-
 // Claim extraction (apps/api/app/claims/types.py, apps/api/app/llm/types.py).
 
 export type ClaimKind = 'factual' | 'statistical' | 'quote' | 'causal' | 'prediction' | 'opinion';
@@ -194,12 +193,289 @@ export type StoredClaimsResponse = {
   limitations: string[];
 };
 
-/** The part of GET /documents/{id} this page uses. The response also carries the full text; it is never kept or shown. */
 export type DocumentEventsResponse = {
   audit_events: LedgerEvent[];
 };
 
 export type ClaimsError = InspectError & {
-  /** Offer a "Try again" button that starts extraction again. */
-  retry: 'extract' | 'check' | null;
+  retry: 'analyze' | 'check' | null;
 };
+
+export type IngestMode = 'url' | 'text' | 'screenshot';
+
+export type ContentKind = 'article_text' | 'social_post' | 'transcript' | 'excerpt';
+
+export type TextSubmission = {
+  text: string;
+  content_kind: ContentKind;
+  title?: string;
+  source_label?: string;
+  unverified_source_url?: string;
+};
+
+export type ScreenshotSubmission = {
+  image_base64: string;
+  declared_mime: string;
+  ocr_text?: string;
+  title?: string;
+  unverified_source_url?: string;
+};
+
+export type Submission =
+  | { mode: 'url'; url: string }
+  | { mode: 'text'; body: TextSubmission }
+  | { mode: 'screenshot'; body: ScreenshotSubmission };
+
+export type TextIngestResponse = {
+  already_stored: boolean;
+  document: StoredDocument;
+  provenance_notice: string;
+  ignored_details: string[];
+  audit_events: LedgerEvent[];
+  audit_verification: AuditVerification;
+  limitations: string[];
+};
+
+export type ScreenshotIngestResponse = TextIngestResponse & { provenance: ProvenanceReport };
+
+export type Subject = {
+  document: StoredDocument;
+  alreadyStored: boolean;
+  warnings: string[];
+  ignoredDetails: string[];
+  limitations: string[];
+  events: LedgerEvent[];
+  ledger: AuditVerification | null;
+};
+
+export type AnalyzeOptions = {
+  discover: boolean;
+  relatedUrls?: string[];
+  relatedDocumentIds?: string[];
+};
+
+export type ClaimStatus =
+  | 'unchecked'
+  | 'unknown'
+  | 'unresolved'
+  | 'contested'
+  | 'plausible'
+  | 'probable'
+  | 'strongly_corroborated'
+  | 'not_checkable';
+
+export type EvidenceStateChip = {
+  rule_id: string;
+  dimension: string;
+  state: 'present' | 'absent' | 'flagged' | 'disagreed' | 'not_applicable';
+  label: string;
+  effect: string;
+};
+
+export type EvidenceQuote = {
+  edge_id: string;
+  document_id: string;
+  quote: string;
+  source_proximity: string;
+  cluster_id: string | null;
+  same_stream_as_article: boolean | null;
+  checkers_disagree: boolean;
+  disagreement_note: string | null;
+};
+
+export type PriorCheck = {
+  match_id: string;
+  display_text: string;
+  source_url: string | null;
+  disclaimer: string;
+};
+
+export type ScoredClaim = {
+  claim_id: string;
+  text: string;
+  quote: string;
+  quote_start: number;
+  kind: string;
+  asserted_by: string;
+  attributed: boolean;
+  status: ClaimStatus;
+  confidence_band: { low: number; high: number; point: number; width: number };
+  evidence_state_vector: EvidenceStateChip[];
+  confidence_reasons: string[];
+  applied_caps: string[];
+  what_would_change_this: string[];
+  supporting_independent_streams: number;
+  contradicting_independent_streams: number;
+  conflicting_independent_streams: number;
+  prior_checks: PriorCheck[];
+  supporting_quotes: EvidenceQuote[];
+  contradicting_quotes: EvidenceQuote[];
+  conflicting_quotes: EvidenceQuote[];
+  skipped_passages?: Array<{ evidence_document_id: string; passage_start: number; passage_end: number; reason: string }>;
+};
+
+export type CoverageMatrixRow = {
+  claim_id: string;
+  signals: Array<{ claim_id: string; kind: 'omission' | 'divergence'; text: string }>;
+};
+
+export type DocumentBriefing = {
+  schema_version: string;
+  briefing_id: string;
+  notice: string;
+  limitations: string[];
+  document: StoredDocument;
+  provenance_receipt: {
+    input_method: 'url' | 'manual_text';
+    raw_sha256: string;
+    text_sha256: string | null;
+    fetched_at: string;
+    url: string | null;
+    url_was_fetched: boolean;
+    notice: string;
+  };
+  independence_summary: {
+    report_id: string | null;
+    total_articles: number;
+    independent_evidence_streams: number | null;
+    warnings: string[];
+  };
+  scored_claims: ScoredClaim[];
+  coverage_matrix: { rows: CoverageMatrixRow[] } | null;
+  unresolved_questions: string[];
+  model_assisted: boolean;
+  model_disclosures: string[];
+  rule_version: string;
+  audit_refs: string[];
+  ledger_verified: boolean;
+  created_at: string;
+};
+
+export type CoverageCluster = {
+  cluster_id: string;
+  root_document_id: string;
+  root_origin_label: string;
+  member_document_ids: string[];
+  dependency_reasons: string[];
+};
+
+export type CoverageReport = {
+  report_id: string;
+  analyzed_document_ids: string[];
+  total_articles: number;
+  independent_evidence_streams: number;
+  clusters: CoverageCluster[];
+  warnings: string[];
+  rule_version: string;
+  limitations: string[];
+  metadata: {
+    discovery: {
+      query: string;
+      services: Array<{ name: string; host: string; outcome: 'answered' | 'failed'; returned_urls: string[] }>;
+      selected_urls: string[];
+    } | null;
+  };
+};
+
+export type ProvenanceReport = {
+  container_format: string;
+  declared_mime: string | null;
+  mime_mismatch: boolean;
+  byte_size: number;
+  width: number | null;
+  height: number | null;
+  has_exif: boolean;
+  exif_software: string | null;
+  c2pa_present: boolean;
+  c2pa_note: string;
+  screen_geometry_match: boolean;
+  provenance_class: string;
+  missing_context: string[];
+  ocr_model_disagreement: boolean;
+  extracted_post: {
+    platform_guess: string | null;
+    handle_disclosure: string | null;
+    timestamp_text: string | null;
+  } | null;
+  signals: Array<{ signal_id: string; value: string; explanation: string; limitation: string }>;
+  limitations: string[];
+};
+
+export type ProvenanceLookup = { latest: ProvenanceReport | null; limitations: string[] };
+
+export type FramingDevice = {
+  detection_id: string;
+  technique_id: string;
+  family: string;
+  span_quote: string;
+  device_scope: 'article_device' | 'attributed_device';
+  speaker_note: string | null;
+  mechanism_explanation: string;
+  detection_method: 'deterministic_rule' | 'model_assisted';
+  neutral_restatement: { text: string; label: string; verified: boolean } | null;
+};
+
+export type HeadlineGap = {
+  gap_id: string;
+  gap_type: string;
+  headline_span: string;
+  body_span: string | null;
+  explanation: string;
+};
+
+export type FramingRun = {
+  run_id: string;
+  rule_version: string;
+  method: 'deterministic_rule' | 'model_assisted';
+  model: string | null;
+  headline_gaps: HeadlineGap[];
+  devices: FramingDevice[];
+  limitations: string[];
+};
+
+export type FramingLookup = { latest: FramingRun | null; limitations: string[] };
+
+export type ChallengeTargetKind =
+  | 'claim'
+  | 'evidence_edge'
+  | 'coverage_report'
+  | 'framing_detection'
+  | 'rule_version'
+  | 'briefing';
+
+export type ChallengeTarget = {
+  kind: ChallengeTargetKind;
+  id: string;
+  label: string;
+  quotedText: string;
+  ruleVersion: string;
+};
+
+export type ChallengeSubmission = {
+  subject_document_id: string;
+  target_kind: ChallengeTargetKind;
+  target_id: string;
+  quoted_text: string;
+  failure_mode: string;
+  evidence_submitted: string;
+  rule_version_referenced: string;
+  proposed_correction: string;
+  severity: 'low' | 'medium' | 'high' | 'blocking';
+  reproducible: boolean;
+  submitted_by_label: 'public_submitter' | 'publisher_right_of_reply' | 'auditor';
+};
+
+export type ChallengeView = {
+  challenge: ChallengeSubmission & { challenge_id: string; created_at: string };
+  effective_status: string;
+  resolutions: Array<{ resolution_id: string; status: string; reason: string; resolver_label: string; resolved_at: string }>;
+};
+
+export type ChallengeList = { challenges: ChallengeView[]; total: number; limitations: string[] };
+
+export type AnalysisState =
+  | { kind: 'idle' }
+  | { kind: 'no_text' }
+  | { kind: 'running'; options: AnalyzeOptions; baselineSeq: number; detached: boolean; partial: DocumentBriefing | null }
+  | { kind: 'done'; briefing: DocumentBriefing }
+  | { kind: 'error'; error: ClaimsError; partial: DocumentBriefing | null };

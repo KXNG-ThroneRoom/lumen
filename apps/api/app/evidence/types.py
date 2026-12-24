@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..llm.types import Effort, LLMCallRecord
 
-RULE_VERSION = "lumen.evidence.v0.2"
+RULE_VERSION = "lumen.evidence.v0.3"
 MAX_RATIONALE_CHARS = 280
 MAX_PROPOSED_QUOTE_CHARS = 300
 MAX_PRIOR_CHECK_CHARS = 300
@@ -25,6 +25,7 @@ RejectionReason = Literal[
     "self_reference",
     "empty_quote",
     "unknown_claim",
+    "embedded_instruction",
 ]
 
 EVIDENCE_LIMITATIONS: list[str] = [
@@ -119,6 +120,13 @@ class PriorFactCheckMatch(_Strict):
         return self
 
 
+class SkippedPassage(_Strict):
+    evidence_document_id: str
+    passage_start: int = Field(ge=0)
+    passage_end: int = Field(ge=1)
+    reason: Literal["embedded_instruction"]
+
+
 class ClaimEvidenceSummary(_Strict):
     claim_id: str
     overall_stance: EvidenceStance = EvidenceStance.INSUFFICIENT
@@ -131,6 +139,7 @@ class ClaimEvidenceSummary(_Strict):
     has_primary_contradiction: bool
     any_checker_disagreement: bool
     prior_checks: list[PriorFactCheckMatch]
+    skipped_passages: list[SkippedPassage] = Field(default_factory=list)
 
 
 class EvidenceRun(_Strict):

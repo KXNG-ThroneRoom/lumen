@@ -1101,3 +1101,14 @@ def test_evidence_code_carries_no_comments_or_docstrings():
         assert all(item.startswith("#!") for item in comments), path
         nodes = [node for node in ast.walk(ast.parse(source)) if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef))]
         assert not any(ast.get_docstring(node) for node in nodes)
+
+
+def test_evidence_beside_a_lettered_name_is_found(store):
+    subject = add(store, "The Orrin seat went to Party A.\n\nThe count ended at dawn.")
+    extract(store, subject, "The Orrin seat went to Party A.")
+    notice = add(store, "The Orrin seat went to Party A. Sweepers were clearing up.")
+
+    (summary,) = check_evidence(subject, [notice], store).claim_summaries
+
+    assert summary.overall_stance is EvidenceStance.SUPPORTED
+    assert [item.evidence_quote for item in summary.supporting_edges] == ["The Orrin seat went to Party A."]

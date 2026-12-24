@@ -4,7 +4,14 @@ import random
 
 import pytest
 
-from app.claims.matching import locate_quote, paragraph_spans, spans_multiple_sentences, tolerant_normalize
+from app.claims.matching import (
+    locate_quote,
+    paragraph_spans,
+    sentence_containing,
+    sentence_spans,
+    spans_multiple_sentences,
+    tolerant_normalize,
+)
 
 TEXT = (
     "The council approved the budget on Tuesday. It includes $4.2 million for road repairs.\n\n"
@@ -176,3 +183,21 @@ def test_single_sentence(quote):
 )
 def test_multiple_sentences(quote):
     assert spans_multiple_sentences(quote) is True
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("The Orrin seat went to Party A. Sweepers were clearing up.", ["The Orrin seat went to Party A.", "Sweepers were clearing up."]),
+        ("Seats went to Parties A and B. Rain fell.", ["Seats went to Parties A and B.", "Rain fell."]),
+        ("They chose plan B. Rain fell.", ["They chose plan B.", "Rain fell."]),
+        ("John F. Kennedy met Harry S. Truman.", ["John F. Kennedy met Harry S. Truman."]),
+        ("The bank J. P. Morgan opened.", ["The bank J. P. Morgan opened."]),
+        ("The firm A. Schulman closed.", ["The firm A. Schulman closed."]),
+        ("Party leader A. Ruiz spoke.", ["Party leader A. Ruiz spoke."]),
+    ],
+)
+def test_a_lettered_name_ends_a_sentence_and_an_initial_does_not(text, expected):
+    assert [text[start:end] for start, end in sentence_spans(text)] == expected
+    assert spans_multiple_sentences(text) is (len(expected) > 1)
+    assert sentence_containing(text, 0, 5) == expected[0]
