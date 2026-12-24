@@ -31,11 +31,15 @@ PERSONS = PEOPLE | frozenset(
     for word in "man woman boy girl child teenager youth relative worker student soldier officer civilian passenger resident "
     "tourist protester journalist patient prisoner migrant".split()
 )
+PLACED_BY = frozenset("in at on from near across within inside outside of with to by into".split())
 INCLUDED = frozenset("including include includes included among another additional further".split())
 BOUND_PHRASES = (("at", "least"), ("at", "most"), ("up", "to"), *((word, "than") for word in ("more", "less", "fewer", "greater", "higher", "lower")))
 BOUND_WORDS = frozenset("about around roughly approximately nearly almost some over above under below exceeding".split())
 SHUTS_OUT_OTHERS = frozenset("only sole solely alone lone single one just survived survive survives alive unhurt unharmed uninjured safe safely".split())
 LIMITS = frozenset("only just".split())
+DIES = frozenset("died dies perished".split())
+SEVERAL_IN_ONE = frozenset("people men women children family couple group crew team police".split())
+ONE_LEADS = frozenset("a an the his her their another".split())
 SINGULAR_LEADS = frozenset("a an his her".split())
 
 
@@ -103,11 +107,22 @@ def _harm_of(keys: frozenset[str]) -> Harm | None:
     return "killed" if killed else "injured"
 
 
+def _follows_a_preposition(reading: Reading, item: Quantity) -> bool:
+    at = item.index - 1
+    while at >= 0 and reading.pieces[at].lower in BOUND_WORDS:
+        at -= 1
+    if at >= 1 and (reading.pieces[at - 1].lower, reading.pieces[at].lower) in BOUND_PHRASES:
+        at -= 2
+    return at >= 0 and reading.pieces[at].lower in PLACED_BY
+
+
 def _harm(reading: Reading, item: Quantity) -> Harm | None:
     if item.unit != "count":
         return None
     if not item.elided and (named := _harm_of(frozenset({item.head or ""}))):
         return named
+    if item.head is not None and not item.nouns & (PERSONS | KILLED | INJURED) and _follows_a_preposition(reading, item):
+        return None
     acts = reading.governing_actions(item, reading.action_keys | KILLED | INJURED)
     if acts & (KILLED | INJURED):
         return _harm_of(acts)
@@ -265,8 +280,17 @@ def has_visible_opposition(first: Reading, second: Reading) -> bool:
 
 def _acts_in_common(claim: Reading, passage: Reading) -> set[str]:
     acts = {term.key for term in claim.terms if not term.named and term.key in claim.action_keys | VIOLENCE | INJURED}
-    acts |= VIOLENCE if acts & VIOLENCE else set()
+    acts |= (VIOLENCE if acts & VIOLENCE else set()) | (INJURED if acts & INJURED else set())
     return acts & {term.key for term in passage.terms if not term.named}
+
+
+def _one_person_dies(reading: Reading, at: int) -> bool:
+    if reading.pieces[at].lower not in DIES or at < 1:
+        return False
+    subject = reading.pieces[at - 1].lower
+    named = any(term.index == at - 1 and term.named for term in reading.terms)
+    led = at >= 2 and reading.pieces[at - 2].lower in ONE_LEADS
+    return (named or led) and not subject.endswith("s") and subject not in SEVERAL_IN_ONE
 
 
 def _speaks_of_one(reading: Reading, at: int) -> bool:
@@ -274,6 +298,8 @@ def _speaks_of_one(reading: Reading, at: int) -> bool:
     if "were" in before or "are" in before:
         return False
     if "was" in before or ("been" in before and {"had", "has"} & set(before)):
+        return True
+    if _one_person_dies(reading, at):
         return True
     following = reading.pieces[at + 1 : at + 2]
     named = {term.index for term in reading.terms if term.named}
@@ -335,6 +361,17 @@ ONE_OF_SEVERAL_NOTE = (
 )
 
 
+def _figures_at_issue(claim: Reading, found: list[_Compared]) -> int:
+    matched = {entry.wanted.index for entry in found}
+    harmed = {item.index for item in claim.quantities if _harm(claim, item)}
+    acted = {
+        item.index
+        for item in claim.quantities
+        if claim.governing_actions(item, claim.action_keys) and not _follows_a_preposition(claim, item)
+    }
+    return len(matched | (harmed or acted))
+
+
 def weigh(
     claim: Reading, passage: Reading, stance: EvidenceStance, rules: RuleReading, *, earlier: bool = False, other_count: bool = False
 ) -> Weighing:
@@ -353,7 +390,7 @@ def weigh(
         return Weighing(stance)
     if opposed or (rules.stance is EvidenceStance.CONTRADICTED and not rules.by_figure):
         return Weighing(stance)
-    if different and len(different) < len(claim.quantities):
+    if different and len(different) < _figures_at_issue(claim, found):
         note = " ".join(filter(None, [_part_note(claim, passage, different), _count_note(others)]))
         return Weighing(EvidenceStance.CONTRADICTED, "part", note, others)
     if different:

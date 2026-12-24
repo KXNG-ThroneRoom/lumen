@@ -182,7 +182,7 @@ export function ClaimCard({
   const againstCount = Math.max(0, claim.contradicting_independent_streams - possibleCount);
   const possiblyAgainst = possibleCount > 0 ? `, and ${possibleCount} possibly` : '';
   const elsewhereBelow =
-    partAgainstQuotes.length + otherCountQuotes.length > 0 ? ' Passages with a different figure are listed below.' : '';
+    partAgainstQuotes.length + otherCountQuotes.length > 0 ? ' Passages with another figure are listed below.' : '';
   const quoteCount = claim.supporting_quotes.length + claim.contradicting_quotes.length + claim.conflicting_quotes.length;
 
   const cautions = [
