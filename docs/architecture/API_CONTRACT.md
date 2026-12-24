@@ -497,8 +497,8 @@ Response: an `EvidenceRun`. Each evidence quote is one passage of at most 60 wor
 **Part of a claim.** `supported_part` is null, or the words of the claim that an `insufficient` passage does state. Fixed rules set it, never the model:
 
 - The claim is split at "and", "but", "because" or "while" where both sides have a verb. A claim that joins no two statements has no parts.
-- The passage must carry the part's key words and figures as one unbroken run, in the same order. Small function words and adverbs ending in "-ly" are ignored, and so are the words that name the speaker. A linking verb, such as "posed", may differ if the passage has one too, as in "was deemed a serious threat".
-- The subject of the statement must come directly before that run, with no comma, "and" or similar word between them. This is not checked if the claim only says "the man", "a person" or the like.
+- The passage must carry the part's key words and figures as one unbroken run, in the same order. Small function words are ignored, and so are the words that name the speaker. A linking verb, such as "posed", may differ if the passage has one too, as in "was deemed a serious threat".
+- The subject of the statement must come directly before that run, with no comma, "and" or similar word between them, in the same form and with nothing before it but "the" or an age: "rival company" and "another officer" do not match. "A company" does not match "the company". This is not checked if the claim only says "the man", "a person" or the like.
 - Names and dates of the part must be in the passage. A name or noun of the claim must not be only an owner in the passage, as in "Tidewell's rival". The object of a shared action must be the same, and the action must be done, or undergone, in both: "fined" does not match "was fined".
 - The claim, the part and the passage must have the same number of negations and denials and the same hedges, so "did not pose a threat" or "may have posed a threat" is not partial support. This also refuses some real matches.
 - It is null if the checkers disagree on the passage, or if the passage states every part.

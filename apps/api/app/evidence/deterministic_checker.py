@@ -29,11 +29,13 @@ MIN_ARGUMENT_OVERLAP = 0.6
 MIN_PART_KEYS = 2
 JOINTS = frozenset("and but because while".split())
 ANYONE = frozenset(stem(word) for word in "man woman person people suspect boy girl".split())
-LEADING_ELSEWHERE = frozenset("of by for from with against in at on to near about over under after before than like".split())
 LINKING = frozenset("pose poses posed show shows showed shown exhibit exhibits exhibited display displays displayed deemed considered".split())
 UNDERCUT = frozenset(
-    "almost nearly barely hardly scarcely falsely wrongly supposedly purportedly rumor rumors rumour rumours hoax myth".split()
+    "almost nearly barely hardly scarcely falsely wrongly supposedly purportedly rumor rumors rumour rumours hoax myth "
+    "another other others different former rival second previous earlier".split()
 )
+INTRODUCED_BY = ASSERTIONS | frozenset("the this that as when while and but because".split())
+NEW_THING = frozenset("a an some any each every no".split())
 BEING = frozenset("is are was were be been being got".split())
 VERB_HELPERS = frozenset("is are was were has have had will would can could".split())
 EXACT_FIGURE_TOLERANCE = 0.0005
@@ -585,35 +587,51 @@ def _content(reading: Reading, linking: bool, start: int = 0) -> list[tuple[str,
     return [
         (stem(piece.raw), at)
         for at, piece in enumerate(reading.pieces)
-        if at >= start and piece.raw[0].isalnum() and piece.lower not in skipped and not piece.lower.endswith("ly")
+        if at >= start and piece.raw[0].isalnum() and piece.lower not in skipped
     ]
 
 
-def _acts_directly(subject: str, before: tuple[str, int] | None, start: int, passage: Reading) -> bool:
-    if before is None or before[0] != subject:
+def _acts_directly(form: str, before: tuple[str, int] | None, start: int, passage: Reading) -> bool:
+    if before is None or passage.pieces[before[1]].lower != form:
         return False
     at = before[1]
-    lead = {piece.lower for piece in passage.pieces[max(0, at - 2) : at]}
+    lead = at - 1
+    while lead >= 0 and (passage.pieces[lead].raw[0].isdigit() or passage.pieces[lead].lower in {"year", "old"}):
+        lead -= 1
+    if lead >= 0 and passage.pieces[lead].lower not in INTRODUCED_BY:
+        return False
     joined = any(piece.lower in JOINTS for piece in passage.pieces[at + 1 : start])
-    return not joined and not lead & LEADING_ELSEWHERE and "," not in passage.text[passage.pieces[at].end : passage.pieces[start].start]
+    return not joined and "," not in passage.text[passage.pieces[at].end : passage.pieces[start].start]
+
+
+def _same_things(part: Reading, wanted: list[int], passage: Reading, given: list[int]) -> bool:
+    def introduced(reading: Reading, at: int) -> str:
+        return reading.pieces[at - 1].lower if at else ""
+
+    pairs = ((introduced(part, left), introduced(passage, right)) for left, right in zip(wanted, given, strict=True))
+    return all(left == right or right not in NEW_THING for left, right in pairs)
 
 
 def _states_in_one_run(claim: Reading, part: Reading, passage: Reading) -> bool:
     said = next((at for at, piece in enumerate(part.pieces) if piece.lower in ASSERTIONS), -1)
     linking = any(piece.lower in LINKING for piece in part.pieces[said + 1 :])
     subject = _subject(part) or _subject(claim)
-    run = [word for word, _ in _content(part, linking, said + 1)]
-    run = run[1:] if run and run[0] == subject else run
+    form = next((claim.pieces[term.index].lower for term in claim.terms if term.key == subject), "")
+    words = _content(part, linking, said + 1)
+    words = words[1:] if words and words[0][0] == subject else words
+    run = [word for word, _ in words]
     given = _content(passage, linking)
     light = LINKING | {"had", "has", "have"}
     for at in range(len(given) - len(run) + 1 if run and subject else 0):
         if [word for word, _ in given[at : at + len(run)]] != run:
             continue
+        if not _same_things(part, [index for _, index in words], passage, [index for _, index in given[at : at + len(run)]]):
+            continue
         start = given[at][1]
         verb = next((index for index in range(start - 1, -1, -1) if index in _verbs(passage) or passage.pieces[index].lower in light), None)
         if linking and (verb is None or passage.pieces[verb].lower not in light):
             continue
-        if subject in ANYONE or _acts_directly(subject, given[at - 1] if at else None, start, passage):
+        if subject in ANYONE or _acts_directly(form, given[at - 1] if at else None, start, passage):
             return True
     return False
 

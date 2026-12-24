@@ -340,7 +340,8 @@ def _model_disclosures(stages: _Stages) -> list[str]:
         found.append(
             f"Model-assisted: which sentences from other reports state something this article does not was proposed by "
             f"{result.model} (prompt {result.prompt_id}, version {result.prompt_version}). It returned sentence numbers and "
-            "copied words. Code found the words shown as new in the quoted sentence, and at least one of them nowhere in the article. "
+            "copied words. Code found the words shown as new in the quoted sentence, and at least one of them nowhere in the article, "
+            "and dropped picks the model marked as already stated or only a small addition. "
             "Fixed rules chose the sentences offered and the order shown."
         )
     if stages.background is not None and stages.background.result.model:
