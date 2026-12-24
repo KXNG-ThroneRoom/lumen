@@ -4,7 +4,9 @@ from .extract import (
     ingest_screenshot,
     ingest_screenshot_request,
     lookup_provenance,
+    shows_only_a_headline,
 )
+from .ocr import OcrResult, default_ocr_extractor
 from .provenance import MAX_IMAGE_BYTES, ScreenshotError, inspect_image_bytes
 from .types import (
     C2PA_ABSENCE_NOTE,
@@ -19,11 +21,13 @@ from .types import (
     ScreenshotIngestRequest,
     ScreenshotIngestResponse,
     ScreenshotProvenanceReport,
+    TextReading,
 )
 
 __all__ = [
     "C2PA_ABSENCE_NOTE",
     "MAX_IMAGE_BYTES",
+    "OcrResult",
     "OCR_MODEL_DISAGREEMENT_WARNING",
     "PROVENANCE_LABEL",
     "RECORD_KIND",
@@ -38,8 +42,11 @@ __all__ = [
     "ScreenshotIngestRequest",
     "ScreenshotIngestResponse",
     "ScreenshotProvenanceReport",
+    "TextReading",
+    "default_ocr_extractor",
     "ingest_screenshot",
     "ingest_screenshot_request",
     "inspect_image_bytes",
     "lookup_provenance",
+    "shows_only_a_headline",
 ]

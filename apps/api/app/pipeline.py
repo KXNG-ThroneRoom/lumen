@@ -30,6 +30,7 @@ from .ingest import fetch_page, ingest_url
 from .llm import configured_model
 from .llm.prompts import load_prompt
 from .llm.types import Effort, LLMClient, LLMError
+from .screenshots import shows_only_a_headline
 from .storage import Store, StoredDocument
 from .unmentioned import (
     UnmentionedRun,
@@ -87,7 +88,13 @@ def _claims_stage(
     text = store.get_blob(str(document.text_sha256)).decode("utf-8")
     try:
         return extract_claims(
-            text, document_id=document.document_id, llm=llm, model=model, effort=effort or DEFAULT_EFFORT, store=store
+            text,
+            document_id=document.document_id,
+            llm=llm,
+            model=model,
+            effort=effort or DEFAULT_EFFORT,
+            store=store,
+            headline_only=shows_only_a_headline(document),
         )
     except LLMError as exc:
         payload = {"text_sha256": document.text_sha256}

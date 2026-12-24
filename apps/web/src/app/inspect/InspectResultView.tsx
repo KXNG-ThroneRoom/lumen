@@ -20,6 +20,7 @@ import {
 } from './format';
 import { FramingPanel } from './FramingPanel';
 import { ProvenancePanel } from './ProvenancePanel';
+import { MissingWords, ReadWords } from './ReadWords';
 import { SourcesSection } from './SourcesSection';
 import { UnmentionedSection } from './UnmentionedSection';
 import type {
@@ -110,46 +111,6 @@ function Progress({ analysis, events }: { analysis: Extract<AnalysisState, { kin
   );
 }
 
-function MissingText({ canAdd, onAdd }: { canAdd: boolean; onAdd: (text: string) => void }) {
-  const [text, setText] = useState('');
-  return (
-    <div className={`${styles.callout} ${styles.toneMiddle}`}>
-      <p className={styles.calloutTitle}>
-        <span className={styles.badgeLabel}>No claims yet</span> Lumen has the image, but not its words
-      </p>
-      <p>
-        Lumen cannot read words out of an image yet, so there are no claims to list and nothing was compared. The image details
-        below still work.
-      </p>
-      {canAdd ? (
-        <form
-          className={styles.challengeForm}
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (text.trim()) onAdd(text);
-          }}
-        >
-          <label htmlFor="missing-text" className={styles.label}>
-            Type or paste the words in the image
-          </label>
-          <textarea
-            id="missing-text"
-            className={`${styles.input} ${styles.textarea}`}
-            rows={5}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-          />
-          <button type="submit" className={styles.button} disabled={!text.trim()}>
-            Show me the evidence
-          </button>
-        </form>
-      ) : (
-        <p className={styles.muted}>Attach the image again above and add its words.</p>
-      )}
-    </div>
-  );
-}
-
 function challengeTargets(briefing: DocumentBriefing | null, coverage: CoverageReport | null): ChallengeTarget[] {
   if (!briefing) return [];
   const targets: ChallengeTarget[] = briefing.scored_claims.map((claim, index) => ({
@@ -205,7 +166,7 @@ export function InspectResultView({
   discover: boolean;
   canAddImageText: boolean;
   onAnalyze: (options: AnalyzeOptions) => void;
-  onAddImageText: (text: string) => void;
+  onAddImageText: (text: string, title?: string) => void;
   onRecordChanged: () => void;
 }) {
   const { document } = subject;
@@ -312,7 +273,18 @@ export function InspectResultView({
         ) : null}
       </article>
 
-      {analysis.kind === 'no_text' ? <MissingText canAdd={canAddImageText} onAdd={onAddImageText} /> : null}
+      {analysis.kind === 'no_text' ? (
+        <MissingWords reading={subject.reading} canAdd={canAddImageText} onAdd={onAddImageText} />
+      ) : null}
+      {isImage && subject.reading?.source === 'machine_read' ? (
+        <ReadWords
+          reading={subject.reading}
+          text={subject.readText}
+          title={document.title}
+          canCorrect={canAddImageText}
+          onCorrect={onAddImageText}
+        />
+      ) : null}
       {running ? <Progress analysis={analysis} events={events} /> : null}
       {analysis.kind === 'idle' ? (
         <div className={styles.empty}>

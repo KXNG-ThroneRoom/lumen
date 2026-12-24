@@ -7,9 +7,10 @@ import re
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
-from threading import Lock
+from functools import partial
+from threading import RLock
 from xml.etree import ElementTree
 
 from .similarity import split_words
@@ -70,11 +71,12 @@ FEED_WAIT_SECONDS = 8.0
 MAX_FEEDS_AT_ONCE = 12
 MAX_ITEMS_PER_FEED = 150
 MAX_SUMMARY_CHARS = 1000
+MAX_URL_CHARS = 2048
 MIN_TERMS_MATCHED = 2
 MIN_WEIGHT_MATCHED = 0.45
 
 _MARKUP = re.compile(r"<[^>]*>")
-_SUFFIXES = (("ies", "y"), ("ing", ""), ("ed", ""), ("es", ""), ("s", ""))
+_VERB_SUFFIXES = ("ing", "ed")
 
 
 @dataclass(frozen=True)
@@ -92,7 +94,8 @@ class FeedIndex:
 
 
 _cache: dict[str, tuple[float, tuple[FeedItem, ...]]] = {}
-_lock = Lock()
+_inflight: dict[str, Future[tuple[FeedItem, ...]]] = {}
+_lock = RLock()
 _pool = ThreadPoolExecutor(MAX_FEEDS_AT_ONCE, thread_name_prefix="lumen-feeds")
 
 
@@ -103,13 +106,19 @@ def feeds_enabled() -> bool:
 def clear_feed_cache() -> None:
     with _lock:
         _cache.clear()
+        _inflight.clear()
 
 
 def stem(word: str) -> str:
-    for suffix, replacement in _SUFFIXES:
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        word = word[:-1]
+    for suffix in _VERB_SUFFIXES:
         if word.endswith(suffix) and len(word) - len(suffix) >= 3:
-            return word[: -len(suffix)] + replacement
-    return word
+            word = word[: -len(suffix)]
+            break
+    return word[:-1] if len(word) > 3 and word.endswith("e") else word
 
 
 def _words(text: str) -> frozenset[str]:
@@ -127,27 +136,41 @@ def feed_items(root: ElementTree.Element) -> tuple[FeedItem, ...]:
         url = fields.get("link", "")
         summary = _MARKUP.sub(" ", html.unescape(fields.get("description", "")))[:MAX_SUMMARY_CHARS]
         terms = _words(f"{fields.get('title', '')} {summary}")
-        if url.startswith(("http://", "https://")) and terms:
+        if url.startswith(("http://", "https://")) and len(url) <= MAX_URL_CHARS and url.isprintable() and terms:
             items.append(FeedItem(url, terms))
         if len(items) >= MAX_ITEMS_PER_FEED:
             break
     return tuple(items)
 
 
+def _finished(url: str, future: Future[tuple[FeedItem, ...]]) -> None:
+    with _lock:
+        if _inflight.get(url) is future:
+            del _inflight[url]
+        if not future.cancelled() and future.exception() is None:
+            _cache[url] = (time.monotonic() + FEED_TTL_SECONDS, future.result())
+
+
 def load_index(read: Callable[[str], tuple[FeedItem, ...]], urls: Iterable[str] = FEED_URLS) -> FeedIndex:
     listed = list(urls)
+    fresh: dict[str, tuple[FeedItem, ...]] = {}
+    pending: dict[Future[tuple[FeedItem, ...]], str] = {}
     with _lock:
         now = time.monotonic()
-        fresh = {url: items for url in listed if (entry := _cache.get(url)) and entry[0] > now for items in [entry[1]]}
-        pending = {_pool.submit(read, url): url for url in listed if url not in fresh}
-        done, late = wait(pending, timeout=FEED_WAIT_SECONDS)
-        for future in late:
-            future.cancel()
-        for future in done:
-            if future.exception() is None:
-                url = pending[future]
-                fresh[url] = future.result()
-                _cache[url] = (time.monotonic() + FEED_TTL_SECONDS, fresh[url])
+        for url in listed:
+            entry = _cache.get(url)
+            if entry and entry[0] > now:
+                fresh[url] = entry[1]
+                continue
+            future = _inflight.get(url)
+            if future is None:
+                future = _inflight[url] = _pool.submit(read, url)
+                future.add_done_callback(partial(_finished, url))
+            pending[future] = url
+    done, _ = wait(pending, timeout=FEED_WAIT_SECONDS)
+    for future in done:
+        if future.exception() is None:
+            fresh[pending[future]] = future.result()
     unique: dict[str, FeedItem] = {}
     for url in listed:
         for item in fresh.get(url, ()):
@@ -162,11 +185,13 @@ def match(index: FeedIndex, query: str, limit: int) -> list[str]:
     if len(wanted) < MIN_TERMS_MATCHED:
         return []
     total = len(index.items)
-    weights = {term: math.log((total + 1) / (index.term_counts[term] + 1)) + 1 for term in wanted}
+    weights = {
+        term: math.log((total + 1) / (index.term_counts[term] + 1)) + 1 for term in wanted if index.term_counts[term]
+    }
     needed = MIN_WEIGHT_MATCHED * sum(weights.values())
     scored = []
     for position, item in enumerate(index.items):
-        shared = wanted & item.terms
+        shared = weights.keys() & item.terms
         score = sum(weights[term] for term in shared)
         if len(shared) >= MIN_TERMS_MATCHED and score >= needed:
             scored.append((-score, position, item.url))

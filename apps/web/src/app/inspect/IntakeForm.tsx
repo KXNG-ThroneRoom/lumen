@@ -317,7 +317,8 @@ export function IntakeForm({
               aria-describedby={problem ? 'file-hint intake-problem' : 'file-hint'}
             />
             <p id="file-hint" className={styles.hint}>
-              PNG, JPEG or WebP, up to 7 MB. You can also paste an image anywhere on this page.
+              PNG, JPEG or WebP, up to 7 MB. You can also paste an image anywhere on this page. Lumen reads the words in it, and
+              you can correct them afterwards.
             </p>
           </div>
           {image ? (
@@ -328,24 +329,26 @@ export function IntakeForm({
               </figcaption>
             </figure>
           ) : null}
-          <div className={styles.field}>
-            <label htmlFor="screenshot-text" className={styles.label}>
-              Words in the image
-            </label>
-            <textarea
-              id="screenshot-text"
-              className={`${styles.input} ${styles.textarea}`}
-              rows={4}
-              value={imageText}
-              onChange={(event) => setImageText(event.target.value)}
-              disabled={busy}
-              aria-describedby="screenshot-text-hint"
-            />
-            <p id="screenshot-text-hint" className={styles.hint}>
-              Lumen cannot read words out of an image yet. Type or paste them here, or it will have no claims to list. On
-              most phones you can press and hold the words in a photo to copy them.
-            </p>
-          </div>
+          <details className={styles.textDetails}>
+            <summary className={styles.summaryButton}>Type the words yourself (optional)</summary>
+            <div className={`${styles.panelBody} ${styles.field}`}>
+              <label htmlFor="screenshot-text" className={styles.label}>
+                Words in the image
+              </label>
+              <textarea
+                id="screenshot-text"
+                className={`${styles.input} ${styles.textarea}`}
+                rows={4}
+                value={imageText}
+                onChange={(event) => setImageText(event.target.value)}
+                disabled={busy}
+                aria-describedby="screenshot-text-hint"
+              />
+              <p id="screenshot-text-hint" className={styles.hint}>
+                Leave this empty and Lumen reads the words from the image. If you fill it in, your words are used instead.
+              </p>
+            </div>
+          </details>
         </>
       ) : null}
 

@@ -11,7 +11,7 @@ Real-article routes:
 
 - `POST /ingest/url` — fetches one public article through the safety guard, archives it, and extracts its text.
 - `POST /ingest/text` — stores pasted article text, a social post, a transcript or an excerpt. Any link supplied with it is kept as an unverified label and never opened.
-- `POST /ingest/screenshot` — stores an image with text already read from it, and lists provenance signals. Never says whether an image shows what it appears to show.
+- `POST /ingest/screenshot` — stores an image, reads its words with a local Tesseract if none are supplied, and lists provenance signals. Never says whether an image shows what it appears to show.
 - `GET /documents/{document_id}/provenance` — the most recently stored provenance report for a screenshot.
 - `GET /documents/{document_id}` — stored article details and audit events.
 - `POST /documents/{document_id}/claims` — model-assisted claim extraction. Every accepted claim quotes the article exactly.
@@ -108,16 +108,20 @@ curl -X POST http://127.0.0.1:8000/documents/<document_id>/framing \
 
 ### Adding a screenshot
 
-Lumen does not read text from images. Read it with your own OCR tool or vision model and send it along:
+Send the image alone and Lumen reads its words on this machine, with no model call and no charge:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/ingest/screenshot \
   -H 'content-type: application/json' \
-  -d "{\"image_base64\": \"$(base64 < post.png | tr -d '\n')\", \"ocr_text\": \"<text in the image>\"}"
+  -d "{\"image_base64\": \"$(base64 < post.png | tr -d '\n')\"}"
 ```
 
+- Reading needs the `tesseract` program with its English data (`brew install tesseract`, or `apt install tesseract-ocr`). Without it the image is still stored, and `provenance.text_reading.message` says why there is no text.
+- Set `LUMEN_OCR=off` to turn reading off, or `LUMEN_TESSERACT_PATH` to an absolute path to choose the program.
+- `read_text` in the response is the full machine reading. Check it, then send the corrected words as `ocr_text` with the same image. Words you supply always win, and Lumen then does not read the image.
+- `text_reading` names the engine and version, and lists what was left out, doubtful words and places where a word may be missing.
 - This makes no network or model calls. For a large image, put the JSON in a file and send it with `-d @file.json`.
-- Send `vlm_post` as well to have the two readings compared. If they differ, the report warns you to inspect the original.
+- Send `ocr_text` and `vlm_post` together to have the two readings compared. If they differ, the report warns you to inspect the original. With `vlm_post` alone, its words are used, Lumen does not read the image, and nothing is compared.
 - The returned `document_id` works with every other document route.
 - Images over 10 MB or 40 million pixels, and files without pixel data, are refused.
 - PNG, JPEG and WebP headers are read without extra packages. If Pillow is installed, it is used only for the picture fingerprint.

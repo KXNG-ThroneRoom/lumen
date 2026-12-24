@@ -4,10 +4,19 @@ import { useEffect, useState } from 'react';
 import { getProvenance } from './api';
 import { ErrorCallout } from './ErrorCallout';
 import { formatBytes, formatTime, humanize, metaText } from './format';
-import type { InspectError, ProvenanceLookup, StoredDocument } from './types';
+import type { InspectError, ProvenanceLookup, StoredDocument, TextReading } from './types';
 import styles from './inspect.module.css';
 
 const ABSENCE_NOTE = 'Absence of Content Credentials is not evidence of manipulation.';
+
+function wordsFrom(reading: TextReading): string {
+  if (reading.source === 'machine_read') {
+    return `Read from the image by ${humanize(reading.engine ?? 'a text reader')} ${reading.engine_version ?? ''}`.trim();
+  }
+  if (reading.source === 'supplied_text') return 'Typed or pasted with the image';
+  if (reading.source === 'vision_model') return 'Supplied from a vision model';
+  return 'No words';
+}
 
 export function ProvenancePanel({ document, isImage }: { document: StoredDocument; isImage: boolean }) {
   const [lookup, setLookup] = useState<ProvenanceLookup | null>(null);
@@ -26,6 +35,7 @@ export function ProvenancePanel({ document, isImage }: { document: StoredDocumen
 
   const report = lookup?.latest ?? null;
   const post = report?.extracted_post ?? null;
+  const reading = report?.text_reading ?? null;
   const link = metaText(document.metadata.unverified_user_supplied_url);
   const arrived =
     document.input_method === 'url' ? 'Fetched from its web address' : isImage ? 'Image you attached' : 'Text you pasted';
@@ -48,6 +58,8 @@ export function ProvenancePanel({ document, isImage }: { document: StoredDocumen
     if (report.missing_context.length > 0) {
       rows.push(['Context that is missing', report.missing_context.map((item) => humanize(item).toLowerCase()).join(', ')]);
     }
+    if (reading) rows.push(['Where the words came from', wordsFrom(reading)]);
+    if (reading?.outlet_shown) rows.push(['Outlet named in the image', `${reading.outlet_shown} (unverified)`]);
     if (post?.platform_guess) rows.push(['Platform (a guess)', post.platform_guess]);
     if (post?.handle_disclosure) rows.push(['Account name', post.handle_disclosure]);
     if (post?.timestamp_text) rows.push(['Date shown in the image', `${post.timestamp_text} (unverified)`]);
