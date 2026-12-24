@@ -32,6 +32,9 @@ COVERAGE_LIMITATIONS: list[str] = [
     "TikTok. Other platforms, shortened share links and screenshots of posts are not matched.",
     "Copying is measured in runs of whole words. Trimmed reprints in Chinese, Japanese, Thai and other text written "
     "without spaces between words can be missed, and names are not recognized in scripts without capital letters.",
+    "Related articles are searched for in a fixed set of mostly English news feeds, weighted toward the United States "
+    "and Britain, which list only recent stories and are matched on headline and summary, and in public search services "
+    "that often fail. Finding few or no other articles does not mean few were published.",
 ]
 
 
