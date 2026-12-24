@@ -1,19 +1,14 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ClaimCard, type RelatedDocuments } from './ClaimCard';
 import { claimStatus, countOf } from './format';
-import type { ChallengeTarget, DocumentBriefing, ExtractionRun, ScoredClaim } from './types';
+import { LimitsNote, Tally } from './GlanceSection';
+import { forecastMayDiffer, orderClaims, reportsDiffer } from './glance';
+import type { ChallengeTarget, DocumentBriefing, ExtractionRun } from './types';
 import styles from './inspect.module.css';
 
-const LIMITS_SHOWN = 3;
-const CLAIMS_ALWAYS_SHOWN = 5;
-const QUESTIONS_SHOWN = 5;
-
-function hasPassages(claim: ScoredClaim): boolean {
-  const quoted = claim.supporting_quotes.length + claim.contradicting_quotes.length + claim.conflicting_quotes.length;
-  return quoted + (claim.skipped_passages?.length ?? 0) > 0;
-}
+const CLAIMS_SHOWN = 5;
 
 function statusCounts(briefing: DocumentBriefing): string {
   const counts = new Map<string, number>();
@@ -37,83 +32,69 @@ export function BriefingSection({
   inProgress: boolean;
   onChallenge: (target: ChallengeTarget) => void;
 }) {
-  const { total_articles: total, independent_evidence_streams: streams } = briefing.independence_summary;
   const claims = briefing.scored_claims;
   const [showAll, setShowAll] = useState(false);
-  const folded = claims.filter((claim, index) => index >= CLAIMS_ALWAYS_SHOWN && !hasPassages(claim)).length;
-  const shown = briefing.limitations.slice(0, LIMITS_SHOWN);
-  const rest = briefing.limitations.slice(LIMITS_SHOWN);
+  const list = useRef<HTMLUListElement | null>(null);
+  const toggle = useRef<HTMLButtonElement | null>(null);
+  const toggled = useRef(false);
+  const ordered = orderClaims(claims);
+  const listed = showAll ? ordered : ordered.slice(0, CLAIMS_SHOWN);
+  const hidden = ordered.slice(CLAIMS_SHOWN);
+  const differingHidden = hidden.filter(({ claim }) => reportsDiffer(claim)).length;
+  const forecastsHidden = hidden.filter(({ claim }) => forecastMayDiffer(claim)).length;
+  const hiddenNotes = [
+    differingHidden > 0 ? `reports differ on ${differingHidden} more` : null,
+    forecastsHidden > 0 ? `may differ on ${countOf(forecastsHidden, 'more forecast', 'more forecasts')}` : null,
+  ].filter(Boolean);
   const signals = new Map((briefing.coverage_matrix?.rows ?? []).map((row) => [row.claim_id, row.signals.map((item) => item.text)]));
   const details = new Map((run?.claims ?? []).map((claim) => [claim.claim_id, claim]));
 
+  useEffect(() => {
+    if (!toggled.current) return;
+    toggled.current = false;
+    if (showAll) list.current?.children[CLAIMS_SHOWN]?.querySelector('summary')?.focus();
+    else toggle.current?.scrollIntoView({ block: 'center' });
+  }, [showAll]);
+
   return (
-    <section className={styles.section} aria-labelledby="briefing-heading">
-      <h2 id="briefing-heading" className={styles.sectionTitle}>
+    <section className={styles.section} aria-labelledby="claims-heading">
+      <h2 id="claims-heading" className={styles.sectionTitle}>
         Claims and evidence
       </h2>
 
-      <dl className={styles.tally}>
-        <div className={styles.tallyItem}>
-          <dt>{claims.length === 1 ? 'Claim' : 'Claims'}</dt>
-          <dd>{claims.length}</dd>
-        </div>
-        <div className={styles.tallyItem}>
-          <dt>{total === 1 ? 'Article read' : 'Articles read'}</dt>
-          <dd>{total}</dd>
-        </div>
-        <div className={styles.tallyItem}>
-          <dt>{streams === 1 ? 'Independent source' : 'Independent sources'}</dt>
-          <dd>{streams ?? 'Not known'}</dd>
-        </div>
-      </dl>
-      <p className={styles.muted}>
-        {claims.length > 0 ? `By claim: ${statusCounts(briefing)}. ` : ''}
-        Both counts include this article. Copies of one report count as one source. A confidence band is what fixed
-        rules give the evidence found, not the chance that a claim is right.
-      </p>
-
       {inProgress ? (
-        <p className={`${styles.badge} ${styles.toneMiddle}`}>
-          <span className={styles.badgeLabel}>Still working</span> These are the claims so far. The evidence is not in yet.
-        </p>
+        <>
+          <p className={`${styles.badge} ${styles.toneMiddle}`}>
+            <span className={styles.badgeLabel}>Still working</span> These are the claims so far. The evidence is not in yet.
+          </p>
+          <Tally briefing={briefing} />
+          <LimitsNote briefing={briefing} />
+        </>
       ) : null}
 
-      <div className={`${styles.callout} ${styles.calloutPlain}`} role="note">
-        <p className={styles.calloutTitle}>Read this alongside the results</p>
-        <p>{briefing.notice}</p>
-        <ul className={styles.plainList}>
-          {shown.map((limit) => (
-            <li key={limit}>{limit}</li>
-          ))}
-        </ul>
-        {rest.length > 0 ? (
-          <details className={styles.tech}>
-            <summary className={styles.techSummary}>{countOf(rest.length, 'more limit', 'more limits')}</summary>
-            <ul className={styles.plainList}>
-              {rest.map((limit) => (
-                <li key={limit}>{limit}</li>
-              ))}
-            </ul>
-          </details>
-        ) : null}
-      </div>
-
       {claims.length > 0 ? (
-        <ol className={styles.claimList}>
-          {claims.map((claim, index) => (!showAll && index >= CLAIMS_ALWAYS_SHOWN && !hasPassages(claim) ? null : (
-            <ClaimCard
-              key={claim.claim_id}
-              claim={claim}
-              number={index + 1}
-              otherAccounts={total - 1}
-              signals={signals.get(claim.claim_id) ?? []}
-              detail={details.get(claim.claim_id)}
-              ruleVersion={briefing.rule_version}
-              related={related}
-              onChallenge={onChallenge}
-            />
-          )))}
-        </ol>
+        <>
+          <p className={styles.muted}>
+            {`${statusCounts(briefing)}. `}
+            {ordered.some(({ claim }) => reportsDiffer(claim)) ? 'Claims where reports differ come first. ' : ''}
+            “For” and “against” count independent sources.
+          </p>
+          <ul className={styles.claimRows} ref={list}>
+            {listed.map(({ claim, number }) => (
+              <ClaimCard
+                key={claim.claim_id}
+                claim={claim}
+                number={number}
+                otherAccounts={briefing.independence_summary.total_articles - 1}
+                signals={signals.get(claim.claim_id) ?? []}
+                detail={details.get(claim.claim_id)}
+                ruleVersion={briefing.rule_version}
+                related={related}
+                onChallenge={onChallenge}
+              />
+            ))}
+          </ul>
+        </>
       ) : (
         <div className={styles.empty}>
           <p className={styles.emptyTitle}>No claims to show</p>
@@ -124,41 +105,45 @@ export function BriefingSection({
         </div>
       )}
 
-      {folded > 0 ? (
+      {claims.length > CLAIMS_SHOWN ? (
         <button
           type="button"
+          ref={toggle}
           className={`${styles.button} ${styles.secondaryButton}`}
           aria-expanded={showAll}
-          onClick={() => setShowAll(!showAll)}
+          onClick={() => {
+            toggled.current = true;
+            setShowAll(!showAll);
+          }}
         >
           {showAll
             ? 'Show fewer claims'
-            : `Show ${countOf(folded, 'more claim', 'more claims')} with no passage to show`}
+            : `Show all ${countOf(claims.length, 'claim', 'claims')}${
+                hiddenNotes.length > 0 ? ` (${hiddenNotes.join(', ')})` : ''
+              }`}
         </button>
       ) : null}
+    </section>
+  );
+}
 
-      {briefing.unresolved_questions.length > 0 ? (
-        <div className={styles.card}>
-          <h3 className={styles.panelTitle}>Still open</h3>
+export function OpenQuestions({ questions }: { questions: string[] }) {
+  if (questions.length === 0) return null;
+  return (
+    <section className={styles.section} aria-labelledby="open-heading">
+      <h2 id="open-heading" className={styles.sectionTitle}>
+        Still open
+      </h2>
+      <details className={styles.textDetails}>
+        <summary className={styles.summaryButton}>{countOf(questions.length, 'open question', 'open questions')}</summary>
+        <div className={styles.panelBody}>
           <ul className={styles.plainList}>
-            {briefing.unresolved_questions.slice(0, QUESTIONS_SHOWN).map((question) => (
+            {questions.map((question) => (
               <li key={question}>{question}</li>
             ))}
           </ul>
-          {briefing.unresolved_questions.length > QUESTIONS_SHOWN ? (
-            <details className={styles.tech}>
-              <summary className={styles.techSummary}>
-                {countOf(briefing.unresolved_questions.length - QUESTIONS_SHOWN, 'more question', 'more questions')}
-              </summary>
-              <ul className={styles.plainList}>
-                {briefing.unresolved_questions.slice(QUESTIONS_SHOWN).map((question) => (
-                  <li key={question}>{question}</li>
-                ))}
-              </ul>
-            </details>
-          ) : null}
         </div>
-      ) : null}
+      </details>
     </section>
   );
 }

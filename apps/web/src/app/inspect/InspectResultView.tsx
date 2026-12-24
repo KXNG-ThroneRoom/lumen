@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getClaimsRun, getCoverage, getRecord } from './api';
 import { BackgroundSection } from './BackgroundSection';
-import { BriefingSection } from './BriefingSection';
+import { BriefingSection, OpenQuestions } from './BriefingSection';
 import { ChallengePanel } from './ChallengePanel';
 import type { RelatedDocuments } from './ClaimCard';
 import { ClaimsSection } from './ClaimsSection';
@@ -20,6 +20,7 @@ import {
   webAddress,
 } from './format';
 import { FramingPanel } from './FramingPanel';
+import { GlanceSection } from './GlanceSection';
 import { ProvenancePanel } from './ProvenancePanel';
 import { MissingWords, ReadWords } from './ReadWords';
 import { SourcesSection } from './SourcesSection';
@@ -197,7 +198,13 @@ export function InspectResultView({
       setCoverage(matching);
       const wanted = new Set(matching?.analyzed_document_ids ?? []);
       for (const claim of briefing.scored_claims) {
-        for (const item of [...claim.supporting_quotes, ...claim.contradicting_quotes, ...claim.conflicting_quotes]) {
+        for (const item of [
+          ...claim.supporting_quotes,
+          ...claim.contradicting_quotes,
+          ...claim.conflicting_quotes,
+          ...(claim.disputed_quotes ?? []),
+          ...(claim.related_quotes ?? []),
+        ]) {
           wanted.add(item.document_id);
         }
       }
@@ -211,6 +218,7 @@ export function InspectResultView({
 
   const targets = useMemo(() => challengeTargets(briefing, coverage), [briefing, coverage]);
   const isImage = (document.raw_content_type ?? '').startsWith('image/');
+  const readFromImage = isImage && subject.reading?.source === 'machine_read';
   const words = metaNumber(document.metadata.word_count);
   const publisher = document.site_name ?? metaText(document.metadata.source_label);
   const originalUrl = webAddress(document.final_url ?? document.requested_url);
@@ -230,29 +238,32 @@ export function InspectResultView({
 
   return (
     <div className={styles.result}>
+      {ledger && !ledger.valid ? (
+        <div className={`${styles.callout} ${styles.toneBad}`} role="alert">
+          <p className={styles.calloutTitle}>
+            <span className={styles.badgeLabel}>Warning</span>{' '}
+            Lumen&apos;s record of its own steps is not consistent
+          </p>
+          <p>A recorded step no longer matches the one before it. Treat this result with extra care.</p>
+          {ledger.errors.length > 0 ? <p className={styles.wrap}>{ledger.errors[0]}</p> : null}
+        </div>
+      ) : null}
       <article className={styles.card} aria-labelledby="article-title">
         <h2 id="article-title" className={styles.articleTitle}>
           {document.title ?? fallbackTitle}
         </h2>
         <p className={styles.muted}>{facts.join(' · ')}</p>
-        {originalUrl ? (
-          <p className={styles.original}>
-            <a href={originalUrl} target="_blank" rel="noopener noreferrer" className={styles.link}>
-              Open the original article
-            </a>
-          </p>
-        ) : null}
         <p className={styles.note}>
           {document.input_method === 'url'
-            ? 'These details come from the page itself and were not checked. Lumen keeps an exact copy and shows only short quotes.'
-            : 'You supplied this. Lumen cannot confirm where it came from, who wrote it or whether it is complete.'}
+            ? 'These details come from the page itself and were not checked. '
+            : 'You supplied this. Lumen cannot confirm where it came from, who wrote it or whether it is complete. '}
+          {readFromImage ? 'Software read the words from the image, so check quotes against it. ' : ''}
+          {originalUrl ? (
+            <a href={originalUrl} target="_blank" rel="noopener noreferrer" className={styles.link}>
+              Open the original
+            </a>
+          ) : null}
         </p>
-        {subject.alreadyStored ? (
-          <p className={styles.badge}>
-            <span className={styles.badgeLabel}>Seen before</span> Lumen already had this exact copy. Its earlier steps are in the
-            record below.
-          </p>
-        ) : null}
         {subject.ignoredDetails.length > 0 ? (
           <p className={styles.badge}>
             <span className={styles.badgeLabel}>First details kept</span> New values for{' '}
@@ -276,15 +287,6 @@ export function InspectResultView({
 
       {analysis.kind === 'no_text' ? (
         <MissingWords reading={subject.reading} canAdd={canAddImageText} onAdd={onAddImageText} />
-      ) : null}
-      {isImage && subject.reading?.source === 'machine_read' ? (
-        <ReadWords
-          reading={subject.reading}
-          text={subject.readText}
-          title={document.title}
-          canCorrect={canAddImageText}
-          onCorrect={onAddImageText}
-        />
       ) : null}
       {running ? <Progress analysis={analysis} events={events} /> : null}
       {analysis.kind === 'idle' ? (
@@ -310,11 +312,22 @@ export function InspectResultView({
         </ErrorCallout>
       ) : null}
 
-      {briefing?.unmentioned_details && !running ? <UnmentionedSection found={briefing.unmentioned_details} /> : null}
-      {briefing?.background && !running ? <BackgroundSection context={briefing.background} /> : null}
+      {briefing && !running ? <GlanceSection briefing={briefing} /> : null}
+      {readFromImage && subject.reading ? (
+        <ReadWords
+          reading={subject.reading}
+          text={subject.readText}
+          title={document.title}
+          canCorrect={canAddImageText}
+          onCorrect={onAddImageText}
+        />
+      ) : null}
       {briefing ? (
         <BriefingSection briefing={briefing} run={run} related={related} inProgress={running} onChallenge={challenge} />
       ) : null}
+      {briefing?.unmentioned_details && !running ? <UnmentionedSection found={briefing.unmentioned_details} /> : null}
+      {briefing && !running ? <OpenQuestions questions={briefing.unresolved_questions} /> : null}
+      {briefing?.background && !running ? <BackgroundSection context={briefing.background} /> : null}
       {briefing && !running ? (
         <SourcesSection
           briefing={briefing}
@@ -337,15 +350,14 @@ export function InspectResultView({
             nothing about whether the article is accurate.
           </p>
         ) : (
-          <div className={`${styles.callout} ${styles.toneBad}`} role="alert">
-            <p className={styles.calloutTitle}>
-              <span className={styles.badgeLabel}>Warning</span>{' '}
-              Lumen&apos;s record of its own steps is not consistent
-            </p>
-            <p>A recorded step no longer matches the one before it. Treat this result with extra care.</p>
-            {ledger.errors.length > 0 ? <p className={styles.wrap}>{ledger.errors[0]}</p> : null}
-          </div>
+          <p className={`${styles.badge} ${styles.toneBad}`}>
+            <span className={styles.badgeLabel}>Warning</span> The record is not consistent. See the top of this result.
+          </p>
         )}
+        <p className={styles.muted}>
+          {subject.alreadyStored ? 'Lumen already had this exact copy, so its earlier steps are listed too. ' : ''}
+          Lumen keeps an exact copy of what it read and shows only short quotes.
+        </p>
         <details className={styles.textDetails}>
           <summary className={styles.summaryButton}>Every recorded step ({formatCount(events.length)}), oldest first</summary>
           <div className={styles.panelBody}>

@@ -13,6 +13,33 @@ This can change which claims are listed.
 - **A long article can now list more claims,** so its evidence check can take more model calls. When the model does not overrun, two parts can cost slightly more than one piece did.
 - Stored claim lists are kept. Ask for the claims again to use the new settings. The prompt is unchanged.
 
+## 2026-12-24 — `/inspect` opens with a short summary
+
+- **A result now starts with "At a glance":** the number of claims, articles read and independent sources, then one line each for where reports differ, what others add, what is still open, history, and gaps in the search. Each line links to its section.
+- **Every number is counted by fixed rules from the stored briefing.** There is no new model call and no new API field. Nothing rates the article as a whole, and the page says so beside the counts.
+- **Claims are closed rows, and those where reports differ come first.** Five show at first, with a button for all of them. Claim numbers keep the article's order. Each row shows the status and the independent sources for and against.
+- **Background topics, the source list, open questions, search notes and the full list of limits are closed at first.** The briefing's notice, the caution about confidence bands and the main cautions stay visible, and a failed ledger check is now shown at the top of the result.
+- **The page follows the device's light or dark setting.** Before, it was dark only.
+
+## 2026-12-24 — Fewer invented contradictions, and related passages are shown
+
+A trial on seven real articles listed nine passages "Against" a claim. Seven were wrong, and all seven came from the fixed rules alone.
+
+- **The fixed rules are more cautious,** as `lumen.evidence.v0.4`. They no longer report a contradiction when:
+  - one side denies something the other never mentions, such as "denied any involvement" beside "condemned the attack";
+  - one of the two is a denial, and the other gives another speaker's account, whichever of them is the claim;
+  - a year only marks a starting point or names a thing, such as "first since 2018" or "the 2026 farm bill";
+  - the two dates can both hold, such as "in 2015" beside "before 2020" or "after 2010" ("before 2010" still contradicts it);
+  - a figure sits in a clause about a different action, such as people who already left beside people facing removal.
+- **A contradiction or support that only the fixed rules saw counts only if the passage carries the claim's full wording,** and never when the claim is itself a denial. The same counting rule applies to both sides. An uncounted contradiction is always shown under "Checkers disagree, not counted for or against" and widens the band. Uncounted support is listed with the related passages, and is flagged as a disagreement only if the model read another passage in that document the opposite way.
+- **Passages the first checker called insufficient but the fixed rules read as a contradiction are now shown** in that same group. Before, the page only said that the checkers disagreed.
+- **Related passages that did not settle a claim are listed on its card,** closed at first, at most five, with the total. They are never counted. The same words from two outlets are listed once.
+- **Figures without a repeated noun are read.** In "injured 55 people and killed 31", the 31 is now read as people.
+- **A figure supports or contradicts a claim only when it belongs to the same action.** "Injured 27 people and killed 31" no longer supports "killed 27 people". Older rules read it as support. If the action behind a figure is unclear, the answer is `insufficient`.
+- **Evidence sentences can be up to 60 words, up from 50.** The limit of 360 characters stays, so no quote takes more characters than before. This lets in long wire-service openings.
+- New briefing fields `disputed_quotes`, `related_quotes` and `related_quotes_total`. The `evidence_stance` prompt is version 2, with only the word limit changed. Scoring rules are unchanged. Stored runs under older rules are kept but not reused, so the next analysis of an article calls the model again.
+- **Same trial claims, run again:** nine passages "Against" became two, and none of the seven wrong ones remained. The model was called again, so some other readings also changed.
+
 ## 2026-12-24 — Fewer false independent sources
 
 The rule version is now `lumen.independence.v0.2`. Counts can be lower than before for the same articles.

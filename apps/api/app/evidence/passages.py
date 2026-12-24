@@ -9,7 +9,7 @@ from ..claims.matching import sentence_spans
 from .language import Reading, read
 from .types import RejectionReason
 
-MAX_QUOTE_WORDS = 50
+MAX_QUOTE_WORDS = 60
 MAX_QUOTE_CHARS = 360
 MIN_QUOTE_WORDS = 2
 MIN_QUOTE_CHARS = 12
@@ -38,8 +38,8 @@ def _is_filler(word: str) -> bool:
     return lower.endswith("n't") or lower.split("'")[0] in FUNCTION_WORDS
 
 
-def quote_size_problem(text: str) -> RejectionReason | None:
-    if len(text.split()) > MAX_QUOTE_WORDS or len(text) > MAX_QUOTE_CHARS:
+def quote_size_problem(text: str, max_words: int = MAX_QUOTE_WORDS) -> RejectionReason | None:
+    if len(text.split()) > max_words or len(text) > MAX_QUOTE_CHARS:
         return "quote_too_long"
     words = _QUOTE_WORD.findall(text)
     enough = len(words) >= MIN_QUOTE_WORDS or len("".join(text.split())) >= MIN_QUOTE_CHARS

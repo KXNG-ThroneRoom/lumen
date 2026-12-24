@@ -37,6 +37,7 @@ MAX_CANDIDATES_PER_STREAM = 12
 MAX_ARTICLE_CHARS = 20000
 MAX_DETAILS = 6
 MAX_QUOTES = 3
+MAX_SENTENCE_WORDS = 50
 MIN_WORDS = 6
 CLOSE_OVERLAP = 0.6
 MIN_NEW_WORD_SHARE = 0.25
@@ -305,7 +306,7 @@ def _candidates_from(document: CoverageDocument, stream: _Stream, article: _Arti
         if touches_instruction(instructions, passage.start, passage.end) or _gives_directions(passage.text):
             skipped += 1
             continue
-        if quote_size_problem(passage.text) is not None or _BOILERPLATE.search(passage.text) or passage.text.endswith("?"):
+        if quote_size_problem(passage.text, MAX_SENTENCE_WORDS) is not None or _BOILERPLATE.search(passage.text) or passage.text.endswith("?"):
             continue
         if passage.start in unattributed:
             continue
@@ -475,7 +476,8 @@ def _same_detail(left: _Candidate, right: _Candidate) -> bool:
     shared = len(left.reading.keys & right.reading.keys) + len(_figures(left.reading) & _figures(right.reading))
     if shared < MIN_SHARED_IN_GROUP:
         return False
-    return compare_readings(left.reading, right.reading).stance is not EvidenceStance.CONTRADICTED
+    compared = compare_readings(left.reading, right.reading)
+    return compared.stance is not EvidenceStance.CONTRADICTED and not compared.set_aside
 
 
 def _split(group: list[_Candidate]) -> list[list[_Candidate]]:
