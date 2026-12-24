@@ -409,6 +409,7 @@ export type DocumentBriefing = {
     report_id: string | null;
     total_articles: number;
     independent_evidence_streams: number | null;
+    streams_may_be_too_high?: boolean;
     warnings: string[];
   };
   scored_claims: ScoredClaim[];
@@ -438,6 +439,7 @@ export type CoverageReport = {
   analyzed_document_ids: string[];
   total_articles: number;
   independent_evidence_streams: number;
+  streams_may_be_too_high?: boolean;
   clusters: CoverageCluster[];
   warnings: string[];
   rule_version: string;

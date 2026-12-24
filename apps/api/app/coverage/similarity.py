@@ -34,6 +34,8 @@ def _seeded(index: int, part: str) -> int:
 
 
 _GROUPED_NUMBER = re.compile(r"(?<![\d,])\d{1,3}(?:,\d{2,3})*,\d{3}(?![\d,])")
+_INITIALS = re.compile(r"\b(?:[A-Z]\.){2,}")
+_POSSESSIVE = re.compile(r"(?<=\w)['’ʼ]s\b", re.I)
 _PERMUTATIONS = tuple((_seeded(i, "a"), _seeded(i, "b")) for i in range(MINHASH_PERMUTATIONS))
 
 
@@ -54,6 +56,11 @@ class Overlap:
 
 def join_digit_groups(text: str) -> str:
     return _GROUPED_NUMBER.sub(lambda match: match.group().replace(",", ""), text)
+
+
+def plain_names(text: str) -> str:
+    joined = _INITIALS.sub(lambda match: match.group().replace(".", "") + " ", text)
+    return _POSSESSIVE.sub("", joined)
 
 
 def split_words(text: str) -> list[Word]:

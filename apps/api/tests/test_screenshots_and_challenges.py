@@ -1025,7 +1025,7 @@ def test_the_api_contract_lists_every_current_rule_version():
 
 def test_rule_versions_must_exist(store, client):
     current = [
-        "lumen.rules.v0.2", "lumen.rules.v0.4", "lumen.evidence.v0.5", "lumen.independence.v0.2", "lumen.matrix.v0.2",
+        "lumen.rules.v0.2", "lumen.rules.v0.4", "lumen.evidence.v0.5", "lumen.independence.v0.3", "lumen.matrix.v0.2",
         "lumen.framing.v0.3",
     ]
     for version in current:

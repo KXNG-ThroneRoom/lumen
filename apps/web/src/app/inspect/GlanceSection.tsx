@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { claimStatus, countOf } from './format';
+import { claimStatus, countOf, sourceCount } from './format';
 import { summarize, type Glance } from './glance';
 import type { BackgroundContext, DocumentBriefing, UnmentionedDetails } from './types';
 import styles from './inspect.module.css';
@@ -88,7 +88,9 @@ export function Tally({ briefing }: { briefing: DocumentBriefing }) {
         </div>
         <div className={styles.tallyItem}>
           <dt>{glance.independentSources === 1 ? 'Independent source' : 'Independent sources'}</dt>
-          <dd>{glance.independentSources ?? 'Not known'}</dd>
+          <dd>
+            {glance.independentSources === null ? 'Not known' : sourceCount(glance.independentSources, glance.sourcesMayBeTooHigh)}
+          </dd>
         </div>
       </dl>
       <p className={styles.muted}>

@@ -2,6 +2,20 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-24 — Related coverage that fits the story, and a more careful count of sources
+
+Found by using Lumen on three real articles and one screenshot. Grouping rules are now `lumen.independence.v0.3`, so stored reports are grouped again on the next analysis.
+
+- **UK, US, EU, UN and AI are searched for.** Words under three letters were dropped, so a story on the UK economy was searched without "UK". GDELT refuses such short words, so it gets longer forms. It also gets dates around the article's, so an older story is not matched with new ones. "Pakistan's" is now searched as "Pakistan".
+- **Searches made from a claim always name something.** "Death toll rose" now also carries a name from the headline.
+- **Related articles are judged by how they open.** Names near the top of both articles now count, and only a comparable length of a long text is read. An earnings call no longer passes on a few common names, and short reports on the same dispute are no longer dropped.
+- **If nothing related is found, the page says so,** and names outlets that Google News lists with a similar headline, wire services first. Lumen does not open those links, because they hide the publisher's address.
+- **Reports by AP, Reuters and AFP in the news feeds rank higher** when the feed names them as the author.
+- **More wire credits are recognized:** short closing credits such as "AP/Reuters" and "(Outlet with AFP)", an agency after a person's name in the author field, "Associated Press writers ... contributed", and two more agencies, Press Trust of India and Deutsche Presse-Agentur. An article that credits two agencies does not join their stories into one source.
+- **The count says "up to"** when a note says it may be too high. The new field is `streams_may_be_too_high`.
+- **Not fixed:** stories older than the news feeds still depend on GDELT, which often refuses or does not answer. In the last check, the month-old UK story still had nothing to compare.
+- **Checked on the same four inputs,** which were in view while the rules were written, so this does not show how they do on new articles.
+
 ## 2026-12-24 — The result page says what the sources show
 
 Found by using Lumen on one real article and one screenshot of made-up news. Rules are now `lumen.rules.v0.4`, `lumen.evidence.v0.5` and `lumen.unmentioned.v0.3`, and the prompt `unmentioned_details` is version 2, so stored evidence and details are made again on the next analysis. No point value, cap or width changed.

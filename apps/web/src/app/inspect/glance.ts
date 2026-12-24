@@ -6,6 +6,7 @@ export type Glance = {
   claims: number;
   articles: number;
   independentSources: number | null;
+  sourcesMayBeTooHigh: boolean;
   compared: boolean;
   onlySharedOrigin: boolean;
   differing: number;
@@ -75,6 +76,7 @@ export function summarize(briefing: DocumentBriefing): Glance {
     claims: claims.length,
     articles,
     independentSources,
+    sourcesMayBeTooHigh: briefing.independence_summary.streams_may_be_too_high === true,
     compared: articles > 1,
     onlySharedOrigin: articles > 1 && independentSources === 1,
     differing: claims.filter(reportsDiffer).length,

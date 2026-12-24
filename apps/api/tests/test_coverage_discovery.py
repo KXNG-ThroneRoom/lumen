@@ -242,10 +242,10 @@ def test_claim_searches_are_recorded_with_their_claims_and_opinions_are_not_sear
     search_record = discover(store, subject, search(hits()), {}).metadata.discovery
 
     assert [(item.claim_id, item.query) for item in search_record.claim_searches] == [
-        ("c3", "crews pumped forty flooded basements"), ("c2", "valmont said money requested twice"),
+        ("c3", "salt point crews pumped forty flooded"), ("c2", "valmont said money requested twice"),
     ]
     assert search_record.services[0].sent_queries == [
-        QUERY, WIRE_QUERY, "crews pumped forty flooded basements", "valmont said money requested twice",
+        QUERY, WIRE_QUERY, "salt point crews pumped forty flooded", "valmont said money requested twice",
     ]
 
 

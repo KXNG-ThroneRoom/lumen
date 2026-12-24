@@ -417,6 +417,7 @@ const glanceExpected = {
   claims: 7,
   articles: 3,
   independentSources: 1,
+  sourcesMayBeTooHigh: false,
   compared: true,
   onlySharedOrigin: true,
   differing: 2,
@@ -472,7 +473,7 @@ for (const status of apiStatuses) {
 const formatModule = ts.transpileModule(formatSource, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText;
-const { claimStatus, joinReason, ruleTopic, withoutRuleCodes } = await import(
+const { claimStatus, joinReason, ruleTopic, sourceCount, withoutRuleCodes } = await import(
   `data:text/javascript;base64,${Buffer.from(formatModule).toString('base64')}`
 );
 if (new Set(apiStatuses.map((status) => claimStatus(status).label)).size !== apiStatuses.length) {
@@ -491,6 +492,9 @@ const plainWordings = [
   [withoutRuleCodes('counted under R3_CONTRADICTION'), 'counted under contradiction'],
   [withoutRuleCodes('R3_ADDED_LATER: point capped at 0.50'), 'another rule: point capped at 0.50'],
   [ruleTopic('contradiction'), 'Contradiction'],
+  [sourceCount(4, true), 'up to 4'],
+  [sourceCount(4, false), '4'],
+  [sourceCount(1, true), '1'],
 ];
 for (const [shown, expected] of plainWordings) {
   if (shown !== expected) throw new Error(`a reader would see "${shown}" instead of "${expected}"`);
@@ -516,6 +520,8 @@ const wordingChecks = [
   ['BriefingSection', "countOf(questions.length, 'open question', 'open questions')", true],
   ['GlanceSection', "countOf(glance.detailsListed, 'detail', 'details')", true],
   ['UnmentionedSection', 'Not in this article: ', true],
+  ['GlanceSection', 'sourceCount(glance.independentSources, glance.sourcesMayBeTooHigh)', true],
+  ['SourcesSection', 'summary.streams_may_be_too_high', true],
 ];
 for (const [name, fragment, wanted] of wordingChecks) {
   if (resultPageSources[name].includes(fragment) !== wanted) {

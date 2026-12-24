@@ -17,6 +17,7 @@ import {
   metaList,
   metaNumber,
   metaText,
+  sourceCount,
   webAddress,
 } from './format';
 import { FramingPanel } from './FramingPanel';
@@ -127,7 +128,10 @@ function challengeTargets(briefing: DocumentBriefing | null, coverage: CoverageR
       kind: 'coverage_report',
       id: coverage.report_id,
       label: 'The count of independent sources',
-      quotedText: `${coverage.total_articles} articles, ${coverage.independent_evidence_streams} independent sources`,
+      quotedText: `${coverage.total_articles} articles, ${sourceCount(
+        coverage.independent_evidence_streams,
+        coverage.streams_may_be_too_high,
+      )} independent sources`,
       ruleVersion: coverage.rule_version,
     });
   }

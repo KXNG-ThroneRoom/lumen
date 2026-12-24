@@ -17,6 +17,7 @@ from ..storage import StorageError, Store
 from .discovery import (
     DEFAULT_MAX_CANDIDATES,
     MAX_CANDIDATES,
+    SearchWindow,
     default_client,
     discover_urls,
     failure_warnings,
@@ -42,6 +43,10 @@ EVENT_OPERATION = "coverage_clustered"
 ENOUGH_RELATED = 6
 MAX_DAYS_APART = 30
 MIN_QUERY_TERMS_FOUND = 0.5
+NOTHING_RELATED = (
+    "The search found no other report on this story that Lumen could open. Other coverage may exist, so this does not show "
+    "that no one else reported it."
+)
 
 _persist_lock = Lock()
 
@@ -116,7 +121,8 @@ def _discover(
 ) -> tuple[list[CoverageDocument], list[str], DiscoveryRecord]:
     runs = store.list_records("extraction_run", subject_id=subject.document_id)
     claims = _searchable_claims(runs[-1]) if runs else []
-    plan = plan_searches(subject.title, claims)
+    plan = plan_searches(subject.title, claims, subject.ranked_names)
+    moment, days = subject.published.moment, timedelta(days=MAX_DAYS_APART)
     active = client or default_client()
     try:
         found = discover_urls(
@@ -125,6 +131,7 @@ def _discover(
             exclude=[url for document in (subject, *known) for url in document.page_urls.values()],
             max_candidates=max_candidates,
             extra_queries=plan.queries[1:],
+            window=SearchWindow(moment - days, moment + days) if moment else None,
         )
     finally:
         if client is None:
@@ -160,12 +167,14 @@ def _discover(
                 kept.append(candidate)
             elif not _is_related(subject, candidate, found.queries):
                 unrelated.append(document_id)
-            elif subject.published.within(candidate.published, timedelta(days=MAX_DAYS_APART)) is False:
+            elif subject.published.within(candidate.published, days) is False:
                 distant.append(document_id)
             else:
                 originals += not any(_is_copy(item, candidate, JOINING_KINDS) for item in compared)
                 kept.append(candidate)
     warnings = [*found.warnings, *failure_warnings(failed)]
+    if not kept and not distant and any(service.outcome == "answered" for service in found.services):
+        warnings.insert(0, NOTHING_RELATED)
     for reason, left_out in (
         ("they are the same article as one already included", repeated),
         ("they share few names with the subject article, or few of the words searched for", unrelated),
@@ -282,10 +291,11 @@ def analyze_coverage(
     documents = [subject, *related]
     receipts, graph = group_documents(documents)
     total, streams = len(documents), len(graph.clusters)
+    too_high = streams > 1 and graph.may_be_too_high
     if total > streams:
         warnings.insert(
             0,
-            f"{total} articles analyzed across {streams} independent evidence streams; "
+            f"{total} articles analyzed across {'up to ' if too_high else ''}{streams} independent evidence streams; "
             "article count is not proof of independence.",
         )
     warnings.extend(_scope_warnings(subject, related, receipts))
@@ -297,6 +307,7 @@ def analyze_coverage(
         analyzed_document_ids=[item.document_id for item in documents],
         total_articles=total,
         independent_evidence_streams=streams,
+        streams_may_be_too_high=too_high,
         clusters=graph.clusters,
         cross_stream_overlaps=graph.cross_stream_overlaps,
         dependency_signals=graph.signals,

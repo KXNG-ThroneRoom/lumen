@@ -90,6 +90,7 @@ class IndependenceSummary(_Strict):
     report_id: str | None
     total_articles: int = Field(ge=1)
     independent_evidence_streams: int | None = Field(ge=1)
+    streams_may_be_too_high: bool = False
     warnings: list[str]
 
 
@@ -252,6 +253,7 @@ def _independence(stages: _Stages) -> IndependenceSummary:
             report_id=report.report_id,
             total_articles=report.total_articles,
             independent_evidence_streams=report.independent_evidence_streams,
+            streams_may_be_too_high=report.streams_may_be_too_high,
             warnings=[*([] if report.rule_version == INDEPENDENCE_RULE_VERSION else [OLDER_COVERAGE_RULES]), *report.warnings],
         )
     if stages.evidence is not None and stages.compared:
