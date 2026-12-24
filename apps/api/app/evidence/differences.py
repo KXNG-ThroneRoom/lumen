@@ -363,7 +363,11 @@ ONE_OF_SEVERAL_NOTE = (
 
 def _figures_at_issue(claim: Reading, found: list[_Compared]) -> int:
     matched = {entry.wanted.index for entry in found}
-    harmed = {item.index for item in claim.quantities if _harm(claim, item)}
+    harmed = {
+        item.index
+        for item in claim.quantities
+        if _harm(claim, item) and (item.head is None or item.head in KILLED | INJURED or item.nouns & PERSONS)
+    }
     acted = {
         item.index
         for item in claim.quantities

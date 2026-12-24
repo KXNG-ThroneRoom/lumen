@@ -854,6 +854,128 @@ def test_every_fixed_sentence_is_neutral():
         assert require_neutral(require_no_intent_words(text)) == text
 
 
+STRIKE_TITLE = "Halifax dockworkers reject offer as automation strike goes on"
+STRIKE = (
+    "Dockworkers in Halifax voted on Tuesday to reject the port's contract offer, union president Maria Devlin said. "
+    "The employers want automated cranes at the container terminal.\n\n"
+    "Devlin said the strike over automation and pensions began in March 2026. The arbitration board has not met. "
+    "The port handles most of the containers on the Atlantic coast."
+)
+DEVLIN = (
+    "Maria Devlin is a Canadian union president from Halifax. She leads the dockworkers at the port. "
+    "She was first elected in 2017."
+)
+DEVLIN_PAGE = """== Early life ==
+Devlin grew up near the Halifax container terminal, where the cranes and the strike of dockworkers were family talk.
+== Apprenticeship ==
+In 1981 the young dockworkers of Halifax voted to reject a contract on cranes and pensions at the port.
+== Union leadership ==
+In 2026 the dockworkers began a strike over automation, after the employers ordered automated cranes for the terminal.
+She collects stamps, and in 2026 she showed part of the collection at a fair in the autumn.
+== Arbitration ==
+The arbitration board on pensions was named in 2025, and the union said the employers had refused it a seat on the board.
+The minister was asked about the dockworkers, the pensions and the arbitration board, and gave this answer:
+The following table lists every strike, contract, crane and pension dispute of the dockworkers at the port.
+== Personal life ==
+Her partner also worked on the cranes, took the pension and joined the strike of dockworkers in 2026.
+== References ==
+Halifax dockworkers strike automation pensions arbitration board cranes terminal containers employers, 2026.
+"""
+
+
+def look_up_strike(store: Store, wiki: Wiki, *topics: dict):
+    document = add(store, STRIKE, title=STRIKE_TITLE, published_at="2026-12-01")
+    return look_up_background(document, store, naming(*topics), client=wiki.client)
+
+
+def test_a_person_gets_the_passages_that_bear_on_the_story_in_page_order(store, wiki):
+    wiki.add("Maria Devlin", DEVLIN, "Canadian trade unionist", DEVLIN_PAGE)
+    (topic,) = look_up_strike(store, wiki, person("Maria Devlin", "Maria Devlin")).result.topics
+    assert topic.history_heading == "Union leadership; Arbitration"
+    assert topic.history == [
+        "In 2026 the dockworkers began a strike over automation, after the employers ordered automated cranes for the "
+        "terminal.",
+        "The arbitration board on pensions was named in 2025, and the union said the employers had refused it a seat on "
+        "the board.",
+    ]
+    assert topic.shortened and len(" ".join(topic.history)) <= MAX_HISTORY_CHARS
+
+
+def test_a_page_whose_text_does_not_bear_on_the_story_shows_no_history(store, wiki):
+    stamps = "== Hobbies ==\nIn 2026 she showed her stamps, her coins and her garden at a fair in the autumn."
+    wiki.add("Maria Devlin", DEVLIN, "Canadian trade unionist", stamps)
+    (topic,) = look_up_strike(store, wiki, person("Maria Devlin", "Maria Devlin")).result.topics
+    assert (topic.history_heading, topic.history) == (None, [])
+
+
+def test_without_a_bearing_passage_the_latest_of_the_history_section_is_shown(store, wiki):
+    years = " ".join(f"The society held its yearly fair in {year} and printed a small booklet." for year in range(1900, 1990, 5))
+    history = f"== History ==\n{years}\nIn 1995 the society moved its archive.\nIn 2019 it opened a museum of stamps."
+    wiki.add("Maria Devlin", DEVLIN, "Canadian trade unionist", history)
+    (topic,) = look_up_strike(store, wiki, person("Maria Devlin", "Maria Devlin")).result.topics
+    assert topic.history == ["In 1995 the society moved its archive.", "In 2019 it opened a museum of stamps."]
+    assert topic.history_heading == "History" and topic.shortened
+
+
+def test_a_lead_sentence_already_shown_is_not_repeated_as_history(store, wiki):
+    told = "In 2026 the dockworkers began a strike over automated cranes, pensions and the arbitration board."
+    wiki.add("Maria Devlin", f"{DEVLIN}\n{told}", "Canadian trade unionist")
+    (topic,) = look_up_strike(store, wiki, person("Maria Devlin", "Maria Devlin")).result.topics
+    assert told in " ".join([topic.summary, *topic.more]) and topic.history == []
+
+
+@pytest.mark.parametrize(
+    ("asked", "found", "description"),
+    [
+        ("Halifax port conflict", "Insurgency at the port of Halifax", None),
+        ("2026 Halifax revolt", "Autumn Uprising", "2026 mass uprising in Halifax"),
+    ],
+)
+def test_another_word_for_the_same_kind_of_event_still_finds_the_page(store, wiki, asked, found, description):
+    lead = "It grew from the strike of Halifax dockworkers over automation and pensions, when Devlin and the union left."
+    wiki.add(found, lead, description)
+    wiki.found = [found]
+    assert titles(look_up_strike(store, wiki, deal(asked, "Halifax"))) == [found]
+
+
+@pytest.mark.parametrize(
+    ("asked", "found", "description"),
+    [
+        ("2026 Halifax revolt", "Autumn Uprising", "Mass uprising in Halifax"),
+        ("2026 Halifax revolt", "Autumn Uprising", "1919 mass uprising in Halifax"),
+        ("2026 Halifax revolt", "Halifax Autumn Fair", "2026 fair in Halifax"),
+        ("Halifax port conflict", "Halifax", "City in Canada"),
+        ("Halifax port revolution", "Port of Halifax", "2026 harbour in Halifax"),
+    ],
+)
+def test_a_near_match_on_the_event_is_still_refused(store, wiki, asked, found, description):
+    lead = "It concerns the strike of Halifax dockworkers over automation and pensions, when Devlin and the union left."
+    wiki.add(found, lead, description)
+    wiki.found = [found]
+    assert titles(look_up_strike(store, wiki, deal(asked, "Halifax"))) == []
+
+
+@pytest.mark.parametrize(
+    ("topic", "text", "grounded"),
+    [
+        (deal("Economy of the United Kingdom", "UK economy"), "The UK economy shrank in May. The UK said so.", True),
+        (deal("Economy of the United Arab Emirates", "UK economy"), "The UK economy shrank in May. The UK said so.", False),
+        (deal("2024 Kenya protests", "youth-led demonstrations"), "Kenya marks the youth-led demonstrations of 2024.", True),
+        (deal("2019 Kenya protests", "youth-led demonstrations"), "Kenya marks the youth-led demonstrations of 2024.", False),
+        (deal("Kenya protests", "youth-led demonstrations"), "Kenya marks the youth-led demonstrations of 2024.", False),
+        (deal("2024 Peru protests", "youth-led demonstrations"), "Kenya marks the youth-led demonstrations of 2024.", False),
+        (
+            organisation("2024 Kenya protests", "youth-led demonstrations"),
+            "Kenya marks the youth-led demonstrations of 2024.",
+            False,
+        ),
+    ],
+)
+def test_which_reworded_titles_may_be_sent_to_wikipedia(store, wiki, topic, text, grounded):
+    run = look_up(store, wiki, topic, text=text)
+    assert run.result.sent_titles == ([topic["title"]] if grounded else [])
+
+
 def test_new_code_carries_no_comments_or_docstrings():
     for path in (Path(background.__file__), Path(government_sites.__file__), Path(__file__)):
         source = path.read_text(encoding="utf-8")
