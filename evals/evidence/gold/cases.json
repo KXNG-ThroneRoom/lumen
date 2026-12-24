@@ -1135,6 +1135,172 @@
           "https://check.example.org/salt-point"
         ]
       }
+    },
+    {
+      "id": "denial-beside-accusation",
+      "category": "rule_overreach",
+      "claim": "The Orvane Front has denied any involvement in the depot attack.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "report",
+          "text": "Police blamed the depot attack on the Orvane Front, a group banned last spring. Buses were rerouted for the day."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "report",
+          "evidence_quote": "Police blamed the depot attack on the Orvane Front, a group banned last spring.",
+          "stance": "insufficient",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ],
+      "swap": [
+        "Orvane Front",
+        "Marlow League"
+      ]
+    },
+    {
+      "id": "denial-in-other-words",
+      "category": "rule_overreach",
+      "claim": "The Orvane Front has denied any involvement in the depot attack.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "report",
+          "text": "The Orvane Front condemned the depot attack and said it does not strike public places. Buses were rerouted for the day."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "report",
+          "evidence_quote": "The Orvane Front condemned the depot attack and said it does not strike public places.",
+          "stance": "insufficient",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ],
+      "swap": [
+        "Orvane Front",
+        "Marlow League"
+      ]
+    },
+    {
+      "id": "year-since-is-not-the-event",
+      "category": "rule_overreach",
+      "claim": "Mayor Dell signed the 2026 harbor bill into law.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "report",
+          "text": "Dell signed the first harbor bill since 2018 as fees climbed. Gulls circled the pier."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "report",
+          "evidence_quote": "Dell signed the first harbor bill since 2018 as fees climbed.",
+          "stance": "insufficient",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "figure-for-another-group",
+      "category": "rule_overreach",
+      "claim": "Nearly 11,000 tenants are facing removal proceedings in Orvane.",
+      "expected_stance": "insufficient",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 0,
+      "documents": [
+        {
+          "id": "report",
+          "text": "This year has seen a record number of tenants facing removal proceedings in Orvane while 4,970 tenants have already left. The office opens at nine."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "report",
+          "evidence_quote": "This year has seen a record number of tenants facing removal proceedings in Orvane while 4,970 tenants have already left.",
+          "stance": "insufficient",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "denial-then-admission",
+      "category": "real_contradiction",
+      "claim": "The Orvane Front has denied any involvement in the depot attack.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "report",
+          "text": "The Orvane Front admitted involvement in the depot attack. Buses were rerouted for the day."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "report",
+          "evidence_quote": "The Orvane Front admitted involvement in the depot attack.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ],
+      "swap": [
+        "Orvane Front",
+        "Marlow League"
+      ]
+    },
+    {
+      "id": "event-in-another-year",
+      "category": "real_contradiction",
+      "claim": "Mayor Dell signed the harbor bill in 2026.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "report",
+          "text": "Dell signed the harbor bill in 2018. Gulls circled the pier."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "report",
+          "evidence_quote": "Dell signed the harbor bill in 2018.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
+    },
+    {
+      "id": "figure-for-the-same-group",
+      "category": "real_contradiction",
+      "claim": "Nearly 11,000 tenants are facing removal proceedings in Orvane.",
+      "expected_stance": "contradicted",
+      "expected_supporting_streams": 0,
+      "expected_contradicting_streams": 1,
+      "documents": [
+        {
+          "id": "report",
+          "text": "Some 4,970 tenants are facing removal proceedings in Orvane, the housing office said. The office opens at nine."
+        }
+      ],
+      "proposals": [
+        {
+          "document": "report",
+          "evidence_quote": "Some 4,970 tenants are facing removal proceedings in Orvane, the housing office said.",
+          "stance": "contradicted",
+          "rationale": "The passage addresses the claim's wording."
+        }
+      ]
     }
   ]
 }

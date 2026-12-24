@@ -462,7 +462,7 @@ Compares a document's extracted claims with passages quoted from other stored do
 
 Unless `deterministic_only` is true, the claims and the closest sentences from each document are sent to the selected model provider, one call per document for every 20 claims, with up to four documents compared at once. If one call fails, the run fails, and up to three calls already under way still finish, are recorded and may be billed. This may cost money. Identical calls already recorded are replayed.
 
-Response: an `EvidenceRun`. Each evidence quote is one passage of at most 50 words and 360 characters, and full article text is never included.
+Response: an `EvidenceRun`. Each evidence quote is one passage of at most 60 words and 360 characters, and full article text is never included.
 
 | Field | Meaning |
 | --- | --- |
@@ -471,7 +471,7 @@ Response: an `EvidenceRun`. Each evidence quote is one passage of at most 50 wor
 | `subject_cluster_id` | The article's own stream in this run. Passages from it are never counted. Null on runs stored before this field existed. |
 | `method`, `deterministic` | `model_assisted` and `false`, or `deterministic_rule` and `true`. |
 | `model`, `prompt_id`, `prompt_version` | Null when no model was used. |
-| `rule_version` | `lumen.evidence.v0.3`. A run stored under older rules is never reused by an analysis. It can still be read back, with its own version, and stays in the briefing until the document is analyzed again. |
+| `rule_version` | `lumen.evidence.v0.4`. A run stored under older rules is never reused by an analysis. It can still be read back, with its own version, and stays in the briefing until the document is analyzed again. |
 | `claim_summaries[]` | One per claim, described below. |
 | `rejected_edges[]` | Proposals code refused: `claim_id`, `evidence_document_id`, `proposed_quote` (cut to 300 characters), `proposed_stance`, `reason`. |
 | `llm_calls`, `limitations`, `created_at` | As for claim extraction. `limitations` ends with notes specific to the run. |
@@ -501,11 +501,16 @@ Response: an `EvidenceRun`. Each evidence quote is one passage of at most 50 wor
 
 Any other `insufficient` from the rules means they could not tell, so it is not a disagreement.
 
-The rules also read every related sentence in each document, not only the ones the model chose. A supporting or contradicting sentence the model did not return is added as its own edge with `checker_method: "deterministic_rule"` and a null `second_checker_stance`, at most three per side for each claim and document. An added contradiction always has `checkers_disagree` set. Added support has it set only if the model labeled another passage in that document `contradicted` or `conflicting`.
+The rules also read every related sentence in each document, not only the ones the model chose. A supporting or contradicting sentence the model did not return is added as its own edge with `checker_method: "deterministic_rule"`, at most three per side for each claim and document.
+
+- If it carries every name, key word and action of the claim, and the claim is not itself a denial, it is listed on its side with a null `second_checker_stance` and counts like any other passage.
+- Otherwise it is not counted. It is listed in `context_edges` with `stance: "insufficient"` and the rules' reading in `second_checker_stance`, the same as a passage the model called `insufficient`.
+
+An added contradiction always has `checkers_disagree` set. Added support has it set only if the model labeled another passage in that document `contradicted` or `conflicting`.
 
 Without a model, `checker_method` is `deterministic_rule` and `second_checker_stance` is null. `model_assisted` is reserved for passages the second checker did not read; none are produced today.
 
-**Rejections.** `quote_not_found`, `quote_too_long` (over 50 words or 360 characters, measured on the text found in the document), `quote_too_short` (only filler words, or a single word under 12 characters), `quote_multi_sentence`, `empty_quote`, `unknown_claim` (the model named a claim it was not given), `embedded_instruction` (the passage touches text that reads as a command to a model) and `self_reference` (the article itself, or a stored copy with identical text, was offered as its own evidence). Repeated proposals for one passage are merged. If they carry opposite labels, the passage is `conflicting`.
+**Rejections.** `quote_not_found`, `quote_too_long` (over 60 words or 360 characters, measured on the text found in the document), `quote_too_short` (only filler words, or a single word under 12 characters), `quote_multi_sentence`, `empty_quote`, `unknown_claim` (the model named a claim it was not given), `embedded_instruction` (the passage touches text that reads as a command to a model) and `self_reference` (the article itself, or a stored copy with identical text, was offered as its own evidence). Repeated proposals for one passage are merged. If they carry opposite labels, the passage is `conflicting`.
 
 **Length limits.** Sentences over the quote limits are never shown to the model or compared. `limitations` names documents where a related sentence was left out for this reason.
 
@@ -794,6 +799,8 @@ Each lookup is stored as a `background_context` record, with the dropped topics 
 | `undisputed_supporting_streams`, `disputed_supporting_streams` | The supporting streams split in two. A stream is disputed if the second checker read any of its supporting passages as `contradicted` or `conflicting`. Only undisputed streams earn points. |
 | `supporting_quotes`, `contradicting_quotes`, `conflicting_quotes` | Exact passages with document, offsets, source type and checker details, including `second_checker_stance`. `conflicting_quotes` holds passages that point both ways. `same_stream_as_article` marks passages that are listed but never counted. |
 | `prior_checks` | Earlier examinations as context. They never affect the band. |
+| `disputed_quotes` | Passages the checkers disagree on that count for neither side, in the same shape. All of them are listed. |
+| `related_quotes`, `related_quotes_total` | Passages on the same subject that did not settle the claim, in the same shape: at most five, taking one from each stream first, and the full number of differently worded ones. Passages with the same words are listed once. An uncounted supporting passage is listed here unless it is flagged. They never affect a count or the band. |
 | `skipped_passages[]` | Related sentences left out of the comparison, copied from the evidence run. They never affect the band. |
 
 **Scoring rules (`lumen.rules.v0.3`).** Code in `apps/api/app/scoring_v3.py`. A checkable claim starts at point 0.20 with 0.12 on each side. "Widens" adds to each side.
@@ -855,7 +862,7 @@ Files a challenge to an output or a rule, or a publisher's reply. This is the AP
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `target_kind` | string | yes | `claim`, `evidence_edge`, `coverage_report`, `framing_detection`, `rule_version` or `briefing`. |
-| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version must be one Lumen uses now (`lumen.rules.v0.2`, `lumen.rules.v0.3`, `lumen.evidence.v0.3`, `lumen.independence.v0.2`, `lumen.matrix.v0.2`, `lumen.framing.v0.3`, `lumen.unmentioned.v0.1`, `lumen.background.v0.2`) or one recorded in the store. |
+| `target_id` | string | yes | Must exist for that document. A headline difference counts as a `framing_detection`. A rule version must be one Lumen uses now (`lumen.rules.v0.2`, `lumen.rules.v0.3`, `lumen.evidence.v0.4`, `lumen.independence.v0.2`, `lumen.matrix.v0.2`, `lumen.framing.v0.3`, `lumen.unmentioned.v0.1`, `lumen.background.v0.2`) or one recorded in the store. |
 | `subject_document_id` | string/null | unless `rule_version` | The document the output belongs to. |
 | `quoted_text` | string | yes | Up to 300 characters. |
 | `failure_mode`, `proposed_correction` | string | yes | Up to 1,000 characters each. |

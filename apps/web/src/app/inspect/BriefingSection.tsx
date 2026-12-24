@@ -11,8 +11,8 @@ const CLAIMS_ALWAYS_SHOWN = 5;
 const QUESTIONS_SHOWN = 5;
 
 function hasPassages(claim: ScoredClaim): boolean {
-  const quoted = claim.supporting_quotes.length + claim.contradicting_quotes.length + claim.conflicting_quotes.length;
-  return quoted + (claim.skipped_passages?.length ?? 0) > 0;
+  const quoted = claim.supporting_quotes.length + claim.contradicting_quotes.length + claim.conflicting_quotes.length + (claim.disputed_quotes?.length ?? 0);
+  return quoted + (claim.skipped_passages?.length ?? 0) + (claim.related_quotes?.length ?? 0) > 0;
 }
 
 function statusCounts(briefing: DocumentBriefing): string {
