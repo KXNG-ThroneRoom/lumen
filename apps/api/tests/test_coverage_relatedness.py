@@ -68,6 +68,17 @@ def test_two_reports_that_open_on_the_same_people_and_places_are_related():
     assert share_event(left, right) and share_event(right, left)
 
 
+def test_a_short_follow_up_that_shares_names_from_deep_in_the_article_is_related():
+    subject = FERRY.replace("Shipowner", "The weather was calm and the water was cold that night. " * 20 + "Shipowner")
+    follow_up = (
+        "Fjordline Marine said lawyer Inga Rusk and engineer Nils Aven would not comment. Police questioned Captain Oleg "
+        "Marsh, and shipowner Bram Tolle has not spoken."
+    )
+    left, right = document("a", subject, "Ferry sinks off coast"), document("b", follow_up, "Fjordline Marine silent")
+
+    assert share_event(left, right) and share_event(right, left)
+
+
 def test_another_story_from_the_same_place_is_not_related():
     left, right = document("a", FERRY, "Ferry sinks off Velland"), document("b", SAME_COUNTRY, "Velland farmers block roads")
 
@@ -208,10 +219,15 @@ BODY = "The vote passed late on Friday after a long debate."
         ("AP/Reuters", {"Associated Press", "Reuters"}),
         ("Reuters, AFP and AP", {"Reuters", "Agence France-Presse", "Associated Press"}),
         ("(Harbor TV with AFP)", {"Agence France-Presse"}),
+        ("(Harbor TV with Reuters and AP)", {"Reuters", "Associated Press"}),
+        ("(Harbor TV with AP, AFP and Reuters)", {"Associated Press", "Agence France-Presse", "Reuters"}),
+        ("(AP, AFP and dpa)", {"Associated Press", "Agence France-Presse", "Deutsche Presse-Agentur"}),
         ("(AP, dpa)", {"Associated Press", "Deutsche Presse-Agentur"}),
         ("AFP", {"Agence France-Presse"}),
         ("PTI\n\nPublished - March 3, 2026 02:04 pm IST", {"Press Trust of India"}),
         ("With Reuters", {"Reuters"}),
+        ("(With inputs from PTI)", {"Press Trust of India"}),
+        ("With agency inputs from Reuters and AFP", {"Reuters", "Agence France-Presse"}),
     ],
 )
 def test_short_closing_credits_are_recognized(store, ending, labels):
@@ -230,6 +246,8 @@ def test_a_capital_agency_name_after_the_last_sentence_is_a_credit():
     "text",
     [
         f"{BODY}\n\nPhoto: AP/Reuters",
+        f"{BODY}\n\n(Photos with AFP)",
+        f"{BODY}\n\n(Harbor TV video and graphics with Reuters)",
         f"{BODY}\n\nShe left with Reuters to cover the war",
         f"{BODY}\n\nFollow the AP exam timetable (students with AP classes)",
         f"{BODY}\n\nThe app maker said it would appeal (more on this with our reporter)",
@@ -253,6 +271,7 @@ def test_other_closing_lines_are_not_credits(text):
         ("Michael Bloomberg", None),
         ("Jo Marsh, former Reuters editor", None),
         ("Pat Knapp", None),
+        ("Jo Marsh, former AP", None),
         ("Reuters Institute fellow Jo Marsh", None),
     ],
 )

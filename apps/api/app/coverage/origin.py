@@ -175,11 +175,14 @@ _WIRE_PARENTHETICAL = {
 }
 _ANY_AGENCY = "|".join(f"(?i:{wire.name})|{wire.codes}" for wire in WIRE_SERVICES)
 _AGENCY_LIST = rf"(?:{_ANY_AGENCY})(?:\s*(?:/|,\s*and\b|,|&|\+|\band\b)\s*(?:{_ANY_AGENCY}))*"
+_WITH_INPUTS = r"(?:(?i:with)\s+(?:[a-z]+\s+){0,2}(?:inputs?|material)\s+from\s+)"
 _CLOSING_CREDITS = (
-    re.compile(rf"^[^\w\n©]*(?:(?i:with)\s+)?(?P<agencies>{_AGENCY_LIST})[^\w\n]*$"),
-    re.compile(rf"\((?:[^\n().!?:]{{1,60}}(?:\s(?:with|and)\s+|\s*/\s*))?(?P<agencies>{_AGENCY_LIST})\)[^\w\n]*$"),
+    re.compile(rf"^[^\w\n©]*(?:{_WITH_INPUTS}|(?i:with)\s+)?(?P<agencies>{_AGENCY_LIST})[^\w\n]*$"),
+    re.compile(rf"\((?:{_WITH_INPUTS}|[^\n().!?:]{{1,60}}?(?:\s(?:with|and)\s+|\s*/\s*))??(?P<agencies>{_AGENCY_LIST})\)[^\w\n]*$"),
     re.compile(r"[.!?”\"'’)\]]\s+(?P<agencies>(?:AP|AFP|REUTERS|PTI)(?:/(?:AP|AFP|REUTERS|PTI))*)[^\w\n]*$"),
 )
+_IMAGE_WORD = re.compile(rf"\b{_IMAGE}\b", re.I)
+_FORMER = re.compile(r"\b(?:former|formerly|ex)\b", re.I)
 _FOOTER_LINE = re.compile(r"\s*(?:(?:first\s+)?published|(?:last\s+)?updated|copyright)\b[^\n]{0,120}|\s*©[^\n]{0,120}", re.I)
 _VIA_STORYFUL = re.compile(r"\bvia\s+Storyful\b", re.I)
 
@@ -235,7 +238,10 @@ def _closing_agencies(document: CoverageDocument) -> tuple[str, frozenset[str]]:
         start = text.rfind("\n", 0, end) + 1
     line = text[start:end]
     for pattern in _CLOSING_CREDITS:
-        if (match := pattern.search(line)) and not _is_image_credit(text, start + match.start("agencies")):
+        match = pattern.search(line)
+        if match is None or _IMAGE_WORD.search(line[match.start() : match.start("agencies")]):
+            continue
+        if not _is_image_credit(text, start + match.start("agencies")):
             listed = match["agencies"]
             names = {wire.label for wire in WIRE_SERVICES if re.search(rf"(?<!\w)(?:(?i:{wire.name})|{wire.codes})(?!\w)", listed)}
             return match.group().strip(), frozenset(names)
@@ -251,7 +257,7 @@ def _wire_credit(document: CoverageDocument, wire: WireService) -> str | None:
         if field and exact.fullmatch(field.strip()):
             return field
     for author in document.authors:
-        if _WIRE_AUTHOR[wire.label].search(author.strip()):
+        if _WIRE_AUTHOR[wire.label].search(author.strip()) and not _FORMER.search(author):
             return author
     for pattern in _WIRE_PATTERNS[wire.label]:
         for match in pattern.finditer(text):

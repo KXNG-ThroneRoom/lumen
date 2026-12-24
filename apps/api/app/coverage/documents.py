@@ -288,8 +288,6 @@ def _same_opening(left: CoverageDocument, right: CoverageDocument) -> bool:
 
 
 def share_event(left: CoverageDocument, right: CoverageDocument) -> bool:
-    if left.lead_names and right.lead_names and not left.lead_names & right.lead_names:
-        return False
     shorter = min(len(left.fingerprint.words), len(right.fingerprint.words))
     compared = max(MIN_COMPARED_WORDS, MAX_LENGTH_RATIO * shorter)
     left, right = left.opening(compared), right.opening(compared)
