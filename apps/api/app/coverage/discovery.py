@@ -395,7 +395,11 @@ def discover_urls(
     warnings.extend(chain.from_iterable(answer.warnings for answer in answers))
     chosen = rank_candidates(results, exclude)[:max_candidates]
     if not chosen:
-        warnings.append("The search for related coverage found no articles that could be opened.")
+        warnings.append(
+            "The search for related coverage found no articles that could be opened."
+            if any(service.outcome == "answered" for service in services)
+            else "No search service answered, so related coverage could not be looked for. Other coverage may exist."
+        )
     return DiscoveryResult(query=query, queries=queries, urls=chosen, warnings=warnings, services=services)
 
 

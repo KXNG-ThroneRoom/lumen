@@ -44,7 +44,7 @@ Two paths exist side by side. The real pipeline is partly built, per `docs/PLAN.
 
 Know before you try it:
 
-- Claims are compared only with other accounts. The page searches GDELT and Google News unless you clear the checkbox, but in both live runs so far the search returned no usable article, so evidence appeared only for articles added by hand. Expect to add links or text yourself.
+- Claims are compared only with other accounts. The page searches GDELT, Google News and, if you set one up, your own search server, unless you clear the checkbox. In both live runs without a search server the search returned no usable article, so evidence appeared only for articles added by hand. Expect to add links or text yourself.
 - A screenshot without its words yields no claims. Lumen does not read text from images yet.
 - An analysis sends the text to Anthropic by default and may cost money. You can use a signed-in Claude Code or a model on your own machine instead; see `apps/api/README.md`. Local model quality has not been measured. Fetching and reading an article needs no model.
 

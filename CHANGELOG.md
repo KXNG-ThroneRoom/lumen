@@ -11,7 +11,7 @@ All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are
 - **Better choice of results.** Different publishers come first. Home pages, Wikipedia, video and social sites, and the article itself are dropped.
 - **Failed pages no longer end the search early.** Lumen tries up to 10 results by default, up from 5, and stops once it has read six related articles.
 - **Unrelated results are kept out more strictly,** including older stories about the same people. Reports on the same event that contain few names are no longer rejected.
-- **The report shows what was sent to each search service.**
+- **The report shows what was sent to each search service.** So does `/inspect`, which also names credited wire services, warns that a search server may pass words on, and says when no search service answered.
 - **Fixed:** an article that quoted one post was labeled "X post" as if the post were its origin. It now keeps its outlet's name unless a shared post joins several articles.
 
 ## 2026-12-24 — Fixes from the review of the symmetry checks

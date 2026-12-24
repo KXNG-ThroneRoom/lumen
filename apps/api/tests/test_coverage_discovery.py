@@ -144,6 +144,19 @@ def test_a_failing_search_server_is_recorded_and_asked_once(search_url, answer):
     assert not any("SECRET LINK" in item for item in found.warnings)
 
 
+def test_silence_from_every_service_is_not_reported_as_an_empty_search(search_url):
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(503))) as active:
+        silent = discover_urls(QUERY, client=active)
+    with search(lambda query: hits()) as active:
+        empty = discover_urls(QUERY, client=active)
+
+    assert {item.outcome for item in silent.services} == {"failed"}
+    assert any(item.startswith("No search service answered") for item in silent.warnings)
+    assert not any("found no articles" in item for item in silent.warnings)
+    assert any("found no articles" in item for item in empty.warnings)
+    assert not any(item.startswith("No search service answered") for item in empty.warnings)
+
+
 def test_distinct_publishers_come_first_and_non_articles_are_dropped(search_url):
     answer = {
         "news": [{"url": "https://www.one.example.com/a"}, {"url": "https://one.example.com/b"}],
