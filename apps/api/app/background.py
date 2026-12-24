@@ -68,6 +68,7 @@ ISSUES_FIRST = 2
 MIN_HEADLINE_SHARE = 0.5
 OPENING_CHARS = 400
 MIN_MENTIONS = 3
+WORDS_BEFORE_NAME = 3
 BUSY_STATUSES = (429, 503)
 MAX_TRIES = 3
 RETRY_SECONDS = 1.0
@@ -143,6 +144,11 @@ _ROLES_ANY_COMPANY_HAS = frozenset(
     """.split()
 )
 _ABBREVIATED = ((re.compile(r"\bU\.S\.|\bUS\b"), "United States"), (re.compile(r"\bU\.K\.|\bUK\b"), "United Kingdom"))
+_BREAK = re.compile(r"[,;:()\n\u2013\u2014]|[.!?]\s")
+_NATIONALITIES = (
+    (re.compile(r"\bU\.S\.|\bUS\b|\bUnited States\b"), "American"),
+    (re.compile(r"\bU\.K\.|\bUK\b|\bUnited Kingdom\b|\bBritain\b"), "British"),
+)
 _TITLE_FILLERS = frozenset("use role issue case affair situation story".split())
 _DISAMBIGUATION = re.compile(r"\btopics referred to by the same term\b|\b(?:sur|given |family |last )?name list\b|\bdisambiguation\b", re.I)
 _TITLE_REFUSED = re.compile(r"[|#<>\[\]{}\\\x00-\x1f\x7f]")
@@ -428,21 +434,53 @@ def _same_subject(topic: ProposedTopic, page: _Page, article: _Article) -> list[
     needed = MIN_MATCHES_EXACT_NAME if exact else MIN_MATCHES
     if len(matched) >= needed and strong:
         return list(matched.values())
-    return _central_subject(topic, page, article, matched)
+    return _central_subject(topic, page, article)
 
 
-def _central_subject(topic: ProposedTopic, page: _Page, article: _Article, matched: dict[str, str]) -> list[str] | None:
+def _nations(words: Iterable[str]) -> set[str]:
+    return {word for word in words if word in _COUNTRY_WORDS | _DEMONYMS}
+
+
+def _with_nations(text: str) -> str:
+    for pattern, nationality in _NATIONALITIES:
+        text = pattern.sub(nationality, text)
+    return text
+
+
+def _phrases_before(names: list[str], article: _Article) -> list[list[str]]:
+    phrases = []
+    for text in (article.document.title or "", article.document.text):
+        plain = _with_nations(_POSSESSIVE.sub("", text))
+        words = split_words(plain)
+        for at, word in enumerate(words):
+            before = words[max(0, at - WORDS_BEFORE_NAME) : at]
+            if word.value in names and before and not _BREAK.search(plain[before[0].start : word.start]):
+                phrases.append([other.value for other in before])
+    return phrases
+
+
+def _described_alike(names: list[str], titled: list[str], page: _Page, article: _Article) -> list[str] | None:
+    described = [word for word in _key_words(_with_nations(page.description or "")) if not _found_in(word, titled)]
+    nations = _nations(described)
+    ignored = _ROLES_ANY_COMPANY_HAS | _WEAK_WORDS
+    trades = [word for word in described if word not in nations and stem(word) not in ignored]
+    for phrase in _phrases_before(names, article):
+        told = [word for word in phrase if word not in FUNCTION_WORDS and stem(word) not in ignored]
+        shared = [word for word in trades if _found_in(word, told)]
+        if nations and nations == _nations(phrase) and shared:
+            return [word for word in described if word in nations or word in shared]
+    return None
+
+
+def _central_subject(topic: ProposedTopic, page: _Page, article: _Article) -> list[str] | None:
     if topic.title.casefold() != page.title.casefold():
         return None
     titled = _key_words(page.title)
     if topic.kind == "organisation":
         named = [word for word in _key_words(_POSSESSIVE.sub("", topic.mention)) if word in titled and stem(word) in article.names]
         spoken = article.folded.split()
-        told = any(
-            key not in _ROLES_ANY_COMPANY_HAS and word.casefold() not in _COUNTRY_WORDS | _DEMONYMS for key, word in matched.items()
-        )
-        central = any(stem(word) in article.opening and spoken.count(word) >= MIN_MENTIONS for word in named)
-        return list(matched.values()) if central and told else None
+        central = [word for word in named if stem(word) in article.opening and spoken.count(word) >= MIN_MENTIONS]
+        return _described_alike(central, titled, page, article)
     if topic.kind != "issue":
         return None
     places = [word for word in titled if word in _COUNTRY_WORDS]

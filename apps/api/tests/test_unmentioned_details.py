@@ -165,8 +165,9 @@ TRUCE = (
 )
 TRUCE_REPEATED = (
     "As well as agreeing to buy more US agricultural goods under the deal, Beijing promised to suspend export restrictions on "
-    "rare earths, which are essential for most technology manufacturing and of which China refines 90% of global supplies."
+    "rare earths, which are essential for most technology manufacturing."
 )
+TRUCE_WITH_A_FIGURE = TRUCE_REPEATED.replace("manufacturing.", "manufacturing and of which China refines 90% of global supplies.")
 BLAST = (
     "A suicide bomber killed 27 people at a funeral in Pakistan's Khyber Pakhtunkhwa province on Thursday, officials said.\n\n"
     "Police referred to a term the government uses for the Pakistani Taliban, or TTP, and other militant organizations.\n\n"
@@ -195,6 +196,9 @@ def test_sentences_from_real_reports_that_repeat_the_article_are_not_offered(sto
     [
         (TRUCE, "Beijing promised to suspend export restrictions on rare earths, which were tightened by 40% in April."),
         (TRUCE, "Beijing agreed to buy more US agricultural products under the deal, which is set to cover 25 million tonnes."),
+        (TRUCE, TRUCE_WITH_A_FIGURE),
+        (TRUCE, "Beijing agreed to buy more US agricultural products under the deal, which is worth 25 million tonnes."),
+        (TRUCE, "Beijing agreed to buy more US agricultural products under the deal, which is worth twelve shiploads."),
         (TRUCE, "Beijing agreed to buy more US agricultural products under the deal, which is popular with farmers in Iowa."),
         (TRUCE, "Beijing agreed to buy 25 million tonnes of US agricultural products under the deal, which is popular."),
         (BLAST, "Separately, Tehreek-e-Lashkar-e-Islam also dissociated itself from the Khyber district blast."),

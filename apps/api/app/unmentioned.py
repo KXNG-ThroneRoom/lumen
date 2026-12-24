@@ -119,6 +119,9 @@ _NEWS_IN_ASIDE = re.compile(
     r"still|also|already|\w+ed|\w+en)\b|\A\W*\w+ing\b",
     re.I,
 )
+_FIGURE_IN_ASIDE = re.compile(
+    r"\d|\b(?:half|halves|thirds?|quarters?|dozens?|hundreds?|thousands?|millions?|billions?|trillions?|double|twice|triple|one|per\s?cent)\b", re.I
+)
 _AS_WELL_AS = re.compile(r"\bas\s+well\s+as\b", re.I)
 _EVENT_WORDS = frozenset(stem(word) for word in "incident attack bombing blast explosion shooting strike event assault".split())
 _DENIALS = frozenset("deny denies denied denying".split())
@@ -293,8 +296,10 @@ def _marked(text: str, article: _Article) -> frozenset[str]:
 
 def _main_part(text: str, article: _Article) -> str:
     aside = _DESCRIPTIVE_ASIDE.search(text)
-    if aside and not _NEWS_IN_ASIDE.search(aside[1]) and not read(aside[1]).name_keys - article.keys:
-        text = text[: aside.start()]
+    if aside and not _NEWS_IN_ASIDE.search(aside[1]) and not _FIGURE_IN_ASIDE.search(aside[1]):
+        described = read(aside[1])
+        if not described.quantities and not described.name_keys - article.keys:
+            text = text[: aside.start()]
     return _AS_WELL_AS.sub("and", text)
 
 

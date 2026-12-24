@@ -301,13 +301,21 @@ def test_a_company_in_the_headline_is_found_by_its_short_name(store, wiki):
     wiki.add("Meta Platforms", META_LEAD, "American multinational technology conglomerate")
     document = add(store, META, title=META_TITLE)
     run = look_up_background(document, store, naming(organisation("Meta Platforms", "Meta")), client=wiki.client)
-    assert titles(run) == ["Meta Platforms"] and "technology" in run.result.topics[0].matched_words
+    assert titles(run) == ["Meta Platforms"] and run.result.topics[0].matched_words == ["american", "technology"]
 
 
 @pytest.mark.parametrize(
     ("title", "lead", "description", "text"),
     [
         ("Meta Platforms", "Meta Platforms is a Finnish company that builds scaffolding.", "Finnish company", META),
+        ("Meta Platforms", "Meta Platforms is a Finnish company that makes glassware.", "Finnish company",
+         f"{META} One witness compared the frames to glassware."),
+        ("Meta Platforms", "Meta Platforms is a Finnish technology company.", "Finnish technology company", META),
+        ("Meta Platforms", "Meta Platforms is an American maker of glassware.", "American glassware company",
+         f"{META} One witness compared the frames to glassware."),
+        ("Meta Platforms", META_LEAD, None, META),
+        ("Meta Platforms", META_LEAD, "American multinational technology conglomerate", META.replace("US tech giant ", "")),
+        ("Meta Platforms", META_LEAD, "American multinational technology conglomerate", META.replace("US tech giant ", "US, tech firm ")),
         ("Meta (surname)", META_LEAD, "American multinational technology conglomerate", META),
         ("Meta Platforms", META_LEAD, "American technology conglomerate", META.replace("Meta said it", "The firm said it")
          .replace("against Meta as", "against it as")),
