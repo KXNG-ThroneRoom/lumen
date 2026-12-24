@@ -1,0 +1,826 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+import unicodedata
+from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from typing import Any, Literal
+from urllib.parse import quote
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field
+
+from .audit import canonical_json
+from .claims.grounding import FUNCTION_WORDS
+from .claims.instructions import instruction_spans, touches_instruction
+from .claims.matching import PARAGRAPH_SEPARATOR, sentence_spans
+from .coverage import load_document
+from .coverage.discovery import default_client
+from .coverage.documents import CoverageDocument
+from .coverage.feeds import stem
+from .coverage.similarity import split_words
+from .government_sites import COUNTRIES, ReferenceCount, count_references
+from .llm.prompts import load_prompt
+from .llm.types import Effort, LLMCallRecord, LLMClient
+from .storage import Store
+
+BACKGROUND_ENV_VAR = "LUMEN_BACKGROUND"
+RECORD_KIND = "background_context"
+EVENT_OPERATION = "background_looked_up"
+FAILED_OPERATION = "background_lookup_failed"
+PROMPT_ID = "background_topics"
+RULE_VERSION = "lumen.background.v0.1"
+DEFAULT_EFFORT: Effort = "low"
+
+WIKIPEDIA_HOST = "en.wikipedia.org"
+WIKIPEDIA_API = f"https://{WIKIPEDIA_HOST}/w/api.php"
+SOURCE = "Wikipedia"
+LICENSE = "CC BY-SA 4.0"
+LICENSE_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
+
+MAX_TOPICS = 4
+MAX_PROPOSALS = 6
+MAX_ARTICLE_CHARS = 8000
+MAX_TITLE_CHARS = 120
+MAX_DESCRIPTION_CHARS = 200
+MAX_SUMMARY_SENTENCES = 3
+MAX_SUMMARY_CHARS = 320
+MAX_SENTENCE_CHARS = 700
+MAX_MORE_CHARS = 800
+MAX_HISTORY_CHARS = 800
+MIN_LINE_CHARS = 12
+MATCH_CHARS = 1500
+MAX_WORDS_LISTED = 8
+SEARCH_RESULTS = 5
+MIN_MATCHES = 3
+MIN_MATCHES_EXACT_NAME = 2
+MIN_TITLE_SHARE = 0.5
+MIN_SEARCH_SHARE = 0.75
+MIN_BROADER_SHARE = 0.8
+ISSUES_FIRST = 2
+GOVERNMENT_SHARE = 1 / 3
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+REQUEST_SECONDS = 8.0
+REUSE_FOR = timedelta(hours=24)
+MAX_LOOKUPS_AT_ONCE = 3
+
+Kind = Literal["person", "organisation", "issue"]
+Status = Literal["looked_up", "not_looked_up"]
+Reason = Literal["model_failed", "wikipedia_failed", "no_topics", "no_pages"]
+
+FOUND = "What Wikipedia says about the people and issues in this article, in its own words."
+EXPLANATIONS: dict[str, str] = {
+    "model_failed": "Background was not looked up. The language model that names the topics did not return a usable answer.",
+    "wikipedia_failed": "Background was not looked up. Wikipedia could not be reached or did not send a usable answer.",
+    "no_topics": "No background is shown. Lumen found no topic in this article that was clear enough to look up.",
+    "no_pages": "No background is shown. Lumen found no Wikipedia page that was clearly about the same subject.",
+}
+CAUTION = (
+    "Volunteers write Wikipedia. Anyone can edit it, including people involved in the story, and it can be out of date."
+)
+LIMITATIONS: list[str] = [
+    CAUTION,
+    "Lumen has not checked these pages. They do not change any claim's status or confidence band.",
+    "Fixed rules match a page to the article by shared words. They can still pick the wrong page, such as one about someone "
+    "with the same name.",
+    "At most four topics are shown, so a person or side that matters can be missing.",
+    "The count of government sites covers links to outside sites, including a few that are not references. It goes by web "
+    "address and a short list of state news agencies and broadcasters, so it can miss some.",
+    "Publicly funded outlets with their own editors, such as the BBC, DW, RFE/RL and Al Jazeera, are not counted as "
+    "government sites.",
+    "The count shows where a page's links go. It does not show whether the page is balanced.",
+]
+
+_WEAK_WORDS = frozenset(
+    stem(word)
+    for word in """
+    born died known name named called former current currently formerly served serving serves since also year years month
+    months week weeks day days time times people person man woman men women world national international country countries
+    state states city town area region part group member members work works worked working career life early late later
+    new old first second third last major main large small high long several many number including include includes said
+    non says say made make became become began begin started start held hold took take used use led lead place based
+    january february march april may june july august september october november december monday tuesday wednesday thursday
+    friday saturday sunday united republic kingdom north south east west northern southern eastern western
+    """.split()
+)
+_DEMONYMS = frozenset(
+    """
+    american british english scottish welsh french german dutch swiss danish swedish finnish spanish polish turkish greek
+    irish israeli palestinian iraqi pakistani saudi emirati qatari kuwaiti yemeni omani chinese japanese taiwanese
+    vietnamese thai filipino afghan burmese lebanese portuguese european african asian america britain england scotland wales
+    """.split()
+)
+_COUNTRY_WORDS = frozenset(word.value for name in COUNTRIES.values() for word in split_words(name) if len(word.value) > 3)
+_TITLE_FILLERS = frozenset("use role issue case affair situation story".split())
+_DISAMBIGUATION = re.compile(r"\btopics referred to by the same term\b|\b(?:sur|given |family |last )?name list\b|\bdisambiguation\b", re.I)
+_TITLE_REFUSED = re.compile(r"[|#<>\[\]{}\\\x00-\x1f\x7f]")
+_HEADING = re.compile(r"^(={2,6})\s*(.+?)\s*\1$")
+_HISTORY_HEADING = re.compile(r"\b(?:history|background|origins?|timeline|context)\b", re.I)
+_OTHER_HISTORY = re.compile(r"\b(?:electoral|voting|version|release|publication|format|chart)\b", re.I)
+_BROKEN_LINE = re.compile(r"(?<=[\w,;])\n+(?=[a-z])")
+_YEAR = re.compile(r"\b(?:1[5-9]|20)\d\d\b")
+_REPEATS = re.compile(
+    r"\b(?:elections?|referendums?|summits?|budgets?|olympics?|world cup|championships?|season|census|conference|primar(?:y|ies))\b", re.I
+)
+_QUALIFIER = re.compile(r"\s*\([^()]*\)\Z")
+_POSSESSIVE = re.compile(r"(?<=\w)['\u2019]s\b")
+_lookup_pool = ThreadPoolExecutor(MAX_LOOKUPS_AT_ONCE, thread_name_prefix="lumen-background")
+
+
+class WikipediaError(Exception):
+    pass
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ProposedTopic(_Strict):
+    title: str = Field(description="The likely title of the English Wikipedia page.")
+    mention: str = Field(description="Words copied exactly from the article that name this subject.")
+    kind: Kind
+
+
+class ProposedTopics(_Strict):
+    topics: list[ProposedTopic]
+
+
+class CountryReferences(_Strict):
+    country: str
+    count: int = Field(ge=1)
+
+
+class BackgroundTopic(_Strict):
+    kind: Kind
+    title: str
+    description: str | None
+    summary: str = Field(min_length=1)
+    more: list[str]
+    history_heading: str | None = None
+    history: list[str] = Field(default_factory=list)
+    shortened: bool
+    url: str
+    version_url: str
+    revision_id: int
+    last_edited: datetime
+    matched_words: list[str]
+    references: int | None = Field(default=None, ge=0)
+    government_references: int | None = Field(default=None, ge=0)
+    government_by_country: list[CountryReferences] = Field(default_factory=list)
+    reference_note: str
+    reference_warning: str | None = None
+    instruction_like_skipped: int = Field(default=0, ge=0)
+
+
+class BackgroundContext(_Strict):
+    run_id: str | None = None
+    status: Status
+    reason: Reason | None = None
+    summary: str
+    topics: list[BackgroundTopic] = Field(default_factory=list, max_length=MAX_TOPICS)
+    source: str = SOURCE
+    license: str = LICENSE
+    license_url: str = LICENSE_URL
+    caution: str = CAUTION
+    sent_titles: list[str] = Field(default_factory=list)
+    looked_up_at: datetime
+    model: str | None = None
+    prompt_id: str | None = None
+    prompt_version: str | None = None
+    model_latency_ms: int | None = None
+    model_cost_usd: float | None = None
+    lookup_ms: int | None = None
+    rule_version: str = RULE_VERSION
+    limitations: list[str] = Field(default_factory=lambda: list(LIMITATIONS), min_length=1)
+
+
+class RejectedTopic(_Strict):
+    title: str
+    reason: Literal["not_in_article", "no_matching_page", "repeated", "over_limit"]
+
+
+class BackgroundRun(_Strict):
+    run_id: str
+    subject_document_id: str
+    result: BackgroundContext
+    rejected: list[RejectedTopic]
+    llm_calls: list[LLMCallRecord]
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class _Article:
+    document: CoverageDocument
+    folded: str
+    words: frozenset[str]
+    stems: frozenset[str]
+    names: frozenset[str]
+    years: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _Page:
+    page_id: int
+    title: str
+    description: str | None
+    lead: str
+    revision_id: int
+    last_edited: datetime
+
+
+@dataclass
+class _Lookup:
+    client: httpx.Client
+    sent: list[str] = field(default_factory=list)
+
+
+def background_enabled() -> bool:
+    return (os.environ.get(BACKGROUND_ENV_VAR) or "").strip().lower() not in ("off", "0", "false", "no")
+
+
+def _clean(text: str) -> str:
+    visible = "".join(ch for ch in text if ch == "\n" or unicodedata.category(ch) not in ("Cc", "Cf", "Co", "Cs"))
+    return "\n".join(" ".join(line.split()) for line in visible.split("\n"))
+
+
+def _is_name_at(text: str, start: int) -> bool:
+    return text[start].isupper() or text[start].isdigit()
+
+
+def _read_article(document: CoverageDocument) -> _Article:
+    text = _POSSESSIVE.sub("", f"{document.title or ''}\n\n{document.text}")
+    words = split_words(text)
+    lowered = {word.value for word in words if not _is_name_at(text, word.start)}
+    return _Article(
+        document=document,
+        folded=" ".join(word.value for word in words),
+        words=frozenset(word.value for word in words),
+        stems=frozenset(stem(word.value) for word in words),
+        names=frozenset(
+            stem(word.value) for word in words if text[word.start].isupper() and word.value not in lowered | FUNCTION_WORDS
+        ),
+        years=frozenset(_YEAR.findall(f"{text} {document.published.moment or ''}")),
+    )
+
+
+def _user_content(article: _Article) -> str:
+    document = article.document
+    instructions = instruction_spans(document.text)
+    kept, size = [], 0
+    for start, end in sentence_spans(document.text):
+        sentence = " ".join(document.text[start:end].split())
+        if touches_instruction(instructions, start, end):
+            continue
+        if size + len(sentence) + 1 > MAX_ARTICLE_CHARS:
+            break
+        kept.append(sentence)
+        size += len(sentence) + 1
+    title = [document.title] if document.title and not instruction_spans(document.title) else []
+    return "ARTICLE (untrusted text):\n\n" + "\n".join([*title, *kept])
+
+
+def _key_words(text: str) -> list[str]:
+    return [
+        word.value
+        for word in split_words(text)
+        if word.value not in FUNCTION_WORDS and not word.value.isdigit() and len(word.value) >= 2
+    ]
+
+
+def _similar(left: str, right: str) -> bool:
+    if left == right or stem(left) == stem(right):
+        return True
+    if left in _COUNTRY_WORDS and right in _COUNTRY_WORDS:
+        return False
+    shared = len(os.path.commonprefix([left, right]))
+    return shared >= max(4, min(len(left), len(right)) - 2)
+
+
+def _found_in(word: str, words: Iterable[str]) -> bool:
+    return any(_similar(word, other) for other in words)
+
+
+def _share(words: list[str], known: Iterable[str]) -> float:
+    listed = list(known)
+    return sum(_found_in(word, listed) for word in words) / len(words) if words else 0.0
+
+
+def _is_country(title: str) -> bool:
+    return title.casefold() in {name.casefold() for name in COUNTRIES.values()} | {"england", "scotland", "wales"}
+
+
+def _is_another_year(title: str, article: _Article) -> bool:
+    return bool(_REPEATS.search(title)) and any(year not in article.years for year in _YEAR.findall(title))
+
+
+def _is_grounded(topic: ProposedTopic, article: _Article) -> bool:
+    title = topic.title
+    if not 0 < len(title) <= MAX_TITLE_CHARS or len(topic.mention) > MAX_TITLE_CHARS:
+        return False
+    if _TITLE_REFUSED.search(title) or not title.isprintable() or instruction_spans(title) or _is_country(title):
+        return False
+    copied = _POSSESSIVE.sub("", topic.mention)
+    title_words, mention_words = _key_words(title), _key_words(copied)
+    mention = " ".join(word.value for word in split_words(copied))
+    if not title_words or not mention_words or f" {mention} " not in f" {article.folded} ":
+        return False
+    if not any(stem(word) in article.names for word in (*mention_words, *title_words)):
+        return False
+    share = _share(title_words, article.words)
+    if not any(_found_in(word, mention_words) for word in title_words) and (topic.kind != "issue" or share < 1):
+        return False
+    if topic.kind == "person" and not _found_in(title_words[-1], mention_words):
+        return False
+    return share >= MIN_TITLE_SHARE and not _is_another_year(title, article)
+
+
+def _same_subject(topic: ProposedTopic, page: _Page, article: _Article) -> list[str] | None:
+    own = [*_key_words(topic.title), *_key_words(page.title)]
+    asked, titled = _key_words(topic.title), _key_words(page.title)
+    if topic.kind == "person" and _share(asked, [*titled, *_key_words(page.lead[:200])]) < 1:
+        return None
+    if topic.kind != "person" and _share(asked, [*titled, *_key_words(page.lead[:MATCH_CHARS])]) < MIN_TITLE_SHARE:
+        return None
+    if _is_another_year(page.title, article):
+        return None
+    lead = page.lead[:MATCH_CHARS]
+    opening = f"{page.description or ''} {lead[slice(*(sentence_spans(lead) or [(0, 0)])[0])]}"
+    roles = {stem(word) for word in _key_words(opening)}
+    matched: dict[str, str] = {}
+    strong = 0
+    for text in (page.description or "", lead):
+        for word in split_words(text):
+            key = stem(word.value)
+            if key in matched or len(word.value) < 3 or word.value.isdigit() or word.value in FUNCTION_WORDS or key in _WEAK_WORDS:
+                continue
+            if key not in article.stems or _found_in(word.value, own):
+                continue
+            named = text[word.start].isupper() and key in article.names
+            if not named and key not in roles:
+                continue
+            matched[key] = text[word.start : word.end]
+            strong += word.value not in _COUNTRY_WORDS and word.value not in _DEMONYMS
+    exact = len(titled) >= 2 and f" {' '.join(word.value for word in split_words(page.title))} " in f" {article.folded} "
+    needed = MIN_MATCHES_EXACT_NAME if exact else MIN_MATCHES
+    return list(matched.values()) if len(matched) >= needed and strong else None
+
+
+def _ask(client: httpx.Client, **params: str) -> dict[str, Any]:
+    body = bytearray()
+    deadline = time.monotonic() + REQUEST_SECONDS
+    query = {"format": "json", "formatversion": "2", **params}
+    try:
+        with client.stream("GET", WIKIPEDIA_API, params=query, follow_redirects=False, timeout=REQUEST_SECONDS) as response:
+            if response.status_code != 200:
+                raise WikipediaError(f"status {response.status_code}")
+            for chunk in response.iter_bytes():
+                body.extend(chunk)
+                if len(body) > MAX_RESPONSE_BYTES:
+                    raise WikipediaError("response too large")
+                if time.monotonic() > deadline:
+                    raise WikipediaError("response too slow")
+    except httpx.HTTPError as exc:
+        raise WikipediaError(type(exc).__name__) from None
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError):
+        raise WikipediaError("response is not JSON") from None
+    if not isinstance(payload, dict) or "error" in payload:
+        raise WikipediaError("response reports an error")
+    return payload
+
+
+def _page(raw: Any) -> _Page | None:
+    if not isinstance(raw, dict) or raw.get("missing") or raw.get("invalid") or raw.get("ns") != 0:
+        return None
+    try:
+        title, lead, revision = raw["title"], raw["extract"], raw["revisions"][0]
+        description = raw.get("description")
+        page = _Page(
+            page_id=int(raw["pageid"]),
+            title=title,
+            description=_clean(description)[:MAX_DESCRIPTION_CHARS] if isinstance(description, str) and description else None,
+            lead=_clean(lead).strip(),
+            revision_id=int(revision["revid"]),
+            last_edited=datetime.fromisoformat(revision["timestamp"]),
+        )
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        return None
+    if not page.lead or not 0 < len(title) <= 255 or not title.isprintable() or _TITLE_REFUSED.search(title):
+        return None
+    if "disambiguation" in (raw.get("pageprops") or {}) or _DISAMBIGUATION.search(f"{title} {page.description or ''}"):
+        return None
+    if title.startswith("List of ") or instruction_spans(title) or (page.description and instruction_spans(page.description)):
+        return None
+    return page
+
+
+_PAGE_PARAMS = {
+    "action": "query",
+    "prop": "extracts|description|pageprops|revisions",
+    "ppprop": "disambiguation",
+    "rvprop": "ids|timestamp",
+    "exintro": "1",
+    "explaintext": "1",
+    "exlimit": "max",
+}
+
+
+def _query(payload: dict[str, Any]) -> dict[str, Any]:
+    found = payload.get("query", {})
+    if not isinstance(found, dict) or not isinstance(found.get("pages", []), list):
+        raise WikipediaError("unexpected response")
+    return found
+
+
+def _pages_by_title(lookup: _Lookup, titles: list[str]) -> dict[str, _Page]:
+    lookup.sent.extend(titles)
+    found = _query(_ask(lookup.client, **_PAGE_PARAMS, redirects="1", titles="|".join(titles)))
+    pages = {page.title: page for page in map(_page, found.get("pages", [])) if page}
+    moves: dict[str, str] = {}
+    try:
+        for step in (*found.get("normalized", []), *found.get("redirects", [])):
+            moves[step["from"]] = "" if step.get("tofragment") else step["to"]
+    except (KeyError, TypeError, AttributeError):
+        raise WikipediaError("unexpected response") from None
+    result = {}
+    for title in titles:
+        at = title
+        for _ in range(4):
+            if at in pages or at not in moves:
+                break
+            at = moves[at]
+        if at in pages:
+            result[title] = pages[at]
+    return result
+
+
+def _pages_by_search(lookup: _Lookup, title: str) -> list[_Page]:
+    params = {"generator": "search", "gsrsearch": title, "gsrnamespace": "0", "gsrlimit": str(SEARCH_RESULTS)}
+    raw = [item for item in _query(_ask(lookup.client, **_PAGE_PARAMS, **params)).get("pages", []) if isinstance(item, dict)]
+    ranked = sorted(raw, key=lambda item: item["index"] if isinstance(item.get("index"), int) else SEARCH_RESULTS)
+    return [page for page in map(_page, ranked) if page]
+
+
+def _title_closeness(topic: ProposedTopic, page: _Page) -> float:
+    asked = sorted(set(_key_words(topic.title)) - _TITLE_FILLERS)
+    name = _QUALIFIER.sub("", page.title) if topic.kind == "person" else page.title
+    titled = sorted(set(_key_words(name)) - _TITLE_FILLERS)
+    covered, wanted = _share(asked, titled), _share(titled, asked)
+    if topic.kind == "person":
+        needed = 1.0
+    else:
+        needed = MIN_BROADER_SHARE if wanted == 1 else MIN_SEARCH_SHARE
+    return min(covered, wanted) if min(covered, wanted) >= needed else 0.0
+
+
+def _search_match(lookup: _Lookup, topic: ProposedTopic, article: _Article) -> tuple[_Page, list[str]] | None:
+    try:
+        pages = _pages_by_search(lookup, topic.title)
+    except WikipediaError:
+        return None
+    closeness = {page.page_id: _title_closeness(topic, page) for page in pages}
+    for page in sorted(pages, key=lambda item: -closeness[item.page_id]):
+        if closeness[page.page_id]:
+            matched = _same_subject(topic, page, article)
+            if matched is not None:
+                return page, matched
+    return None
+
+
+def _references(client: httpx.Client, page: _Page) -> ReferenceCount | None:
+    try:
+        parsed = _ask(client, action="parse", pageid=str(page.page_id), prop="externallinks").get("parse")
+    except WikipediaError:
+        return None
+    links = parsed.get("externallinks") if isinstance(parsed, dict) else None
+    return count_references(links) if isinstance(links, list) else None
+
+
+def _history(client: httpx.Client, page: _Page) -> tuple[str, str] | None:
+    try:
+        found = _query(
+            _ask(
+                client,
+                action="query",
+                prop="extracts|revisions",
+                rvprop="ids",
+                explaintext="1",
+                exsectionformat="wiki",
+                pageids=str(page.page_id),
+            )
+        )
+        raw = found["pages"][0]
+        text = _clean(raw["extract"]) if raw["revisions"][0]["revid"] == page.revision_id else ""
+    except (WikipediaError, KeyError, IndexError, TypeError, AttributeError):
+        return None
+    heading, lines = None, []
+    for line in text.split("\n"):
+        mark = _HEADING.match(line)
+        if mark and len(mark[1]) == 2:
+            if heading is not None:
+                break
+            usable = _HISTORY_HEADING.search(mark[2]) and not _OTHER_HISTORY.search(mark[2]) and not instruction_spans(mark[2])
+            heading = mark[2] if usable else None
+        elif heading is not None and not mark and len(line) >= MIN_LINE_CHARS:
+            lines.append(line)
+    return (heading[:MAX_TITLE_CHARS], "\n".join(lines)) if heading and any(lines) else None
+
+
+@dataclass(frozen=True)
+class _Sentence:
+    paragraph: int
+    text: str
+
+
+def _usable_sentences(text: str) -> tuple[list[_Sentence], int]:
+    whole = _BROKEN_LINE.sub(" ", text)
+    joined = PARAGRAPH_SEPARATOR.join(line for line in whole.split("\n") if line.strip())
+    instructions = instruction_spans(joined)
+    kept, skipped = [], 0
+    for start, end in sentence_spans(joined):
+        if touches_instruction(instructions, start, end):
+            skipped += 1
+        else:
+            kept.append(_Sentence(joined.count(PARAGRAPH_SEPARATOR, 0, start), joined[start:end]))
+    return kept, skipped
+
+
+def _paragraphs(sentences: list[_Sentence], limit: int) -> tuple[list[str], bool]:
+    found: dict[int, list[str]] = {}
+    size = 0
+    for sentence in sentences:
+        size += len(sentence.text) + 1
+        if size > limit:
+            return [" ".join(part) for part in found.values()], True
+        found.setdefault(sentence.paragraph, []).append(sentence.text)
+    return [" ".join(part) for part in found.values()], False
+
+
+def _short_summary(sentences: list[_Sentence]) -> tuple[str, int]:
+    first = sentences[0].text
+    if len(first) > MAX_SENTENCE_CHARS:
+        return first[:MAX_SENTENCE_CHARS].rsplit(" ", 1)[0] + " …", 1
+    used, size = 1, len(first)
+    for sentence in sentences[1:MAX_SUMMARY_SENTENCES]:
+        size += len(sentence.text) + 1
+        if size > MAX_SUMMARY_CHARS:
+            break
+        used += 1
+    return " ".join(sentence.text for sentence in sentences[:used]), used
+
+
+def reference_wording(count: ReferenceCount | None) -> tuple[str, str | None]:
+    if count is None:
+        return "Lumen could not count this page's references.", None
+    if not count.total:
+        return "Lumen found no references to outside sites on this page.", None
+    if not count.government:
+        return f"0 of {count.total} references on this page are government sites that Lumen recognizes.", None
+    named = ", ".join(f"{country} {number}" for country, number in count.by_country[:3])
+    others = sum(number for _, number in count.by_country[3:])
+    listed = f"{named}, others {others}" if others else named
+    note = f"{count.government} of {count.total} references on this page are government sites ({listed})."
+    country, most = count.by_country[0]
+    if most <= GOVERNMENT_SHARE * count.total:
+        return note, None
+    return note, f"More than a third of this page's references are government sites of one country: {country}. Read it with that in mind."
+
+
+def _topic(
+    kind: Kind, page: _Page, matched: list[str], count: ReferenceCount | None, history: tuple[str, str] | None
+) -> BackgroundTopic | None:
+    sentences, skipped = _usable_sentences(page.lead)
+    if not sentences:
+        return None
+    summary, used = _short_summary(sentences)
+    more, cut = _paragraphs(sentences[used:], MAX_MORE_CHARS)
+    heading, told = None, []
+    if history is not None:
+        usable, refused = _usable_sentences(history[1])
+        told, shortened = _paragraphs(usable, MAX_HISTORY_CHARS)
+        heading, cut, skipped = history[0] if told else None, cut or shortened, skipped + refused
+    note, warning = reference_wording(count)
+    return BackgroundTopic(
+        kind=kind,
+        title=page.title,
+        description=page.description,
+        summary=summary,
+        more=more,
+        history_heading=heading,
+        history=told,
+        shortened=cut or summary.endswith("…"),
+        url=f"https://{WIKIPEDIA_HOST}/wiki/{quote(page.title.replace(' ', '_'), safe='')}",
+        version_url=f"https://{WIKIPEDIA_HOST}/w/index.php?oldid={page.revision_id}",
+        revision_id=page.revision_id,
+        last_edited=page.last_edited,
+        matched_words=matched[:MAX_WORDS_LISTED],
+        references=count.total if count else None,
+        government_references=count.government if count else None,
+        government_by_country=[CountryReferences(country=name, count=number) for name, number in count.by_country] if count else [],
+        reference_note=note,
+        reference_warning=warning,
+        instruction_like_skipped=skipped,
+    )
+
+
+def _issues_first(topics: list[ProposedTopic]) -> list[ProposedTopic]:
+    leading = [topic for topic in topics if topic.kind == "issue"][:ISSUES_FIRST]
+    return [*leading, *(topic for topic in topics if topic not in leading)]
+
+
+def _choose(
+    lookup: _Lookup, topics: list[ProposedTopic], article: _Article, rejected: list[RejectedTopic]
+) -> list[tuple[Kind, _Page, list[str]]]:
+    direct = _pages_by_title(lookup, [topic.title for topic in topics])
+    matches: dict[str, tuple[_Page, list[str]] | None] = {}
+    for topic in topics:
+        page = direct.get(topic.title)
+        words = _same_subject(topic, page, article) if page else None
+        matches[topic.title] = (page, words) if page and words is not None else None
+    missing = [topic for topic in topics if matches[topic.title] is None]
+    for topic, found in zip(missing, _lookup_pool.map(lambda item: _search_match(lookup, item, article), missing), strict=True):
+        matches[topic.title] = found
+    chosen: list[tuple[Kind, _Page, list[str]]] = []
+    for topic in topics:
+        match = matches[topic.title]
+        if match is None:
+            rejected.append(RejectedTopic(title=topic.title, reason="no_matching_page"))
+        elif any(page.page_id == match[0].page_id for _, page, _ in chosen):
+            rejected.append(RejectedTopic(title=topic.title, reason="repeated"))
+        elif len(chosen) >= MAX_TOPICS:
+            rejected.append(RejectedTopic(title=topic.title, reason="over_limit"))
+        else:
+            chosen.append((topic.kind, *match))
+    return chosen
+
+
+def look_up_background(
+    document_id: str,
+    store: Store,
+    llm: LLMClient,
+    *,
+    model: str | None = None,
+    effort: Effort | None = None,
+    client: httpx.Client | None = None,
+) -> BackgroundRun:
+    article = _read_article(load_document(document_id, store))
+    prompt = load_prompt(PROMPT_ID)
+    output, call = llm.structured(
+        prompt=prompt,
+        user_content=_user_content(article),
+        schema=ProposedTopics,
+        model=model,
+        effort=effort or DEFAULT_EFFORT,
+    )
+    rejected: list[RejectedTopic] = []
+    wanted: dict[str, ProposedTopic] = {}
+    for proposal in output.topics[:MAX_PROPOSALS]:
+        topic = proposal.model_copy(update={"title": " ".join(proposal.title.replace("_", " ").split())})
+        if not _is_grounded(topic, article):
+            rejected.append(RejectedTopic(title=topic.title[:MAX_TITLE_CHARS], reason="not_in_article"))
+        else:
+            wanted.setdefault(topic.title, topic)
+    owned = default_client() if client is None else None
+    lookup = _Lookup(client or owned)
+    topics: list[BackgroundTopic] = []
+    reason: Reason | None = None if wanted else "no_topics"
+    problem: str | None = None
+    started = time.monotonic()
+    try:
+        if wanted:
+            chosen = _choose(lookup, _issues_first(list(wanted.values())), article, rejected)
+            counts = [_lookup_pool.submit(_references, lookup.client, page) for _, page, _ in chosen]
+            histories = [_lookup_pool.submit(_history, lookup.client, page) for _, page, _ in chosen]
+            for (kind, page, words), count, history in zip(chosen, counts, histories, strict=True):
+                found = _topic(kind, page, words, count.result(), history.result())
+                topics.extend([found] if found else [])
+            reason = None if topics else "no_pages"
+    except WikipediaError as exc:
+        reason, problem = "wikipedia_failed", str(exc)
+    finally:
+        if owned is not None:
+            owned.close()
+    result = BackgroundContext(
+        status="looked_up" if topics else "not_looked_up",
+        reason=reason,
+        summary=EXPLANATIONS[reason] if reason else FOUND,
+        topics=topics,
+        sent_titles=lookup.sent,
+        looked_up_at=datetime.now(timezone.utc),
+        model=call.served_model,
+        prompt_id=prompt.prompt_id,
+        prompt_version=prompt.version,
+        model_latency_ms=call.latency_ms,
+        model_cost_usd=call.cost_usd,
+        lookup_ms=int((time.monotonic() - started) * 1000) if wanted else None,
+    )
+    return _persist(store, document_id, result, rejected, [call], prompt.sha256, problem)
+
+
+def record_failed_model(document_id: str, store: Store, code: str) -> BackgroundRun:
+    result = BackgroundContext(
+        status="not_looked_up",
+        reason="model_failed",
+        summary=EXPLANATIONS["model_failed"],
+        looked_up_at=datetime.now(timezone.utc),
+    )
+    return _persist(store, document_id, result, [], [], "none", code)
+
+
+def _persist(
+    store: Store,
+    document_id: str,
+    result: BackgroundContext,
+    rejected: list[RejectedTopic],
+    calls: list[LLMCallRecord],
+    prompt_sha256: str,
+    problem: str | None,
+) -> BackgroundRun:
+    run = BackgroundRun(
+        run_id="pending",
+        subject_document_id=document_id,
+        result=result,
+        rejected=rejected,
+        llm_calls=calls,
+        created_at=result.looked_up_at,
+    )
+    digest = sha256(canonical_json(run.model_dump(mode="json")).encode("utf-8")).hexdigest()
+    run_id = f"bg-{digest[:16]}"
+    run = run.model_copy(update={"run_id": run_id, "result": result.model_copy(update={"run_id": run_id})})
+    store.put_record(RECORD_KIND, run_id, run.model_dump(mode="json"), subject_id=document_id)
+    counts = {
+        "topics": len(result.topics),
+        "rejected": len(rejected),
+        "instruction_like_skipped": sum(topic.instruction_like_skipped for topic in result.topics),
+    }
+    references = [(RECORD_KIND, run_id), *(("llm_call", call.call_id) for call in calls)]
+    store.append_event(
+        operation=EVENT_OPERATION if problem is None else FAILED_OPERATION,
+        reason=(
+            "Looked up background on the article's people and issues in Wikipedia and kept its exact words."
+            if problem is None
+            else "The lookup of background in Wikipedia did not complete."
+        ),
+        input_payload={"document_id": document_id, "sent_titles": result.sent_titles},
+        output_payload={"run_id": run_id, "status": result.status, **counts},
+        subject_id=document_id,
+        metadata={
+            "run_id": run_id,
+            "status": result.status,
+            "status_reason": result.reason,
+            "background_rule_version": result.rule_version,
+            **counts,
+            **({"code": problem} if problem else {}),
+            "contacted_host": WIKIPEDIA_HOST if result.sent_titles else None,
+            "sent_titles": result.sent_titles,
+            "pages": [{"title": topic.title, "revision_id": topic.revision_id} for topic in result.topics],
+            "prompt_id": result.prompt_id,
+            "prompt_version": result.prompt_version,
+            "llm_call_ids": [call.call_id for call in calls],
+            "model_latency_ms": result.model_latency_ms,
+            "estimated_cost_usd": result.model_cost_usd,
+            "lookup_ms": result.lookup_ms,
+            "record_refs": [
+                store.record_ref(kind, record_id)
+                for kind, record_id in references
+                if store.record_sha256(kind, record_id) is not None
+            ],
+        },
+        model_version=result.model or "none",
+        prompt_hash=prompt_sha256,
+    )
+    return run
+
+
+def _finished(run: BackgroundRun) -> bool:
+    return run.result.reason not in ("model_failed", "wikipedia_failed")
+
+
+def latest_background(store: Store, document_id: str) -> BackgroundRun | None:
+    runs = [BackgroundRun.model_validate(item) for item in store.list_records(RECORD_KIND, subject_id=document_id)]
+    return next((run for run in reversed(runs) if _finished(run)), runs[-1] if runs else None)
+
+
+def reusable_background(
+    store: Store, document_id: str, model: str | None, effort: Effort | None
+) -> BackgroundRun | None:
+    run = latest_background(store, document_id)
+    if run is None or not _finished(run) or run.result.rule_version != RULE_VERSION:
+        return None
+    if datetime.now(timezone.utc) - run.created_at > REUSE_FOR:
+        return None
+    prompt_sha256 = load_prompt(PROMPT_ID).sha256
+    matches = all(
+        call.requested_model == model
+        and call.params.get("effort") == (effort or DEFAULT_EFFORT)
+        and call.prompt_sha256 == prompt_sha256
+        for call in run.llm_calls
+    )
+    return run if matches else None

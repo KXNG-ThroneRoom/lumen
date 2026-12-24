@@ -9,6 +9,14 @@ from typing import Any
 import httpx
 from pydantic import Field
 
+from .background import (
+    BackgroundRun,
+    background_enabled,
+    latest_background,
+    look_up_background,
+    record_failed_model,
+    reusable_background,
+)
 from .briefing_v1 import DocumentBriefing, build_document_briefing, latest_claims
 from .claims import extract_claims
 from .claims.types import ExtractionRun
@@ -44,6 +52,7 @@ from .unmentioned import (
 OpenModel = Callable[[], LLMClient]
 MAX_COMPARISONS_AT_ONCE = 8
 _comparison_pool = ThreadPoolExecutor(max_workers=MAX_COMPARISONS_AT_ONCE, thread_name_prefix="lumen-comparison")
+_background_pool = ThreadPoolExecutor(max_workers=MAX_COMPARISONS_AT_ONCE, thread_name_prefix="lumen-background-topics")
 
 
 class AnalysisError(Exception):
@@ -269,6 +278,34 @@ def _comparison_stage(
         return found or record_failed_comparison(comparison, store, exc.code)
 
 
+def _background_stage(
+    document_id: str,
+    store: Store,
+    open_model: OpenModel,
+    default_model: str | None,
+    model: str | None,
+    effort: Effort | None,
+    client: httpx.Client | None,
+) -> BackgroundRun | None:
+    found = reusable_background(store, document_id, model or default_model, effort)
+    if found is not None:
+        return found
+    try:
+        llm = open_model()
+    except Exception:
+        return latest_background(store, document_id)
+    served_by_default = getattr(llm, "default_model", None)
+    if model is None and served_by_default != default_model:
+        found = reusable_background(store, document_id, served_by_default, effort)
+        if found is not None:
+            return found
+    try:
+        look_up_background(document_id, store, llm, model=model, effort=effort, client=client)
+    except LLMError as exc:
+        record_failed_model(document_id, store, exc.code)
+    return latest_background(store, document_id)
+
+
 def analyze_document(
     document_id: str,
     store: Store,
@@ -293,28 +330,33 @@ def analyze_document(
     source = llm_factory if llm is None else lambda: llm
     open_model = None if deterministic_only or source is None else _opened_once(source)
     claims = _claims_stage(document, store, open_model, model, effort)
-    report = _coverage_stage(
-        document_id,
-        store,
-        related_document_ids,
-        related_urls,
-        discover,
-        max_candidates,
-        discovery_client,
-        fetch_transport,
-        fetch_resolver,
-    )
-    comparing = None
-    if open_model is not None and report is not None and has_other_reports(document_id, report):
-        comparing = _comparison_pool.submit(
-            _comparison_stage, document_id, store, report, open_model, default_model, model, effort
+    background = None
+    if discover and open_model is not None and background_enabled():
+        background = _background_pool.submit(
+            _background_stage, document_id, store, open_model, default_model, model, effort, discovery_client
         )
+    comparing = None
     try:
+        report = _coverage_stage(
+            document_id,
+            store,
+            related_document_ids,
+            related_urls,
+            discover,
+            max_candidates,
+            discovery_client,
+            fetch_transport,
+            fetch_resolver,
+        )
+        if open_model is not None and report is not None and has_other_reports(document_id, report):
+            comparing = _comparison_pool.submit(
+                _comparison_stage, document_id, store, report, open_model, default_model, model, effort
+            )
         evidence = _evidence_stage(document, store, claims, report, open_model, default_model, model, effort)
     finally:
-        if comparing is not None:
-            wait([comparing])
+        wait([item for item in (comparing, background) if item is not None])
     compared = comparing.result() if comparing is not None else None
+    context = background.result() if background is not None else latest_background(store, document_id)
     return build_document_briefing(
         document_id,
         store,
@@ -322,5 +364,6 @@ def analyze_document(
         evidence_run_id=evidence.run_id,
         coverage_report_id=report.report_id if report else None,
         unmentioned_run_id=compared.run_id if compared else None,
+        background_run_id=context.run_id if context else None,
         persist=True,
     )

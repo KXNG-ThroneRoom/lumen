@@ -108,6 +108,20 @@ Related references:
 - **It needs a model.** With `deterministic_only`, or when the model fails, the briefing says the comparison was not made.
 - **Accuracy is not measured.** It has been read by hand on a few live articles, which is too few for an error rate.
 
+### History and context (`background` in the briefing)
+
+- **Wikipedia is the only source.** Volunteers write it. Anyone can edit it, including people involved in the story, and it can be wrong, one-sided or out of date. Lumen shows when the page was last edited, but does not check what it says.
+- **A page can be the wrong one.** Fixed rules match it to the article by shared words. Someone with the same name, job and country could still pass.
+- **Good pages can be missed.** The rules drop a page when they are not sure, so an important person or side may have no background. At most four topics are shown.
+- **The choice of topics can tilt the picture.** A model proposes them. It is told to cover the different sides, but no rule checks that it did.
+- **The count of government sites is approximate.** It goes by web address and a short fixed list of state news agencies and broadcasters. It covers all links to outside sites, including a few that are not references, and leaves out library catalogs and archive links that hide the original address. It misses state-linked companies, parties and sites not on the list.
+- **Publicly funded outlets with their own editors are not counted,** such as the BBC, DW, RFE/RL and Al Jazeera. Voice of America is counted as a United States government site. These are judgment calls, and the list is in `apps/api/app/government_sites.py`.
+- **A low count does not mean a balanced page.** News reports that repeat a government's statement are not counted, and neither are a party's own non-government sites.
+- **Text is shortened.** Lumen shows whole sentences from the start of the page and of its history section, so later events may be left out. Sentences that read like instructions to a model are left out and counted.
+- **English only,** both for the pages and for the word rules.
+- **It needs a model and the coverage search.** Without either, `background` is null unless an earlier lookup is stored. A stored lookup is reused for 24 hours, and an older one is still shown if a new one fails.
+- **Accuracy is not measured.** It has been read by hand on a few live articles, which is too few for an error rate.
+
 ### Framing analysis on real articles (`POST /documents/{id}/framing`)
 
 - **It is analysis, not fact.** A listed device describes wording. It does not show that anything is untrue or that anyone meant to mislead. Persuasive wording is common in honest writing.

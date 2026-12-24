@@ -9,6 +9,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .audit import canonical_json
+from .background import RECORD_KIND as BACKGROUND_RECORD_KIND
+from .background import BackgroundContext, BackgroundRun, latest_background
 from .claims.types import ExtractionRun
 from .coverage import RECORD_KIND as COVERAGE_RECORD_KIND
 from .coverage import IndependenceReport
@@ -98,6 +100,7 @@ class DocumentBriefing(_Strict):
     scored_claims: list[ScoredClaim]
     coverage_matrix: CoverageMatrix | None
     unmentioned_details: UnmentionedDetails | None = None
+    background: BackgroundContext | None = None
     unresolved_questions: list[str]
     model_assisted: bool
     model_disclosures: list[str]
@@ -114,6 +117,7 @@ class _Stages:
     coverage: IndependenceReport | None
     notes: list[str]
     unmentioned: UnmentionedRun | None = None
+    background: BackgroundRun | None = None
 
     @property
     def compared(self) -> bool:
@@ -129,6 +133,7 @@ class _Stages:
         found.extend([(COVERAGE_RECORD_KIND, self.coverage.report_id)] if self.coverage else [])
         found.extend([(EVIDENCE_RECORD_KIND, self.evidence.run_id)] if self.evidence else [])
         found.extend([(UNMENTIONED_RECORD_KIND, self.unmentioned.run_id)] if self.unmentioned else [])
+        found.extend([(BACKGROUND_RECORD_KIND, self.background.run_id)] if self.background else [])
         return found
 
 
@@ -158,6 +163,7 @@ def _load_stages(
     evidence_run_id: str | None,
     coverage_report_id: str | None,
     unmentioned_run_id: str | None,
+    background_run_id: str | None,
 ) -> _Stages:
     if claims_run_id is None:
         claims = latest_claims(store, document_id)
@@ -195,7 +201,14 @@ def _load_stages(
             raise BriefingError("stage_mismatch", "The comparison with other reports used a different independence report.")
     elif evidence_run_id is None and coverage is not None and evidence is not None and evidence.method == "model_assisted":
         unmentioned = latest_run(store, document_id, coverage.report_id)
-    return _Stages(claims, evidence, coverage, [NEWER_COVERAGE] if outdated else [], unmentioned)
+    background = None
+    if background_run_id is not None:
+        background = BackgroundRun.model_validate(
+            _record(store, BACKGROUND_RECORD_KIND, background_run_id, document_id, "subject_document_id")
+        )
+    elif evidence_run_id is None:
+        background = latest_background(store, document_id)
+    return _Stages(claims, evidence, coverage, [NEWER_COVERAGE] if outdated else [], unmentioned, background)
 
 
 def _unmentioned(document_id: str, stages: _Stages) -> UnmentionedDetails:
@@ -309,6 +322,13 @@ def _model_disclosures(stages: _Stages) -> list[str]:
             f"{result.model} (prompt {result.prompt_id}, version {result.prompt_version}). It returned sentence numbers only. "
             "Fixed rules chose the sentences offered and the order shown."
         )
+    if stages.background is not None and stages.background.result.model:
+        context = stages.background.result
+        found.append(
+            f"Model-assisted: the topics looked up in Wikipedia were proposed by {context.model} (prompt {context.prompt_id}, "
+            f"version {context.prompt_version}). Code checked each topic and page against the article. The text shown is "
+            "Wikipedia's own."
+        )
     found.append(f"Confidence bands and statuses were set by fixed rules ({RULE_VERSION_V3}), never by a model.")
     return found
 
@@ -366,12 +386,15 @@ def build_document_briefing(
     evidence_run_id: str | None = None,
     coverage_report_id: str | None = None,
     unmentioned_run_id: str | None = None,
+    background_run_id: str | None = None,
     persist: bool = False,
 ) -> DocumentBriefing:
     document = store.get_document(document_id)
     if document is None:
         raise BriefingError("not_found", "No such document.")
-    stages = _load_stages(store, document_id, claims_run_id, evidence_run_id, coverage_report_id, unmentioned_run_id)
+    stages = _load_stages(
+        store, document_id, claims_run_id, evidence_run_id, coverage_report_id, unmentioned_run_id, background_run_id
+    )
     scored = score_real_claims(stages.claims, stages.evidence, stages.coverage) if stages.claims else []
     matrix, problems = _coverage_grid(store, stages)
     briefing = DocumentBriefing(
@@ -382,6 +405,7 @@ def build_document_briefing(
         scored_claims=scored,
         coverage_matrix=matrix,
         unmentioned_details=_unmentioned(document_id, stages),
+        background=stages.background.result if stages.background else None,
         unresolved_questions=unresolved_questions(scored),
         model_assisted="model_assisted" in {run.method for run in (stages.claims, stages.evidence) if run is not None},
         model_disclosures=_model_disclosures(stages),

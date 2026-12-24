@@ -2,6 +2,17 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-24 — History and context from Wikipedia
+
+- **The briefing gives background on up to four people, organisations, issues or deals in the article.** Each topic shows up to three sentences in Wikipedia's own words, with the page link, the date it was last edited and the license. A reader can open more of the introduction and, if the page has one, part of its history section.
+- **A model names topics; rules decide.** One model call proposes page titles. Code drops a title that is not grounded in the article, and drops a page that is a list of same-name entries or does not share enough with the article. Nothing the model writes is shown on the page.
+- **Government sites are counted.** For each page, fixed rules count how many outside references are government or state-run sites, and of which country. The page warns when one country has more than a third.
+- **Only topic names are sent, and only to `en.wikipedia.org`.** It runs only when related coverage search is on. Set `LUMEN_BACKGROUND=off` to turn it off. It needs no key.
+- **Cost and time:** in live runs with the default model the call took 2 to 5 seconds and cost about $0.001, and Wikipedia took under 4 seconds. It runs beside the coverage search, which took longer.
+- **If it fails,** the rest of the briefing still appears. It changes no claim's status or band.
+- New field `background`, record kind `background_context`, rules `lumen.background.v0.1`, and ledger events `background_looked_up` and `background_lookup_failed`.
+- **Known gaps:** English Wikipedia only, and accuracy has only been checked by hand on a few articles.
+
 ## 2026-12-24 — Details other reports have and this article does not
 
 - **The briefing lists details found in other reports but not in the inspected article.** Each one shows the exact sentence, the outlet, its link and how many independent sources have it. A detail from one source is labeled "From one source only."

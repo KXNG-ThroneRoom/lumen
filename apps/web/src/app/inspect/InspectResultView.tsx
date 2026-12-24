@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { getClaimsRun, getCoverage, getRecord } from './api';
+import { BackgroundSection } from './BackgroundSection';
 import { BriefingSection } from './BriefingSection';
 import { ChallengePanel } from './ChallengePanel';
 import type { RelatedDocuments } from './ClaimCard';
@@ -310,6 +311,7 @@ export function InspectResultView({
       ) : null}
 
       {briefing?.unmentioned_details && !running ? <UnmentionedSection found={briefing.unmentioned_details} /> : null}
+      {briefing?.background && !running ? <BackgroundSection context={briefing.background} /> : null}
       {briefing ? (
         <BriefingSection briefing={briefing} run={run} related={related} inProgress={running} onChallenge={challenge} />
       ) : null}

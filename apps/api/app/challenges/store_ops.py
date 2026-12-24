@@ -8,6 +8,7 @@ from typing import Any
 
 from ..audit import RULE_VERSION as LEDGER_RULE_VERSION
 from ..audit import canonical_json
+from ..background import RULE_VERSION as BACKGROUND_RULE_VERSION
 from ..briefing_v1 import CLAIMS_RECORD_KIND, BriefingError, build_document_briefing
 from ..briefing_v1 import RECORD_KIND as BRIEFING_RECORD_KIND
 from ..coverage import RECORD_KIND as COVERAGE_RECORD_KIND
@@ -44,6 +45,7 @@ KNOWN_RULE_VERSIONS = frozenset(
         MATRIX_RULE_VERSION,
         FRAMING_RULE_VERSION,
         UNMENTIONED_RULE_VERSION,
+        BACKGROUND_RULE_VERSION,
     }
 )
 _VERSIONED_RECORD_KINDS = (EVIDENCE_RECORD_KIND, COVERAGE_RECORD_KIND, FRAMING_RECORD_KIND, BRIEFING_RECORD_KIND)
