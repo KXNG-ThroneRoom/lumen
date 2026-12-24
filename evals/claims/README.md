@@ -19,7 +19,9 @@ From the repo root, with the project venv active:
 
     source .venv/bin/activate
     python scripts/eval_claims.py --fake                      # offline smoke test, no model calls
-    python scripts/eval_claims.py --models claude-haiku-5-5 --effort medium --yes
+    python scripts/eval_claims.py --models claude-haiku-5-5 --yes
+
+The default effort is `low`, the same as in the product. Reports from before 2026-12-24 used `medium`.
 
 Real runs record every model call in a persistent store at `evals/claims/results/_store/` (git-ignored). Re-running the same model, effort, prompt version and article replays from it at zero cost, and the script prints replayed versus fresh calls per model. Reported cost and tokens are those of the original recorded calls, so a fully replayed run still shows what it first cost. Changing the effort, or changing Lumen's acceptance rules in a way that alters the result, is stored as a new run; only model calls are reused. Use `--fresh` to bypass replay with a new empty temporary store. Failed articles keep the error code and, when available, the call record's metadata in the model JSON. `--fake` always uses a temporary store.
 

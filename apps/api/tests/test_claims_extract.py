@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -76,10 +77,12 @@ class FakeLLM:
         self.served_model = served_model
         self.fail_on_call = fail_on_call
         self.calls = []
+        self.counting = threading.Lock()
 
     def structured(self, *, prompt, user_content, schema, model=None, effort="medium", max_tokens=16000):
-        self.calls.append({"prompt": prompt, "user_content": user_content, "schema": schema, "model": model, "effort": effort})
-        n = len(self.calls)
+        with self.counting:
+            self.calls.append({"prompt": prompt, "user_content": user_content, "schema": schema, "model": model, "effort": effort})
+            n = len(self.calls)
         if self.fail_on_call == n:
             raise LLMError("overloaded", "The model service is overloaded.")
         claims = self.responses[n - 1] if n <= len(self.responses) else []
@@ -315,29 +318,79 @@ def _long_article(paragraphs=10, words_per_paragraph=300):
     return "\n\n".join(paras)
 
 
-def test_long_article_is_chunked_with_global_paragraph_numbers():
-    text = _long_article()  # 10 paragraphs x 300 words -> chunks of 4, 4, 2 paragraphs
-    responses = [
-        [_claim(2, "Paragraph 2 reports a fact.", "Paragraph 2 reports a fact.")],
-        [_claim(7, "Paragraph 7 reports a fact.", "Paragraph 7 reports a fact.")],
-        [
-            _claim(10, "Paragraph 10 reports a fact.", "Paragraph 10 reports a fact."),
-            _claim(1, "Paragraph 1 reports a fact.", "Paragraph 1 reports a fact."),
-        ],
-    ]
-    run, llm = _run(responses, text=text, model="requested-model", effort="high")
-    assert len(llm.calls) == 3
-    numbers = [re.findall(r"^\[(\d+)\] ", c["user_content"], re.M) for c in llm.calls]
-    assert numbers[0] == ["1", "2", "3", "4"]
-    assert numbers[1] == ["1", "5", "6", "7", "8"]  # paragraph 1 included as context
-    assert numbers[2] == ["1", "9", "10"]
-    assert "CONTEXT ONLY" not in llm.calls[0]["user_content"]
-    assert all("CONTEXT ONLY" in c["user_content"] for c in llm.calls[1:])
+class PartLLM(FakeLLM):
+    def __init__(self, before_answer=lambda first: None, fail_on_paragraph=None):
+        super().__init__([])
+        self.before_answer = before_answer
+        self.fail_on_paragraph = fail_on_paragraph
+        self.finished = []
+
+    def structured(self, *, user_content, **details):
+        numbers = [int(n) for n in re.findall(r"^\[(\d+)\] ", user_content.split("ARTICLE PARAGRAPHS")[1], re.M)]
+        self.before_answer(numbers[0])
+        if numbers[0] == self.fail_on_paragraph:
+            raise LLMError("overloaded", "The model service is overloaded.")
+        sentences = [f"Paragraph {n} reports a fact." for n in numbers]
+        output = details["schema"](claims=[_claim(n, s, s) for n, s in zip(numbers, sentences)])
+        _, record = super().structured(user_content=user_content, **details)
+        self.finished.append(numbers[0])
+        return output, record
+
+
+def _contents_in_order(llm):
+    return sorted((c["user_content"] for c in llm.calls), key=lambda c: int(re.findall(r"^\[(\d+)\] ", c, re.M)[-1]))
+
+
+def test_long_article_is_split_into_similar_parts_with_global_paragraph_numbers():
+    llm = PartLLM()
+    text = _long_article(paragraphs=11, words_per_paragraph=100)
+    run = extract_claims(text, document_id="doc-1", llm=llm, prompt=_prompt(), model="requested-model", effort="high")
+    contents = _contents_in_order(llm)
+    numbers = [[int(n) for n in re.findall(r"^\[(\d+)\] ", content, re.M)] for content in contents]
+    assert numbers == [[1, 2, 3, 4, 5, 6], [1, 7, 8, 9, 10, 11]]
+    assert "CONTEXT ONLY" not in contents[0]
+    assert "CONTEXT ONLY" in contents[1]
     assert all(c["model"] == "requested-model" and c["effort"] == "high" for c in llm.calls)
     assert all(c["schema"] is ClaimProposals for c in llm.calls)
-    assert [c.paragraph_index for c in run.claims] == [1, 2, 7, 10]
-    assert [c.claim_id for c in run.claims] == ["doc-1-c001", "doc-1-c002", "doc-1-c003", "doc-1-c004"]
-    assert len(run.llm_calls) == 3
+    assert [c.paragraph_index for c in run.claims] == list(range(1, 12))
+    assert run.claims[-1].claim_id == "doc-1-c011"
+    assert len(run.llm_calls) == 2
+
+
+def test_parts_run_at_the_same_time_and_keep_article_order():
+    second_done = threading.Event()
+
+    def first_waits(first):
+        if first == 1:
+            assert second_done.wait(10)
+
+    class Signalling(PartLLM):
+        def structured(self, **details):
+            answer = super().structured(**details)
+            second_done.set()
+            return answer
+
+    llm = Signalling(first_waits)
+    text = _long_article(paragraphs=8, words_per_paragraph=100)
+    run = extract_claims(text, document_id="doc-1", llm=llm, prompt=_prompt())
+    assert llm.finished == [5, 1]
+    assert [c.paragraph_index for c in run.claims] == list(range(1, 9))
+    expected = [hashlib.sha256(content.encode()).hexdigest() for content in _contents_in_order(llm)]
+    assert [record.input_sha256 for record in run.llm_calls] == expected
+
+
+def test_no_part_goes_over_the_word_limit_unless_one_paragraph_does():
+    sizes = [10, 590, 20, 700, 300, 310, 5, 595, 40]
+    paragraphs = [(n, " ".join(["word"] * size)) for n, size in enumerate(sizes, start=1)]
+    parts = extract_module._chunks(paragraphs)
+    assert [item for part in parts for item in part] == paragraphs
+    for part in parts:
+        assert len(part) == 1 or sum(len(text.split()) for _, text in part) <= extract_module.CHUNK_WORDS
+
+
+def test_extraction_asks_for_low_effort_by_default():
+    _, llm = _run([[]])
+    assert [c["effort"] for c in llm.calls] == ["low"]
 
 
 def test_short_article_makes_one_call():
@@ -351,7 +404,7 @@ def test_short_article_makes_one_call():
 
 def test_llm_error_propagates_and_nothing_is_stored():
     store = FakeStore()
-    llm = FakeLLM([[], []], fail_on_call=2)
+    llm = PartLLM(fail_on_paragraph=3)
     with pytest.raises(LLMError) as err:
         extract_claims(_long_article(), document_id="doc-1", llm=llm, prompt=_prompt(), store=store)
     assert err.value.code == "overloaded"
@@ -406,11 +459,12 @@ class HashingStore(FakeStore):
 
 def test_record_refs_include_llm_calls_when_store_can_hash_them():
     store = HashingStore()
-    run, _ = _run([[], []], text=_long_article(paragraphs=5), store=store)  # 2 calls; call 2 has no stored record
+    run, _ = _run([[], []], text=_long_article(paragraphs=4), store=store)
+    [stored] = [call.call_id for call in run.llm_calls if not call.call_id.endswith("2")]
     refs = store.events[0]["metadata"]["record_refs"]
     assert [r["kind"] for r in refs] == ["extraction_run", "llm_call"]
-    assert refs[1]["record_id"] == run.llm_calls[0].call_id
-    assert refs[1]["sha256"] == hashlib.sha256(f"llm_call:{run.llm_calls[0].call_id}".encode()).hexdigest()
+    assert refs[1]["record_id"] == stored
+    assert refs[1]["sha256"] == hashlib.sha256(f"llm_call:{stored}".encode()).hexdigest()
 
 
 RERUN_TEXT = "The bridge closed on Tuesday.\n\nThe council approved the budget."

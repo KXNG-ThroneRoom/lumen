@@ -311,6 +311,8 @@ Returns `document` and its `audit_events`. 404 if unknown.
 
 Runs model-assisted claim extraction on a stored document, whether fetched or pasted. Sends its text to the selected model provider and may cost money. Providers are described in `apps/api/README.md`. Identical calls already recorded are replayed without a new request.
 
+The model runs at `low` effort. An article over 600 words is split between paragraphs into parts of similar size, with one model call per part and up to four at once. A single paragraph is never split. If one call fails, no run is stored.
+
 Returns an `ExtractionRun`: `run_id`, `document_id`, `text_sha256`, `method`, `deterministic` (always `false`), `model`, `prompt_id`, `prompt_version`, `claims`, `rejected`, `stats`, `llm_calls`, `limitations`, `created_at`.
 
 - Every claim has a `quote` that is an exact slice of the article text, with `quote_start` and `quote_end` computed by code.
@@ -675,7 +677,7 @@ Runs the stages and returns a `DocumentBriefing`: claims, coverage with backgrou
 
 | Stage | What happens |
 | --- | --- |
-| Claims | The latest stored claim list is reused, whatever model made it. If there is none, a model extracts one. To get a new list, call the claims route first. |
+| Claims | The latest stored claim list is reused, whatever model made it. If there is none, a model extracts one, at `low` effort unless `effort` is given. To get a new list, call the claims route first. |
 | Coverage | Runs only if related documents, links or `discover` are given. Otherwise the latest stored report is used, if there is one. If it was made under older rules, the same articles are grouped again without a new search, the new report is stored, and a warning names the earlier one. |
 | Evidence | Compares the claims with every other document in that report. With no other documents, no model is called. |
 | Details in other reports | Runs beside the evidence stage if the report has another independent stream. Makes at most one model call, at `low` effort unless `effort` is given. A failure here does not fail the analysis. Described under "Unmentioned details". |

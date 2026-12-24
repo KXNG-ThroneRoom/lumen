@@ -91,7 +91,7 @@ def run_model(model: str, articles, llm, effort: str, store):
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--models", nargs="+", default=["claude-haiku-5-5"])
-    ap.add_argument("--effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
+    ap.add_argument("--effort", default="low", choices=["low", "medium", "high", "xhigh", "max"])
     ap.add_argument("--limit", type=int, default=None, help="only the first N gold articles")
     ap.add_argument("--fake", action="store_true", help="offline smoke test with an empty-claims FakeLLM")
     ap.add_argument("--fresh", action="store_true", help="bypass replay: use a new empty temporary store")
