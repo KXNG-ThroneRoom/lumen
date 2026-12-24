@@ -43,8 +43,8 @@ function differPoint(item: Difference, related: Record<string, StoredDocument>):
   if (!item.passage) return item.note ? `${lead} ${item.note}` : lead;
   const outlet = (item.documentId ? related[item.documentId]?.site_name : null) ?? 'Another report';
   const origin = item.sharedOrigin ? ', which shares an origin with this article' : '';
-  if (item.note) return `${lead} ${outlet}${origin}: \u201c${item.passage}\u201d ${item.note}`;
-  if (item.possible) return `${lead} ${outlet}${origin}, possibly against it: \u201c${item.passage}\u201d`;
+  const possible = item.possible ? ', possibly against it' : '';
+  if (item.note || possible) return `${lead} ${outlet}${origin}${possible}: \u201c${item.passage}\u201d ${item.note ?? ''}`.trim();
   const how = item.bothWays ? ', in a passage that points both ways' : '';
   return `${lead} ${outlet}${origin}${how}: \u201c${item.passage}\u201d`;
 }

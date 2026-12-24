@@ -147,6 +147,19 @@ def _is_a_subset(reading: Reading, item: Quantity) -> bool:
     return bool(INCLUDED & set(before)) or after[:2] in (["of", "them"], ["of", "whom"]) or after[:1] == ["more"]
 
 
+def _one_of_a_group(reading: Reading) -> int | None:
+    words = [piece.lower for piece in reading.pieces]
+    return next(
+        (at for at in range(len(words) - 1) if words[at : at + 2] == ["one", "of"] and (at == 0 or words[at - 1] not in SHUTS_OUT_OTHERS)),
+        None,
+    )
+
+
+def _within_a_group(reading: Reading, item: Quantity) -> bool:
+    group = _one_of_a_group(reading)
+    return group is not None and group < item.index < group + 4
+
+
 def _heads_match(first: Quantity, second: Quantity) -> bool:
     generic = PEOPLE | KILLED | INJURED | {None}
     return first.head == second.head or (first.head in generic and second.head in generic)
@@ -154,6 +167,8 @@ def _heads_match(first: Quantity, second: Quantity) -> bool:
 
 def _counts_the_same(claim: Reading, wanted: Quantity, passage: Reading, item: Quantity) -> bool:
     if wanted.unit.startswith("pair:") or item.unit.startswith("pair:"):
+        return False
+    if _within_a_group(claim, wanted) or _within_a_group(passage, item):
         return False
     if _is_a_subset(claim, wanted) != _is_a_subset(passage, item):
         return False
@@ -307,11 +322,18 @@ def _speaks_of_one(reading: Reading, at: int) -> bool:
 
 
 def names_one_of_several(claim: Reading, passage: Reading) -> bool:
-    if not _counts_several_people(claim) or {piece.lower for piece in passage.pieces} & SHUTS_OUT_OTHERS:
+    group = _one_of_a_group(passage)
+    words = {piece.lower for at, piece in enumerate(passage.pieces) if at != group}
+    if not _counts_several_people(claim) or words & SHUTS_OUT_OTHERS:
         return False
-    if any(item.unit == "count" and item.nouns & (PERSONS | KILLED | INJURED) for item in passage.quantities):
+    if any(
+        item.unit == "count" and not _within_a_group(passage, item) and item.nouns & (PERSONS | KILLED | INJURED)
+        for item in passage.quantities
+    ):
         return False
     acts = _acts_in_common(claim, passage)
+    if group is not None and acts:
+        return True
     return any(term.key in acts and not term.named and _speaks_of_one(passage, term.index) for term in passage.terms)
 
 
@@ -322,11 +344,19 @@ def figure_words(reading: Reading, item: Quantity) -> str:
     return " ".join([*before[len(before) - size :], shown])
 
 
+def _named_figure(reading: Reading, item: Quantity, harm: Harm | None) -> str:
+    words = figure_words(reading, item)
+    if harm:
+        return f"{words} {harm}"
+    after = reading.pieces[_last(reading, item) + 1 :][:1]
+    return f"{words} {after[0].raw}" if item.unit == "count" and after and stem(after[0].raw) == item.head else words
+
+
 def _other_count(claim: Reading, passage: Reading, entry: _Compared) -> OtherCount:
     return OtherCount(
         direction="higher" if entry.relation == "higher" else "lower",
-        figure=figure_words(passage, entry.item),
-        claim_figure=figure_words(claim, entry.wanted),
+        figure=figure_words(passage, entry.item) if entry.harm else _named_figure(passage, entry.item, None),
+        claim_figure=figure_words(claim, entry.wanted) if entry.harm else _named_figure(claim, entry.wanted, None),
         counted=entry.harm,
         earlier_report=entry.by_date,
     )
@@ -345,8 +375,8 @@ def _count_note(found: tuple[OtherCount, ...]) -> str:
 
 def _part_note(claim: Reading, passage: Reading, different: list[_Compared]) -> str:
     listed = "; ".join(
-        f"{figure_words(claim, entry.wanted)}{f' {entry.harm}' if entry.harm else ''} in the claim, "
-        f"{figure_words(passage, entry.item)} here"
+        f"{_named_figure(claim, entry.wanted, entry.harm)} in the claim, "
+        f"{_named_figure(passage, entry.item, None) if entry.harm is None else figure_words(passage, entry.item)} here"
         for entry in different
     )
     return f"Differs on only part of the claim: {listed}."
@@ -401,8 +431,10 @@ def weigh(
         return Weighing(EvidenceStance.CONTRADICTED if other_count else stance)
     if others:
         return counts
-    if stance is not EvidenceStance.CONTRADICTED or rules.stance is not EvidenceStance.INSUFFICIENT or rules.unresolved_conflict:
+    if stance is not EvidenceStance.CONTRADICTED or rules.unresolved_conflict or rules.stance is EvidenceStance.CONTRADICTED:
         return Weighing(stance)
     if names_one_of_several(claim, passage):
         return Weighing(EvidenceStance.INSUFFICIENT, "one_of_several", ONE_OF_SEVERAL_NOTE)
+    if rules.stance is not EvidenceStance.INSUFFICIENT:
+        return Weighing(stance)
     return Weighing(stance, "unconfirmed", UNCONFIRMED_NOTE)

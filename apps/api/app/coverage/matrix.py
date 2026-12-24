@@ -176,7 +176,8 @@ def _cell(
     contradicting = within([edge for edge in summary.contradicting_edges if edge.difference is None]) if summary else []
     context = within(summary.context_edges) if summary else []
     conflicting = [edge for edge in context if edge.stance is EvidenceStance.CONFLICTING]
-    unsure = within([edge for edge in summary.contradicting_edges if edge.difference is not None]) if summary else []
+    weighed = [*summary.contradicting_edges, *summary.context_edges] if summary else []
+    unsure = within([edge for edge in weighed if edge.difference in ("unconfirmed", "part")])
     found: dict[str, list[Emphasis]] = {}
     for document_id in cluster.member_document_ids:
         matched = [item.emphasis for item in accounts[document_id].windows if _mentions(claim, item.keys)]

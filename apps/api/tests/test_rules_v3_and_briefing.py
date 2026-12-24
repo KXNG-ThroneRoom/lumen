@@ -23,6 +23,7 @@ from app.coverage import analyze_coverage
 from app.coverage.matrix import MIXED_STREAM, CoverageSignal, build_coverage_matrix, require_neutral
 from app.evidence import ClaimEvidenceSummary, EvidenceEdge, EvidenceRun, EvidenceStance, SourceProximity, check_evidence
 from app.evidence.claimreview import INDEX_ENV_VAR
+from app.evidence.types import OtherCount
 from app.fetch import clear_robots_cache
 from app.ingest import ingest_text
 from app.llm import FakeLLM, LLMError
@@ -914,14 +915,14 @@ def test_conflicting_evidence_reaches_the_briefing_and_the_grid(store):
     assert (cells[(related[0],)].state, cells[(related[0],)].conflicting_passages) == ("mentioned", 1)
 
 
-def grid(store: Store, texts: list[str], found: dict[int, list[EvidenceStance]]):
+def grid(store: Store, texts: list[str], found: dict[int, list[EvidenceStance]], difference: str | None = None):
     subject = add(store, SUBJECT)
     run = extract(store, subject, CLOSED)
     related = [add(store, text) for text in texts]
     report = analyze_coverage(subject, related, store)
     base = check_evidence(subject, related, store)
     made = [
-        edge.model_copy(update={"evidence_document_id": related[number]})
+        edge.model_copy(update={"evidence_document_id": related[number], "difference": difference})
         for number, stances in found.items()
         for stance in stances
         for edge in edges(stance, 1)
@@ -949,6 +950,13 @@ def test_insufficient_passages_alone_stay_not_mentioned(store):
     cells, signals = grid(store, UNRELATED, {0: [EvidenceStance.INSUFFICIENT], 1: [EvidenceStance.INSUFFICIENT]})
     assert [cell.state for cell in cells] == ["not_mentioned", "not_mentioned"]
     assert signals == [("omission", "Mentioned in this account; not present in 2 of 2 other independent streams.")]
+
+
+@pytest.mark.parametrize("difference", ["part", "unconfirmed"])
+def test_part_and_unconfirmed_contradictions_count_as_mentions_not_divergence(store, difference):
+    cells, signals = grid(store, UNRELATED, {0: [EvidenceStance.CONTRADICTED], 1: [EvidenceStance.CONTRADICTED]}, difference)
+    assert [(cell.state, cell.contradicting_passages) for cell in cells] == [("mentioned", 0), ("mentioned", 0)]
+    assert signals == []
 
 
 BOTH = [EvidenceStance.SUPPORTED, EvidenceStance.CONTRADICTED]
@@ -1167,13 +1175,20 @@ def test_passages_the_fixed_rules_could_not_read_are_named_beside_the_agreement(
 
 
 def test_every_open_claim_has_a_question():
-    still_open = {"unchecked", "unknown", "partly_supported", "unresolved", "contradicted", "contested"}
+    still_open = {"unchecked", "unknown", "other_count", "partly_supported", "unresolved", "partly_contradicted", "contradicted", "contested"}
     seen = set()
     for claim, evidence in every_combination():
         scored = score(claim, **evidence)
         seen.add(scored.status)
         assert scored.status not in still_open or unresolved_questions([scored]), evidence
-    assert {"unknown", "unresolved", "contradicted", "contested"} <= seen
+    counted = edges(EvidenceStance.INSUFFICIENT, 1, dual=True)[0]
+    other = OtherCount(direction="higher", figure="at least 9", claim_figure="at least 4", counted="killed")
+    another = counted.model_copy(update={"difference": "other_count", "other_counts": [other]})
+    for context in (differing("part"), [another]):
+        scored = score_real_claims(extraction_of(claim_of()), with_context(run_with(), *context), None)[0]
+        seen.add(scored.status)
+        assert len(unresolved_questions([scored])) == 1
+    assert {"unknown", "unresolved", "contradicted", "contested", "partly_contradicted", "other_count"} <= seen
 
 
 def test_checker_disagreement_on_a_future_claim_is_disclosed_without_a_band():

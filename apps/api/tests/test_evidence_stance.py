@@ -1475,7 +1475,7 @@ TOLLS = [
     ("The ferry fire killed at least 8 passengers.", "The ferry fire killed at least 14 passengers, including 3 children.", "higher", "at least 14"),
     ("The storm injured more than 50 people.", "Between 60 and 80 people were injured in the storm.", "higher", "between 60 and 80"),
     ("The quake killed at least 90 people.", "The quake killed at least 60 people.", "lower", "at least 60"),
-    ("The firm cut at least 300 jobs.", "The firm cut 450 jobs.", "higher", "450"),
+    ("The firm cut at least 300 jobs.", "The firm cut 450 jobs.", "higher", "450 jobs"),
 ]
 
 
@@ -1514,8 +1514,8 @@ def test_figures_that_rule_each_other_out_still_count_in_full(claim, passage):
         ("The quake killed 40 people and injured 200.", "The quake killed 40 people and injured 90.", "200 injured in the claim, 90 here"),
         ("The quake killed 40 people and injured 200.", "The quake injured 90 people.", "200 injured in the claim, 90 here"),
         ("The quake killed 40 people and injured 200.", "The quake killed 25 people and injured 200.", "40 killed in the claim, 25 here"),
-        ("The firm cut 300 jobs and closed 4 plants.", "The firm cut 300 jobs and closed 2 plants.", "4 in the claim, 2 here"),
-        ("The fire killed 19 people in at least 5 buildings.", "The fire killed 19 people in 3 buildings.", "at least 5 in the claim, 3 here"),
+        ("The firm cut 300 jobs and closed 4 plants.", "The firm cut 300 jobs and closed 2 plants.", "4 plants in the claim, 2 plants here"),
+        ("The fire killed 19 people in at least 5 buildings.", "The fire killed 19 people in 3 buildings.", "at least 5 buildings in the claim, 3 buildings here"),
         ("Revenue rose 12% and profit fell 3%.", "Revenue rose 9% and profit fell 3%.", "12% in the claim, 9% here"),
     ],
 )
@@ -1558,6 +1558,11 @@ def test_only_a_report_from_the_week_before_is_an_earlier_one(report, article, e
         ("Two people were stabbed at the market.", "Lena Ortiz, a baker, was stabbed at the market.", "one_of_several"),
         ("The vigil was for three young men who had been shot on the bridge.", "Omar said his cousin had been killed on the bridge.", "one_of_several"),
         ("The vigil was for three people who had been shot on the bridge.", "Omar said his cousin had been killed on the bridge.", "one_of_several"),
+        ("Two people were stabbed at the market.", "One of the two victims, Lena Ortiz, was stabbed at the market.", "one_of_several"),
+        ("Two people were stabbed at the market.", "Lena Ortiz was one of two people stabbed at the market.", "one_of_several"),
+        ("Two people were killed in the crash.", "One of the victims was killed in the crash.", "one_of_several"),
+        ("Two people were killed in the crash.", "One person was killed in the crash.", "unconfirmed"),
+        ("Two people were killed in the crash.", "One of the three people in the car was killed and the others survived.", None),
         ("Two people were killed in the crash.", "The driver died in the crash.", "one_of_several"),
         ("Two people died in the fire.", "A woman died in the fire.", "one_of_several"),
         ("Two people were injured in the crash.", "A man was hurt in the crash.", "one_of_several"),

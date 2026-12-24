@@ -882,7 +882,7 @@ Status, first match wins:
 
 | Cell field | Meaning |
 | --- | --- |
-| `state` | `supported`, `contradicted`, `mentioned` or `not_mentioned`. `mentioned` also covers a stream with passages on both sides or with a `conflicting` passage; the passage counts show it. An `insufficient` passage alone does not count as a mention. A contradiction only the model read counts as `mentioned`. |
+| `state` | `supported`, `contradicted`, `mentioned` or `not_mentioned`. `mentioned` also covers a stream with passages on both sides or with a `conflicting` passage; the passage counts show it. An `insufficient` passage alone does not count as a mention. A contradiction only the model read, or one on part of the claim, counts as `mentioned`. |
 | `emphasis` | Strongest place found: `headline` (stored title), `lede` (first paragraph), `body` or `absent`. |
 | `supporting_passages`, `contradicting_passages`, `conflicting_passages`, `checkers_disagree`, `mentioned_in_document_ids` | What the cell is based on. |
 

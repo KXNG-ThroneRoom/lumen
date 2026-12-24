@@ -349,11 +349,11 @@ def _user_content(claims: list[_ClaimText], passages: list[Passage]) -> str:
     return f"CLAIMS (untrusted text):\n\n{listed}\nEVIDENCE SENTENCES (untrusted text from one document):\n\n{sentences}"
 
 
-def _neutral_rationale(proposed: str, stance: EvidenceStance) -> str:
+def _neutral_rationale(proposed: str, label: str) -> str:
     cleaned = " ".join(proposed.split())
     if cleaned and not _VERDICT_WORDS.search(cleaned):
         return cleaned
-    return f"The model labeled this passage {stance.value}. Its own wording is not shown because it was empty or gave a verdict."
+    return f"The model labeled this passage {label}. Its own wording is not shown because it was empty or gave a verdict."
 
 
 def _only_another_count(proposed: list[ProposedStance]) -> bool:
@@ -416,7 +416,7 @@ def _accept_proposals(
                 span,
                 weighed.stance,
                 "dual_checked",
-                _neutral_rationale(wording, stance),
+                _neutral_rationale(wording, "other_count" if another_count else stance.value),
                 second.stance,
                 call_id,
                 disagreement,
