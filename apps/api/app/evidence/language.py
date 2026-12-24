@@ -157,6 +157,7 @@ _REFUSALS = frozenset(
     "deny denied denies denying reject rejected rejects rejecting refute refuted refutes dismiss dismissed dismisses "
     "dispute disputed disputes".split()
 )
+_ADDING = frozenset("add adds added adding".split())
 _NEGATORS = frozenset("not no never neither nor none nobody without cannot".split())
 _NEGATORS_BEFORE_TO = frozenset("fail failed fails refuse refused refuses decline declined declines".split())
 _NOT_A_NEGATION_AFTER = frozenset("only just until merely".split())
@@ -459,9 +460,38 @@ class Reading:
     def forms(self, key: str) -> set[str]:
         return {self.pieces[term.index].lower for term in self.terms if term.key == key}
 
-    def actions_in(self, clause: int) -> frozenset[str]:
-        acts = {term.key for term in self.terms if term.action and term.clause == clause}
-        return frozenset(acts | {f"axis:{item.axis}" for item in self.axes if item.clause == clause})
+    @cached_property
+    def action_keys(self) -> frozenset[str]:
+        return frozenset(term.key for term in self.terms if term.action)
+
+    def governing_actions(self, item: Quantity, known: frozenset[str]) -> frozenset[str]:
+        acts = {term.index: term.key for term in self.terms if term.clause == item.clause and term.key in known and not term.named}
+        acts |= {
+            at: stem(piece.raw)
+            for at, piece in enumerate(self.pieces)
+            if piece.clause == item.clause and piece.lower in _REFUSALS | _ADDING
+        }
+        acts |= {axis.index: f"{axis.axis}:{axis.sign}" for axis in self.axes if axis.clause == item.clause}
+        start = max(item.index, item.last)
+        following = min((other.index for other in self.quantities if other.index > start), default=len(self.pieces))
+        before = max((at for at in acts if at < item.index), default=None)
+        after = min((at for at in acts if start < at < following), default=None)
+        if after is None and before is None:
+            return self._shared_action(item, known)
+        if before is None or after is None:
+            return frozenset({acts[after if before is None else before]})
+        between = self.pieces[start + 1 : after]
+        if any(piece.lower in _COPULAS | _AUXILIARIES for piece in between):
+            return frozenset({acts[after]})
+        if any(stem(piece.raw) not in item.nouns and not _is_filler(piece.lower) for piece in between):
+            return frozenset({acts[before]})
+        return frozenset({acts[before], acts[after]})
+
+    def _shared_action(self, item: Quantity, known: frozenset[str]) -> frozenset[str]:
+        own = [piece for piece in self.pieces if piece.clause == item.clause]
+        earlier = [other for other in self.quantities if other.index < item.index]
+        listed = own[0].lower == "and" and not any(piece.lower in _COPULAS | _AUXILIARIES for piece in own)
+        return self.governing_actions(earlier[-1], known) if listed and earlier else frozenset()
 
     def is_passive(self) -> bool:
         return any(
@@ -1054,7 +1084,10 @@ def _restore_elided_nouns(reading: Reading) -> None:
     def lacks_noun(item: Quantity) -> bool:
         if item.unit != "count" or item.measure is not None:
             return False
-        return follows_action(item) if item.head is None else item.head in acts.values()
+        if item.head is not None:
+            return item.head in acts.values()
+        following = next((piece.lower for piece in reading.pieces[item.index + 1 : item.index + 2]), "")
+        return follows_action(item) or following in {"was", "were", "are", "is"}
 
     bare = [lacks_noun(item) for item in reading.quantities]
     named = [item for item, lacking in zip(reading.quantities, bare, strict=True) if item.unit == "count" and item.head and not lacking]

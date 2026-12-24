@@ -22,7 +22,7 @@ from ..fetch import USER_AGENT, FetchError, FetchResult
 from ..ingest import IngestError, UrlIngestResponse
 from . import feeds
 from .documents import url_host, url_key
-from .similarity import split_words
+from .similarity import join_digit_groups, split_words
 from .types import ClaimSearch, DiscoveryService, FailedUrl
 
 GDELT_URL = "https://api.gdeltproject.org/api/v2/doc/doc"
@@ -89,6 +89,7 @@ class IngestedCandidates:
 
 def _search_terms(source: str) -> dict[str, bool]:
     terms: dict[str, bool] = {}
+    source = join_digit_groups(source)
     for word in split_words(source):
         if len(word.value) >= 3 and word.value.isalnum() and word.value not in FUNCTION_WORDS:
             first = source[word.start]

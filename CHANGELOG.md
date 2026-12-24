@@ -24,9 +24,18 @@ A trial on seven real articles listed nine passages "Against" a claim. Seven wer
 - **Passages the first checker called insufficient but the fixed rules read as a contradiction are now shown** in that same group. Before, the page only said that the checkers disagreed.
 - **Related passages that did not settle a claim are listed on its card,** closed at first, at most five, with the total. They are never counted. The same words from two outlets are listed once.
 - **Figures without a repeated noun are read.** In "injured 55 people and killed 31", the 31 is now read as people.
+- **A figure supports or contradicts a claim only when it belongs to the same action.** "Injured 27 people and killed 31" no longer supports "killed 27 people". Older rules read it as support. If the action behind a figure is unclear, the answer is `insufficient`.
 - **Evidence sentences can be up to 60 words, up from 50.** The limit of 360 characters stays, so no quote takes more characters than before. This lets in long wire-service openings.
 - New briefing fields `disputed_quotes`, `related_quotes` and `related_quotes_total`. The `evidence_stance` prompt is version 2, with only the word limit changed. Scoring rules are unchanged. Stored runs under older rules are kept but not reused, so the next analysis of an article calls the model again.
 - **Same trial claims, run again:** nine passages "Against" became two, and none of the seven wrong ones remained. The model was called again, so some other readings also changed.
+
+## 2026-12-24 — Fixes found on real articles
+
+- **Linked words are no longer cut out of sentences on some sites.** A span marked with the class `link` was treated as page clutter, so "his tariffs have resulted in higher fertilizer" was read as "his tariffs have fertilizer". The words are now kept when the link sits inside a sentence and nothing about it says it is hidden.
+- **A fact is no longer marked as a forecast because its sentence goes on to one,** as in "The party does not have a majority and will need support".
+- **Some reported forecasts can be checked as what was said,** such as "Trump said both sides will avoid further escalation". It is still labeled a prediction. This needs a speaker with a name and a word for speaking such as "said", "announced" or "warned". Forecasts from groups ("officials", "lawmakers", "aides"), from stand-ins ("the Kremlin") or from a title alone ("the minister") stay not checkable.
+- **Numbers stay whole in search words.** "275,000" was searched as "275" and "000".
+- **A site's toolbar is no longer read as a screenshot's headline.**
 
 ## 2026-12-24 — History and context from Wikipedia
 
