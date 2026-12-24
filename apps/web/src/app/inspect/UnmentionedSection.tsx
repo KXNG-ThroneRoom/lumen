@@ -79,7 +79,7 @@ export function UnmentionedSection({ found }: { found: UnmentionedDetails }) {
             <p className={styles.muted}>
               {`The model was offered ${countOf(found.sentences_compared, 'sentence', 'sentences')} from ${countOf(found.reports_compared, 'other report', 'other reports')}. `}
               {found.model
-                ? `A language model (${found.model}) picked sentence numbers. Fixed rules chose which sentences it saw and the order shown.`
+                ? `A language model (${found.model}) picked the sentences and the words marked as not in this article. Code checked that those words are in the quote. Fixed rules chose which sentences it saw and the order shown.`
                 : ''}
               {found.details_not_listed > 0
                 ? ` ${countOf(found.details_not_listed, 'more detail was', 'more details were')} found but not listed, to keep this short.`

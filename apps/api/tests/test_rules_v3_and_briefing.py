@@ -1095,6 +1095,13 @@ def test_the_page_never_says_nothing_was_found_beside_related_passages():
     ]
 
 
+def test_a_part_stated_only_by_the_articles_own_stream_is_not_called_nothing():
+    (edge,) = stating_a_part(1)
+    scored = score_real_claims(extraction_of(claim_of()), run_with(edge, own=edge.cluster_id), None)[0]
+    assert scored.partial_quotes and scored.partial_independent_streams == 0 and scored.status == "unknown"
+    assert "share an origin with this article" in unresolved_questions([scored])[0]
+
+
 def test_contradicted_claims_are_told_apart_from_thinly_supported_ones():
     against, thin = score(contradicting=4), score(supporting=1)
     assert (against.status, thin.status) == ("contradicted", "unresolved")

@@ -494,12 +494,6 @@ def _user_content(article: str, candidates: list[_Candidate], incomplete: bool) 
     return f"ARTICLE (untrusted text, {extent}):\n\n{article}\n\nSENTENCES (untrusted text from other reports):\n\n{listed}"
 
 
-def _touches_up(new: Reading, article_says: str, article: _Article) -> bool:
-    if new.name_keys or new.quantities or new.axes or any(term.action for term in new.terms):
-        return False
-    return bool(article_says.strip()) and locate_quote(article.text, article_says, hint_paragraph=None) is not None
-
-
 def _what_is_new(proposed: str, group: list[_Candidate], article: _Article) -> tuple[_Candidate, str] | None:
     for item in group if proposed.strip() else []:
         text = item.passage.text
@@ -537,8 +531,6 @@ def _accepted_groups(
         new = _what_is_new(group.new_words, members, article)
         if new is None:
             rejected["new_words_not_confirmed"] += 1
-        elif _touches_up(read(new[1]), group.article_says, article):
-            rejected["already_in_article"] += 1
         else:
             groups.append((members, new))
     return groups, rejected
@@ -588,7 +580,7 @@ def _source_note(sources: int, quoted: int) -> str:
 
 def _detail(group: list[_Candidate], store: Store, new_words: dict[int, str]) -> UnmentionedDetail:
     per_stream: dict[str, _Candidate] = {}
-    for item in sorted(group, key=_quote_order):
+    for item in sorted(group, key=lambda found: (id(found) not in new_words, _quote_order(found))):
         per_stream.setdefault(item.stream.cluster_id, item)
     quotes = []
     for item in list(per_stream.values())[:MAX_QUOTES]:

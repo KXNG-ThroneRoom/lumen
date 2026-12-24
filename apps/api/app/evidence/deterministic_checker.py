@@ -28,6 +28,8 @@ MIN_SUPPORT_ALIGNMENT = 0.8
 MIN_ARGUMENT_OVERLAP = 0.6
 MIN_PART_KEYS = 2
 JOINTS = frozenset("and but because while".split())
+ANYONE = frozenset(stem(word) for word in "man woman person people suspect boy girl".split())
+BEING = frozenset("is are was were be been being got".split())
 VERB_HELPERS = frozenset("is are was were has have had will would can could".split())
 MIN_PART_OVERLAP = 0.6
 EXACT_FIGURE_TOLERANCE = 0.0005
@@ -555,6 +557,35 @@ def _someone_else_acts(claim: Reading, part: Reading, passage: Reading) -> bool:
     return False
 
 
+def _verbs(reading: Reading) -> set[int]:
+    active = {term.index for term in reading.terms if term.action} | {axis.index for axis in reading.axes}
+    return active | {at for at, piece in enumerate(reading.pieces) if piece.lower in VERB_HELPERS}
+
+
+def _undergone(reading: Reading, keys: frozenset[str]) -> set[str]:
+    return {
+        term.key
+        for term in reading.terms
+        if term.action and term.key in keys and any(piece.lower in BEING for piece in reading.pieces[max(0, term.index - 2) : term.index])
+    }
+
+
+def _subject(reading: Reading) -> str | None:
+    said = next((at for at, piece in enumerate(reading.pieces) if piece.lower in ASSERTIONS), -1)
+    verb = min((at for at in _verbs(reading) if at > said), default=-1)
+    return next((term.key for term in reversed(reading.terms) if said < term.index < verb), None)
+
+
+def _keeps_the_subject(claim: Reading, part: Reading, passage: Reading) -> bool:
+    subject = _subject(part) or _subject(claim)
+    if subject is None:
+        return False
+    if subject in ANYONE:
+        return True
+    others = [term.index for term in passage.terms if term.key in part.keys and term.key != subject]
+    return any(term.key == subject and term.index < min(others, default=-1) for term in passage.terms)
+
+
 def states_part(claim_text: str, part_text: str, passage_text: str) -> bool:
     claim, part, passage = read(claim_text), read(part_text), read(passage_text)
     if claim.unsettled or part.unsettled or passage.unsettled:
@@ -572,6 +603,8 @@ def states_part(claim_text: str, part_text: str, passage_text: str) -> bool:
         return False
     if any(item.axis == other.axis and item.sign != other.sign for item in part.axes for other in passage.axes):
         return False
+    if _undergone(part, passage.keys) != _undergone(passage, part.keys) or not _keeps_the_subject(claim, part, passage):
+        return False
     if _someone_else_acts(claim, part, passage):
         return False
     compared = compare_readings(part, passage)
@@ -580,8 +613,7 @@ def states_part(claim_text: str, part_text: str, passage_text: str) -> bool:
 
 def claim_parts(claim_text: str) -> list[str]:
     claim = read(claim_text)
-    active = {term.index for term in claim.terms if term.action} | {axis.index for axis in claim.axes}
-    active |= {at for at, piece in enumerate(claim.pieces) if piece.lower in VERB_HELPERS}
+    active = _verbs(claim)
     parts, start = [], 0
     for at, piece in enumerate(claim.pieces):
         last = at + 1 == len(claim.pieces)

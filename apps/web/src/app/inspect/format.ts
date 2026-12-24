@@ -167,7 +167,7 @@ const STATUS_TEXT: Record<string, { label: string; tone: Tone }> = {
   unknown: { label: 'Not enough evidence', tone: 'plain' },
   partly_supported: { label: 'Only part supported', tone: 'middle' },
   unresolved: { label: 'Unresolved', tone: 'middle' },
-  contradicted: { label: 'Sources contradict it', tone: 'middle' },
+  contradicted: { label: 'Contradicted by sources', tone: 'middle' },
   contested: { label: 'Contested', tone: 'middle' },
   plausible: { label: 'Some support', tone: 'plain' },
   probable: { label: 'Good support', tone: 'good' },

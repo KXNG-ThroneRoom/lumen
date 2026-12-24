@@ -271,7 +271,7 @@ def _numbered(numbers: list[int]) -> str:
 
 
 def _undecided_question(claim: ScoredClaim) -> str:
-    if claim.supporting_quotes or claim.contradicting_quotes:
+    if claim.supporting_quotes or claim.contradicting_quotes or claim.partial_quotes:
         return "only reports that share an origin with this article speak to it directly. What does an independent source say?"
     if claim.related_quotes:
         return "the related passages found do not settle it. Where could it be checked?"
@@ -339,7 +339,8 @@ def _model_disclosures(stages: _Stages) -> list[str]:
         result = stages.unmentioned.result
         found.append(
             f"Model-assisted: which sentences from other reports state something this article does not was proposed by "
-            f"{result.model} (prompt {result.prompt_id}, version {result.prompt_version}). It returned sentence numbers only. "
+            f"{result.model} (prompt {result.prompt_id}, version {result.prompt_version}). It returned sentence numbers and "
+            "copied words, and the words shown as new were found by code in the quoted sentence. "
             "Fixed rules chose the sentences offered and the order shown."
         )
     if stages.background is not None and stages.background.result.model:

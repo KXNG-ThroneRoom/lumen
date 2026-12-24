@@ -386,7 +386,7 @@ def test_routes_return_store_and_replay_the_comparison(store, client):
     assert first.status_code == 200, first.text
     found = first.json()["unmentioned_details"]
     assert found["status"] == "compared" and found["details"][0]["independent_sources"] == 2
-    assert any("sentence numbers only" in item for item in first.json()["model_disclosures"])
+    assert any("sentence numbers and copied words" in item for item in first.json()["model_disclosures"])
     assert f"unmentioned_details/{found['run_id']}" in first.json()["audit_refs"]
     events, made = len(store.events()), len(llm.calls)
 
@@ -640,11 +640,16 @@ def test_a_calendar_date_alone_is_not_a_new_detail(store):
     assert run.result.details == [] and run.rejected_ids["new_words_not_confirmed"] == 1
 
 
-def test_a_descriptive_touch_on_a_reported_point_is_not_a_missing_fact(store):
-    touch = answered(store, REPAIR, "temporary steel braces", article_says=SAID)
-    assert touch.result.details == [] and touch.rejected_ids["already_in_article"] == 1
-    assert answered(store, REPAIR, "temporary steel braces").result.details != []
-    assert answered(store, REPAIR, "fitted temporary steel braces", article_says=SAID).result.details != []
+def test_a_new_thing_beside_a_reported_point_is_kept(store):
+    (detail,) = answered(store, REPAIR, "temporary steel braces", article_says=SAID).result.details
+    assert detail.new_words == "temporary steel braces"
+
+
+def test_the_first_quote_is_the_one_that_holds_the_new_words(store):
+    for text, words in ((CRACKS, "found cracks in two support beams"), (CRACKS_AGAIN, "two support beams had cracks")):
+        llm = FakeLLM(lambda call: {"groups": [group([offered(call)[item] for item in (CRACKS, CRACKS_AGAIN)], words)]})
+        (detail,) = compare(store, llm, LOCAL, RIVAL).result.details
+        assert detail.quotes[0].quote == text and detail.new_words == words and len(detail.quotes) == 2
 
 
 def test_older_rule_versions_of_this_comparison_can_be_challenged(store):
