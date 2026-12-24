@@ -84,7 +84,7 @@ export function UnmentionedSection({ found }: { found: UnmentionedDetails }) {
                 ? ` ${countOf(found.details_not_listed, 'more detail was', 'more details were')} found but not listed, to keep this short.`
                 : ''}
               {found.instruction_like_skipped > 0
-                ? ` ${countOf(found.instruction_like_skipped, 'sentence was', 'sentences were')} left out for reading like an instruction to a language model.`
+                ? ` ${countOf(found.instruction_like_skipped, 'sentence was', 'sentences were')} left out, from this article or the other reports, for reading like directions to a reader or a language model.`
                 : ''}
             </p>
             <ul className={styles.limits} aria-label="Limits of this comparison">

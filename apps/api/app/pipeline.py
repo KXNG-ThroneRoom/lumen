@@ -21,6 +21,7 @@ from .evidence import (
     EvidenceError,
     EvidenceRun,
     check_evidence,
+    keep_evidence_current,
     latest_coverage_report,
 )
 from .evidence.check import DEFAULT_EFFORT, PROMPT_ID
@@ -260,7 +261,7 @@ def _comparison_stage(
     except Exception:
         found = recorded(None, any_model=True) if model is None else None
         return found or record_failed_comparison(
-            comparison, store, "model_unavailable", model=model or default_model, effort=effort
+            store, document_id, report.report_id, "model_unavailable", model=model or default_model, effort=effort
         )
     served_by_default = getattr(llm, "default_model", None)
     if model is None and served_by_default != default_model:
@@ -272,7 +273,24 @@ def _comparison_stage(
     except LLMError as exc:
         found = recorded(None, any_model=True) if model is None and exc.code == "no_credentials" else None
         return found or record_failed_comparison(
-            comparison, store, exc.code, model=model or served_by_default, effort=effort
+            store, document_id, report.report_id, exc.code, model=model or served_by_default, effort=effort
+        )
+
+
+def _safe_comparison_stage(
+    document_id: str,
+    store: Store,
+    report: IndependenceReport,
+    open_model: OpenModel,
+    default_model: str | None,
+    model: str | None,
+    effort: Effort | None,
+) -> UnmentionedRun:
+    try:
+        return _comparison_stage(document_id, store, report, open_model, default_model, model, effort)
+    except Exception:
+        return record_failed_comparison(
+            store, document_id, report.report_id, "unexpected_error", model=model or default_model, effort=effort
         )
 
 
@@ -314,13 +332,14 @@ def analyze_document(
     comparing = None
     if open_model is not None and report is not None and has_other_reports(document_id, report):
         comparing = _comparison_pool.submit(
-            _comparison_stage, document_id, store, report, open_model, default_model, model, effort
+            _safe_comparison_stage, document_id, store, report, open_model, default_model, model, effort
         )
     try:
         evidence = _evidence_stage(document, store, claims, report, open_model, default_model, model, effort)
     finally:
         if comparing is not None:
             wait([comparing])
+    keep_evidence_current(store, evidence)
     compared = comparing.result() if comparing is not None else None
     return build_document_briefing(
         document_id,

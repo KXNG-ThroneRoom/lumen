@@ -47,11 +47,12 @@ OPENING_OVERLAP = 0.4
 MIN_WORDS_OUTSIDE_QUOTES = 2
 
 Status = Literal["compared", "not_compared"]
-Reason = Literal["no_model", "model_failed", "no_other_reports", "unclear_event", "nothing_stood_out"]
+Reason = Literal["no_model", "not_stored", "model_failed", "no_other_reports", "unclear_event", "nothing_stood_out"]
 
 EXPLANATIONS: dict[str, str] = {
-    "no_model": "This comparison was not made. It needs a language model, and none was used here. Lumen does not guess.",
-    "model_failed": "This comparison was not made. The language model did not return a usable answer. Lumen does not guess.",
+    "no_model": "This comparison was not made. It needs a language model, and none was used for it. Lumen does not guess.",
+    "not_stored": "No finished comparison is stored for these reports. Run the analysis again to make one.",
+    "model_failed": "This comparison was not made because the step did not finish. Lumen does not guess.",
     "no_other_reports": "This comparison was not made. There was no other independent report to compare with.",
     "unclear_event": "This comparison was not made. No other report was clearly about the same event.",
     "nothing_stood_out": (
@@ -541,11 +542,12 @@ def _ranked(groups: list[list[_Candidate]]) -> list[list[_Candidate]]:
 def compare_with_other_reports(
     comparison: Comparison, store: Store, llm: LLMClient | None, *, model: str | None = None, effort: Effort | None = None
 ) -> UnmentionedRun:
+    ids = comparison.subject.document_id, comparison.report.report_id
     if comparison.reason is not None:
         result = not_compared(comparison.reason).model_copy(
             update={"reports_compared": comparison.reports_compared, "instruction_like_skipped": comparison.skipped}
         )
-        return keep_run(store, _run(comparison, result))
+        return keep_run(store, _run(*ids, result))
     if llm is None:
         raise ValueError("comparing other reports needs a model client")
     prompt = load_prompt(PROMPT_ID)
@@ -580,22 +582,25 @@ def compare_with_other_reports(
         model_latency_ms=call.latency_ms,
         model_cost_usd=call.cost_usd,
     )
-    return keep_run(store, _run(comparison, result, [call], rejected, len(groups) - len(proposed)))
+    run = _run(*ids, result, comparison.candidates, [call], rejected, len(groups) - len(proposed))
+    return keep_run(store, run)
 
 
 def _run(
-    comparison: Comparison,
+    document_id: str,
+    coverage_report_id: str,
     result: UnmentionedDetails,
+    candidates: Iterable[_Candidate] = (),
     calls: Iterable[LLMCallRecord] = (),
     rejected: dict[str, int] | None = None,
     split: int = 0,
 ) -> UnmentionedRun:
     run = UnmentionedRun(
         run_id="pending",
-        subject_document_id=comparison.subject.document_id,
-        coverage_report_id=comparison.report.report_id,
+        subject_document_id=document_id,
+        coverage_report_id=coverage_report_id,
         result=result,
-        offered=[(item.document.document_id, item.passage.start, item.passage.end) for item in comparison.candidates],
+        offered=[(item.document.document_id, item.passage.start, item.passage.end) for item in candidates],
         rejected_ids=rejected or {},
         split_from_groups=split,
         llm_calls=list(calls),
@@ -610,11 +615,17 @@ def _run(
 
 
 def record_failed_comparison(
-    comparison: Comparison, store: Store, code: str, *, model: str | None = None, effort: Effort | None = None
+    store: Store,
+    document_id: str,
+    coverage_report_id: str,
+    code: str,
+    *,
+    model: str | None = None,
+    effort: Effort | None = None,
 ) -> UnmentionedRun:
     prompt = load_prompt(PROMPT_ID)
     with _persist_lock:
-        run = _store_run(store, _run(comparison, not_compared("model_failed")))
+        run = _store_run(store, _run(document_id, coverage_report_id, not_compared("model_failed")))
         _append_failure(store, run, code, model, effort or DEFAULT_EFFORT, prompt)
     return run
 
@@ -679,14 +690,14 @@ def recorded_run(
 def keep_run(store: Store, run: UnmentionedRun) -> UnmentionedRun:
     with _persist_lock:
         stored = _store_run(store, run)
-        if not _has_event(store, stored) or _follows_a_failure(store, stored):
+        if not _has_event(store, stored) or not _is_current(store, stored):
             _append_event(store, stored)
     return stored
 
 
-def _follows_a_failure(store: Store, run: UnmentionedRun) -> bool:
+def _is_current(store: Store, run: UnmentionedRun) -> bool:
     current = latest_run(store, run.subject_document_id, run.coverage_report_id)
-    return current is not None and current.result.reason == "model_failed"
+    return current is not None and current.run_id == run.run_id
 
 
 def _store_run(store: Store, run: UnmentionedRun) -> UnmentionedRun:
