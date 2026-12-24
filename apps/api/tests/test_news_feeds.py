@@ -134,3 +134,40 @@ def test_a_slow_feed_does_not_hold_up_the_search(monkeypatch):
     assert time.monotonic() - started < 1.2
     assert (index.read, index.unread) == (1, 1)
     assert feeds.match(index, "seawall salt", 5) == ["https://quick.example.com/"]
+
+
+def one_item(*words: str) -> feeds.FeedIndex:
+    item = feeds.FeedItem("https://a.example.com/", frozenset(feeds.stem(word) for word in words))
+    return feeds.FeedIndex((item,), feeds.Counter(item.terms), read=1, unread=0)
+
+
+@pytest.mark.parametrize(
+    "forms",
+    [("state", "states"), ("fire", "fires", "fired"), ("rate", "rates"), ("business", "businesses"),
+     ("raise", "raises", "raised", "raising"), ("kill", "kills", "killed", "killings"), ("policy", "policies")],
+)
+def test_word_forms_share_one_stem(forms):
+    assert len({feeds.stem(word) for word in forms}) == 1
+
+
+def test_a_word_no_feed_uses_does_not_hide_a_match():
+    index = one_item("seawall", "salt")
+
+    assert feeds.match(index, "seawall salt zzyone zzytwo", 5) == ["https://a.example.com/"]
+    assert feeds.match(index, "seawall zzyone zzytwo", 5) == []
+
+
+def test_a_feed_that_answers_late_is_kept_for_the_next_search(monkeypatch):
+    monkeypatch.setattr(feeds, "FEED_WAIT_SECONDS", 0.05)
+    reads: list[str] = []
+
+    def read(url: str):
+        reads.append(url)
+        time.sleep(0.3)
+        return (feeds.FeedItem(f"https://{url}.example.com/", frozenset({"seawall"})),)
+
+    assert feeds.load_index(read, ["late"]).read == 0
+    assert feeds.load_index(read, ["late"]).read == 0
+    time.sleep(0.5)
+    assert feeds.load_index(read, ["late"]).read == 1
+    assert reads == ["late"]
