@@ -794,7 +794,7 @@ Each lookup is stored as a `background_context` record, with the dropped topics 
 | `supporting_quotes`, `contradicting_quotes`, `conflicting_quotes` | Exact passages with document, offsets, source type and checker details, including `second_checker_stance`. `conflicting_quotes` holds passages that point both ways. `same_stream_as_article` marks passages that are listed but never counted. |
 | `prior_checks` | Earlier examinations as context. They never affect the band. |
 | `disputed_quotes` | Passages the checkers disagree on that count for neither side, in the same shape. All of them are listed. |
-| `related_quotes`, `related_quotes_total` | Passages on the same subject that did not settle the claim, in the same shape: at most five, taking one from each stream first, and the full number. They never affect a count or the band. |
+| `related_quotes`, `related_quotes_total` | Passages on the same subject that did not settle the claim, in the same shape: at most five, taking one from each stream first, and the full number of differently worded ones. Passages with the same words are listed once. An uncounted supporting passage is listed here unless it is flagged. They never affect a count or the band. |
 | `skipped_passages[]` | Related sentences left out of the comparison, copied from the evidence run. They never affect the band. |
 
 **Scoring rules (`lumen.rules.v0.3`).** Code in `apps/api/app/scoring_v3.py`. A checkable claim starts at point 0.20 with 0.12 on each side. "Widens" adds to each side.

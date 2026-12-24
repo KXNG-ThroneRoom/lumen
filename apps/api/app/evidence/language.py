@@ -228,7 +228,8 @@ _ROLES = {"from": "from", "to": "to", "at": "to", "by": "by"}
 _YEAR_LEADS = frozenset(
     "in since until before after during by from to of between and early late mid fiscal the year through".split()
 ) | MONTHS
-_DATE_BOUNDS = frozenset("since until before after than".split())
+_DATE_BOUNDS = {"since": "since", "until": "until", "through": "until", "before": "before", "by": "before", "after": "after"}
+_DATE_COMPARISONS = {"earlier": ("before", "since"), "later": ("after", "before")}
 _DATE_LEAD_FILLERS = MONTHS | frozenset("the early mid late".split())
 _LOWER_BOUND = frozenset("over above exceeding".split())
 _UPPER_BOUND = frozenset("under below".split())
@@ -300,6 +301,7 @@ class Quantity:
     head: str | None = None
     measure: Measure | None = None
     last: int = -1
+    elided: bool = False
 
     @property
     def base(self) -> tuple[float, float]:
@@ -901,7 +903,15 @@ def _date_bound(pieces: list[Piece], index: int) -> str | None:
     at = index - 1
     while at >= 0 and (pieces[at].lower in _DATE_LEAD_FILLERS or (pieces[at].kind == "number" and len(pieces[at].raw) <= 2)):
         at -= 1
-    return pieces[at].lower if at >= 0 and pieces[at].lower in _DATE_BOUNDS else None
+    if at < 0:
+        return None
+    word, earlier = pieces[at].lower, [piece.lower for piece in pieces[max(0, at - 2) : at]]
+    if word == "to" and earlier[-1:] == ["prior"]:
+        return "before"
+    if word == "than":
+        plain, reversed_bound = _DATE_COMPARISONS.get(earlier[-1] if earlier else "", ("than", "than"))
+        return reversed_bound if earlier[0:1] and earlier[0] in {"no", "not"} else plain
+    return _DATE_BOUNDS.get(word)
 
 
 def _names_a_thing(pieces: list[Piece], index: int) -> bool:
@@ -1031,6 +1041,30 @@ def _join_compound_measures(reading: Reading) -> None:
     reading.quantities[:] = joined
 
 
+def _restore_elided_nouns(reading: Reading) -> None:
+    acts = {term.index: term.key for term in reading.terms if term.action} | {axis.index: "" for axis in reading.axes}
+    skipped = _LOWER_BOUND | _UPPER_BOUND | _APPROXIMATE | {"at", "least", "most", "more", "less", "fewer", "than", "up", "to", "another"}
+
+    def follows_action(item: Quantity) -> bool:
+        at = item.index - 1
+        while at >= 0 and reading.pieces[at].lower in skipped:
+            at -= 1
+        return at in acts
+
+    def lacks_noun(item: Quantity) -> bool:
+        if item.unit != "count" or item.measure is not None:
+            return False
+        return follows_action(item) if item.head is None else item.head in acts.values()
+
+    bare = [lacks_noun(item) for item in reading.quantities]
+    named = [item for item, lacking in zip(reading.quantities, bare, strict=True) if item.unit == "count" and item.head and not lacking]
+    for position, item in enumerate(reading.quantities):
+        if not bare[position] or not named:
+            continue
+        source = next((other for other in reversed(named) if other.index < item.index), named[0])
+        reading.quantities[position] = replace(item, nouns=source.nouns, head=source.head, elided=True)
+
+
 def _is_named(text: str, piece: Piece) -> bool:
     if not any(ch.isupper() for ch in piece.raw):
         return False
@@ -1130,4 +1164,5 @@ def read(text: str) -> Reading:
         _read_word(reading, index)
         index += 1
     _join_compound_measures(reading)
+    _restore_elided_nouns(reading)
     return reading

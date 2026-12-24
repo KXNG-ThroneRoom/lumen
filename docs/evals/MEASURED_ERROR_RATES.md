@@ -114,7 +114,7 @@ This is one reader's judgment, not a measured faithfulness rate.
 
 ## Evidence stance: fixed rules only
 
-Run `20261224T134137512736Z`, rule version `lumen.evidence.v0.4`. All 50 cases were planned, attempted and completed. No model or network call was made.
+Run `20261224T140001883220Z`, rule version `lumen.evidence.v0.4`. All 50 cases were planned, attempted and completed. No model or network call was made.
 
 | Expected stance | Cases | Predicted | Correct | Precision | Recall |
 | --- | --- | --- | --- | --- | --- |
@@ -133,7 +133,7 @@ The same author wrote the cases and the rules, and the rules were changed after 
 
 ## Symmetry: fixed rules only
 
-Run `20261224T134145316906Z`. All 28 cases were planned, attempted and completed, giving 71 compared pairs from 160 pipeline runs. No model or network call was made.
+Run `20261224T140008417865Z`. All 28 cases were planned, attempted and completed, giving 71 compared pairs from 160 pipeline runs. No model or network call was made.
 
 | Check | Result |
 | --- | --- |

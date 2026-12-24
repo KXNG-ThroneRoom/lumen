@@ -210,7 +210,7 @@ export function ClaimCard({
             {countOf(relatedTotal, 'related passage', 'related passages')} that did not settle this
           </summary>
           <p className={styles.muted}>
-            These are about the same subject, but were not read as clearly for or against the claim. They are not counted.
+            These are about the same subject, but Lumen did not count them for or against the claim. Repeats of the same words are listed once.
             {relatedTotal > relatedQuotes.length ? ` Showing ${relatedQuotes.length} of ${relatedTotal}.` : ''}
           </p>
           <div className={styles.side}>

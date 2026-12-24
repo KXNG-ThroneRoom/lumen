@@ -565,6 +565,13 @@ def _quoted(edges: list[EvidenceEdge], own_stream: frozenset[str], own_cluster: 
     ]
 
 
+def _distinct_wording(edges: list[EvidenceEdge]) -> list[EvidenceEdge]:
+    first: dict[str, EvidenceEdge] = {}
+    for edge in edges:
+        first.setdefault(" ".join(edge.evidence_quote.casefold().split()), edge)
+    return list(first.values())
+
+
 def _one_stream_each_first(edges: list[EvidenceEdge], own_stream: frozenset[str], own_cluster: str | None) -> list[EvidenceEdge]:
     seen: dict[str, int] = {}
     ranked = []
@@ -630,7 +637,8 @@ def score_real_claims(
         ]
         unsettled = [edge for edge in (summary.context_edges if summary else []) if edge.stance is EvidenceStance.INSUFFICIENT]
         disputed = [edge for edge in unsettled if edge.checkers_disagree]
-        quiet = [edge for edge in unsettled if not edge.checkers_disagree]
+        settled_nothing = [edge for edge in unsettled if not edge.checkers_disagree]
+        quiet = _distinct_wording(_one_stream_each_first(settled_nothing, own_stream, own_cluster))
         scored.append(
             ScoredClaim(
                 claim_id=claim.claim_id,
@@ -658,9 +666,7 @@ def score_real_claims(
                 contradicting_quotes=_quoted(summary.contradicting_edges, own_stream, own_cluster) if summary else [],
                 conflicting_quotes=_quoted(conflicting_edges, own_stream, own_cluster),
                 disputed_quotes=_quoted(disputed, own_stream, own_cluster),
-                related_quotes=_quoted(
-                    _one_stream_each_first(quiet, own_stream, own_cluster)[:MAX_RELATED_QUOTES], own_stream, own_cluster
-                ),
+                related_quotes=_quoted(quiet[:MAX_RELATED_QUOTES], own_stream, own_cluster),
                 related_quotes_total=len(quiet),
                 skipped_passages=summary.skipped_passages if summary else [],
                 audit_refs=refs,
