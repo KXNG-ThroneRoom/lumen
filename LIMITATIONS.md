@@ -49,8 +49,13 @@ Related references:
 - **The rules are written for English.** Credits, attribution wording and names are found with English patterns. Copied text is found in any language that puts spaces between words. Trimmed reprints in Chinese, Japanese or Thai can be missed.
 - **Dates and credits come from the pages or the user.** They are not verified, so the article shown as the origin may not be the true first report.
 - **Thresholds are judgment calls.** They were tested on synthetic articles, not on labeled real news. No error rate has been measured.
-- **Search finds only part of the coverage.** GDELT limits requests, most Google News links hide the publisher's address and are skipped, and many sites block automated reading. Finding few articles does not mean few were published.
-- **Searching sends words to outside services.** Search is off by default in the API and on by default on `/inspect`, where a checkbox turns it off. When it is on, up to six words from the title or a claim go to GDELT and Google News.
+- **Search finds only part of the coverage.** GDELT limits requests, most Google News links hide the publisher's address and are skipped, and many sites block automated reading. Without a search server (`LUMEN_SEARCH_URL`), a search often finds nothing. Finding few articles does not mean few were published.
+- **A search server has its own limits.** Some forward searches to a hosted service with a quota. When it runs out, that search fails and the report says so.
+- **Searching sends words to outside services.** Search is off by default in the API and on by default on `/inspect`, where a checkbox turns it off. When it is on, up to six words from the title or a claim go to GDELT and Google News. A search server gets up to eight such searches and may pass them on.
+- **Wire services are read second-hand.** Reuters asks automated tools not to read its site, and AP and AFP refused Lumen when checked on 2026-12-24. Lumen respects that. It reads wire reports only where other outlets reprint them.
+- **Not every claim is searched.** At most six claims get their own search, and at most 10 results are opened for the whole article.
+- **History and background are not gathered.** Lumen compares recent reports on the same event. It does not look up a person's record or the background of an issue.
+- **Deciding what is related is a word test.** Search results are kept when names and longer words match. A report on the same event in very different words can be left out, and an article on a closely related event can be let in. Results more than 30 days apart are left out, which also drops older background reports. Articles without a date skip that test.
 
 ### Evidence comparison on real articles (`POST /documents/{id}/evidence`)
 

@@ -16,7 +16,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from .article import ArticleExtractionError, ExtractedArticle, extract_article
-from .fetch import FetchError, FetchLimits, Resolver, fetch_url
+from .fetch import FetchError, FetchLimits, FetchResult, Resolver, fetch_url
 from .models import AuditVerification
 from .storage import LedgerEvent, StorageError, Store, StoredDocument, manual_text_document_id
 
@@ -137,6 +137,15 @@ def _response(store: Store, document: StoredDocument, article: ExtractedArticle,
     )
 
 
+def fetch_page(
+    url: str, *, transport: httpx.BaseTransport | None = None, resolver: Resolver | None = None
+) -> FetchResult | FetchError:
+    try:
+        return fetch_url(url, transport=transport, resolver=resolver)
+    except FetchError as exc:
+        return exc
+
+
 def ingest_url(
     url: str,
     *,
@@ -146,12 +155,17 @@ def ingest_url(
     limits: FetchLimits | None = None,
     respect_robots: bool = True,
     ingest_source: IngestSource = "user_supplied",
+    page: FetchResult | FetchError | None = None,
 ) -> UrlIngestResponse:
     """Fetch, archive, extract and store one article. Raises IngestError."""
 
     origin = _URL_ORIGINS[ingest_source]
     try:
-        fetched = fetch_url(url, transport=transport, resolver=resolver, limits=limits, respect_robots=respect_robots)
+        if isinstance(page, FetchError):
+            raise page
+        fetched = page or fetch_url(
+            url, transport=transport, resolver=resolver, limits=limits, respect_robots=respect_robots
+        )
     except FetchError as exc:
         store.append_event(
             operation="url_fetch_failed",

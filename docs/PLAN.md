@@ -27,6 +27,19 @@ Give ordinary people the information hygiene normally available to analysts and 
 
 **Never:** a true/false verdict, an article-level truth label, or a score without visible reasons.
 
+### Owner's requirements
+
+Set by the owner on 2026-12-24. They apply to every phase.
+
+- **All available related coverage.** Search for each claim, not only the headline, and compare the article with everything relevant that can be read.
+- **Wire services heavily favored.** Look for Reuters, AP and AFP first. This affects what is searched, read and shown first, never points in the score.
+- **History and context (later phase).** Show the record of the people and the background of the issues an article covers. Use very good, credible sources, and never rely mainly on sources from a country or party involved in the claim.
+- **Short first, details on request.** Open with a brief summary the reader can take in quickly and expand for more. Never a wall of text.
+- **Fast.** Keep the wait short and measure it for each stage.
+- **Cheap.** Make no unnecessary model calls and measure the cost per article.
+- **Accessible.** Easy for an ordinary person, on a phone first.
+- **Still no true/false verdicts.** Show where an article matches, differs from or leaves out what others report, and let the reader judge.
+
 ---
 
 ## 2. What Lumen owns, and what is commodity

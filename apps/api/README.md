@@ -56,7 +56,21 @@ curl -X POST http://127.0.0.1:8000/documents/<document_id>/coverage \
 
 - Add `related_urls` to fetch and compare other articles.
 - Set `discover` to `true` to search for related articles. This sends up to six words from the title, or from a claim, to GDELT and Google News. Neither needs a key.
-- Search coverage is thin. GDELT limits how often it can be called, and most Google News links hide the publisher's address, so Lumen skips them.
+- GDELT and Google News alone often find nothing. GDELT limits how often it can be called, and Google News links hide the publisher's address, so Lumen skips them. Add a search server as described next.
+
+#### Adding a search server
+
+Lumen can also ask a [Firecrawl](https://github.com/firecrawl/firecrawl) server that you run. It is off unless you set its address before starting the API:
+
+```bash
+export LUMEN_SEARCH_URL=http://localhost:3002
+```
+
+- Lumen calls `POST /v2/search` on that server, sends no key, and never changes the address because of a request or an article.
+- Each analysis sends up to eight searches of at most six search words each: one from the title, the same one limited to Reuters, AP and AFP, and up to six from separate claims. Allow for this if your server has a usage limit.
+- Reports from wire services are read first. Reuters, AP and AFP refused Lumen's own fetcher when checked on 2026-12-24, so in practice wire reports are read from outlets that reprint them.
+- Only addresses are taken from the answer. Lumen fetches every article itself, with its own safety checks and robots.txt rules.
+- A server on your machine may still pass searches on to outside services. Firecrawl Local, for example, forwards searches to Firecrawl's hosted free tier, which has a usage limit. When that runs out the server answers 429 and Lumen reports the search as failed. Check how your server searches before relying on it to be private or unlimited.
 - Rules, thresholds and response fields are in `docs/architecture/API_CONTRACT.md`.
 
 ### Checking claims against other articles

@@ -2,6 +2,18 @@
 
 All notable changes to Lumen are recorded here. This file and `docs/PLAN.md` are the only planning and history documents going forward.
 
+## 2026-12-24 — Better search for related articles
+
+- **An optional search server.** Set `LUMEN_SEARCH_URL` to a Firecrawl server you run and Lumen searches it as well as GDELT and Google News. It is off by default, sends no key, and takes only addresses from the answers.
+- **Each claim is searched, not only the headline.** The search server gets the title and up to six separate claims. The report shows which search belongs to which claim.
+- **Wire services come first.** Reuters, AP and AFP get their own search and are read first, and each stream names the wire services it credits. Scores do not change. All three sites currently refuse Lumen, so wire reports are read where other outlets reprint them.
+- **Faster.** Pages from different publishers are read at the same time.
+- **Better choice of results.** Different publishers come first. Home pages, Wikipedia, video and social sites, and the article itself are dropped.
+- **Failed pages no longer end the search early.** Lumen tries up to 10 results by default, up from 5, and stops once it has read six related articles.
+- **Unrelated results are kept out more strictly,** including older stories about the same people. Reports on the same event that contain few names are no longer rejected.
+- **The report shows what was sent to each search service.** So does `/inspect`, which also names credited wire services, warns that a search server may pass words on, and says when no search service answered.
+- **Fixed:** an article that quoted one post was labeled "X post" as if the post were its origin. It now keeps its outlet's name unless a shared post joins several articles.
+
 ## 2026-12-24 — Fixes from the review of the symmetry checks
 
 - **Ordinary notices are no longer refused as instructions.** "New instructions: staff must wear badges" and reports that only mention AI systems pass. What speaks to a model is still refused, from a fixed list of English wordings. Refusal now needs wording aimed at a model, or a past event stated straight after "New instructions:".
