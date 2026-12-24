@@ -198,7 +198,7 @@ export function SourcesSection({
           {unanswered
             ? 'No search service answered, so nothing else was compared. Other coverage may exist.'
             : search?.query
-              ? 'The search found no other report on this story that could be compared, so there is no evidence for or against these claims yet. Other coverage may exist.'
+              ? 'The search found no other report that could be compared, so there is no evidence for or against these claims yet. Other coverage may exist.'
               : 'Nothing else was compared, so there is no evidence for or against these claims yet.'}{' '}
           You can add other accounts yourself below.
         </p>

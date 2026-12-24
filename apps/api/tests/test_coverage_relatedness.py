@@ -9,6 +9,7 @@ import pytest
 
 from app.briefing_v1 import IndependenceSummary
 from app.coverage import analyze_coverage
+from app.coverage.analyze import _mentions_search_terms
 from app.coverage.discovery import SearchWindow, build_query, discover_urls, parse_feed, plan_searches
 from app.coverage.documents import CoverageDocument, share_entities, share_event
 from app.coverage.feeds import feed_items
@@ -109,6 +110,22 @@ def test_a_very_long_document_is_not_related_because_it_contains_common_words(wo
     assert not share_event(left, right) and not share_event(right, left)
 
 
+def test_two_long_documents_are_not_related_by_names_at_the_very_end():
+    left = FERRY + " " + " ".join(f"detail{index} shore{index} report{index}" for index in range(600))
+    right = " ".join(f"council{index} meeting{index} agenda{index}" for index in range(700)) + (
+        " A Tarsk committee reviewed the Velland ferry terminal and the Morning Star berth."
+    )
+
+    assert not share_event(document("a", left, "Ferry sinks off Velland"), document("b", right, "Council meets"))
+
+
+def test_a_report_that_spells_out_a_short_name_still_has_the_words_searched_for():
+    candidate = document("b", "The U.S. and Britain agreed on artificial intelligence rules on Monday.", "Two powers agree")
+
+    assert _mentions_search_terms(candidate, ["us uk ai pact signed"])
+    assert not _mentions_search_terms(candidate, ["us eu un pact signed"])
+
+
 def test_a_long_report_that_opens_on_the_story_is_still_related():
     longer = FERRY_AGAIN + " " + " ".join(f"background{index} Person{index}" for index in range(2000))
 
@@ -162,6 +179,7 @@ def test_a_name_only_the_headline_gives_is_still_used():
     claims = [("c1", "The death toll rose overnight.")]
 
     assert plan_searches("Ferry sinks off Velland", claims, ["rescue"]).claims[0].query == "velland death toll rose overnight"
+    assert plan_searches("Ferry sinks off Velland on Tuesday", claims, ["rescue"]).claims[0].query == "velland death toll rose overnight"
     assert plan_searches("Ferry Sinks During Heavy Storm", claims, ["tarsk"]).claims[0].query == "tarsk death toll rose overnight"
 
 
@@ -250,6 +268,7 @@ BODY = "The vote passed late on Friday after a long debate."
         ("AFP", {"Agence France-Presse"}),
         ("PTI\n\nPublished - March 3, 2026 02:04 pm IST", {"Press Trust of India"}),
         ("With Reuters", {"Reuters"}),
+        ("She spoke to reporters (with AFP)", {"Agence France-Presse"}),
         ("(With inputs from PTI)", {"Press Trust of India"}),
         ("With agency inputs from Reuters and AFP", {"Reuters", "Agence France-Presse"}),
     ],
@@ -341,8 +360,13 @@ def test_the_count_says_up_to_only_when_it_may_be_too_high(store):
     assert "streams_may_be_too_high" in IndependenceSummary.model_fields
 
 
-def test_long_repetitive_endings_are_read_quickly():
-    text = BODY + "\n\n" + "(AP, " * 20_000 + "AP and Reuters " * 5_000
+@pytest.mark.parametrize(
+    "ending",
+    ["(AP, " * 20_000 + "AP and Reuters " * 5_000]
+    + [f"{opening}{f'{name}, ' * 3_000}{name} x" for name in ("Reuters", "Storyful", "AP", "dpa") for opening in ("", "(", "with ")],
+)
+def test_long_repetitive_endings_are_read_quickly(ending):
+    text = f"{BODY}\n\n{ending}"
     started = time.perf_counter()
     detect_origins(CoverageDocument(document_id="a", text=text))
 

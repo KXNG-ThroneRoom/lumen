@@ -17,6 +17,7 @@ from ..storage import StorageError, Store
 from .discovery import (
     DEFAULT_MAX_CANDIDATES,
     MAX_CANDIDATES,
+    SPELLED_OUT,
     SearchWindow,
     default_client,
     discover_urls,
@@ -27,7 +28,7 @@ from .discovery import (
 )
 from .documents import CoverageDocument, load_document, share_event
 from .origin import COPY_KINDS, JOINING_KINDS, OriginGraph, build_origin_graph
-from .similarity import compare, split_words
+from .similarity import compare, plain_names, split_words
 from .types import (
     COVERAGE_LIMITATIONS,
     RULE_VERSION,
@@ -100,9 +101,9 @@ def _is_same_article(left: CoverageDocument, right: CoverageDocument) -> bool:
 
 
 def _mentions_search_terms(candidate: CoverageDocument, queries: Iterable[str]) -> bool:
-    words = {word.value for word in (*candidate.fingerprint.words, *split_words(candidate.title or ""))}
+    words = {word.value for word in split_words(plain_names(f"{candidate.title or ''}\n{candidate.text}"))}
     return any(
-        len(words & set(terms)) >= MIN_QUERY_TERMS_FOUND * len(terms) for terms in (query.split() for query in queries)
+        sum(term in words or not words.isdisjoint(SPELLED_OUT.get(term, ())) for term in set(terms)) >= MIN_QUERY_TERMS_FOUND * len(terms) for terms in (query.split() for query in queries)
     )
 
 

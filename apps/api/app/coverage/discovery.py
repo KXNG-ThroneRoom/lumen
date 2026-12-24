@@ -65,6 +65,7 @@ _NOT_ARTICLE_HOSTS = frozenset(
 _WIRE_OUTLETS = ("reuters", "ap news", "associated press", "the associated press", "afp")
 _SHORT_NAMES = frozenset({"US", "UK", "EU", "UN", "AI"})
 _NAMES_LIKE_FUNCTION_WORDS = frozenset({"US", "WHO"})
+_SPELLED_US = frozenset({"us"})
 _CLOCK = frozenset({"AM", "PM"})
 _GDELT_SHORT_NAMES = {
     "us": '(american OR washington OR "united states")',
@@ -72,6 +73,13 @@ _GDELT_SHORT_NAMES = {
     "eu": '(brussels OR "european union")',
     "un": '"united nations"',
     "ai": '"artificial intelligence"',
+}
+SPELLED_OUT = {
+    "us": frozenset({"american", "americans", "america"}),
+    "uk": frozenset({"britain", "british"}),
+    "eu": frozenset({"european"}),
+    "un": frozenset({"nations"}),
+    "ai": frozenset({"artificial"}),
 }
 _EMBEDDED_URL = re.compile(rb"https?://[\x21-\x7e]+")
 
@@ -165,7 +173,7 @@ def _is_title_case(text: str) -> bool:
 
 def story_anchors(title: str | None, known: frozenset[str] = frozenset()) -> list[str]:
     source = title or ""
-    named = [term for term, marked in _search_terms(source).items() if marked and not term.isdigit()]
+    named = [term for term, marked in _search_terms(source).items() if marked and not term.isdigit() and term not in NOT_ENTITIES - _SPELLED_US]
     likely = [term for term in named if term in known or len(term) == 2]
     if not likely and not _is_title_case(source):
         opening = next((word.value for word in split_words(source)), "")

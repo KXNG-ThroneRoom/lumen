@@ -158,7 +158,7 @@ def _wire_patterns(wire: WireService) -> tuple[re.Pattern[str], ...]:
             re.M | re.I,
         ),
         re.compile(
-            rf"^[^\w\n]*(?P<name>{wire.name})\s+(?i:writers?|journalists?|reporters?)\s{_PROSE}{{2,300}}?\bcontributed\b", re.M
+            rf"^[^\w\n]*(?:[Tt]he\s+)?(?P<name>{wire.name})\s+(?i:writers?|journalists?|reporters?)\s{_PROSE}{{2,300}}?\bcontributed\b", re.M
         ),
     )
 
@@ -173,12 +173,15 @@ _WIRE_LINE = {
 _WIRE_PARENTHETICAL = {
     wire.label: re.compile(rf"(?<!Press )(?<!Presse )\((?:{wire.codes})\)") for wire in WIRE_SERVICES
 }
-_ANY_AGENCY = "|".join(f"(?i:{wire.name})|{wire.codes}" for wire in WIRE_SERVICES)
+_ANY_AGENCY = "|".join(
+    [f"(?i:{wire.name})" for wire in WIRE_SERVICES]
+    + [code for wire in WIRE_SERVICES for code in wire.codes.split("|") if code.casefold() != wire.name.casefold()]
+)
 _AGENCY_LIST = rf"(?:{_ANY_AGENCY})(?:\s*(?:/|,\s*and\b|,|&|\+|\band\b)\s*(?:{_ANY_AGENCY}))*"
 _WITH_INPUTS = r"(?:(?i:with)\s+(?:[a-z]+\s+){0,2}(?:inputs?|material)\s+from\s+)"
 _CLOSING_CREDITS = (
     re.compile(rf"^[^\w\n©]*(?:{_WITH_INPUTS}|(?i:with)\s+)?(?P<agencies>{_AGENCY_LIST})[^\w\n]*$"),
-    re.compile(rf"\((?:{_WITH_INPUTS}|[^\n().!?:]{{1,60}}?(?:\s(?:with|and)\s+|\s*/\s*))??(?P<agencies>{_AGENCY_LIST})\)[^\w\n]*$"),
+    re.compile(rf"\((?:{_WITH_INPUTS}|(?i:with)\s+|[^\n().!?:]{{1,60}}?(?:\s(?:with|and)\s+|\s*/\s*))??(?P<agencies>{_AGENCY_LIST})\)[^\w\n]*$"),
     re.compile(r"[.!?”\"'’)\]]\s+(?P<agencies>(?:AP|AFP|REUTERS|PTI)(?:/(?:AP|AFP|REUTERS|PTI))*)[^\w\n]*$"),
 )
 _IMAGE_WORD = re.compile(rf"\b{_IMAGE}\b", re.I)

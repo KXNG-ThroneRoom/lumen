@@ -26,8 +26,7 @@ MIN_EVENT_ENTITIES = 2
 MIN_EVENT_TERMS = 20
 MIN_EVENT_TERM_OVERLAP = 0.4
 LEAD_WORDS = 150
-MIN_COMPARED_WORDS = 1500
-MAX_LENGTH_RATIO = 3
+MAX_COMPARED_WORDS = 1500
 MIN_LEAD_NAMES = 3
 MIN_LEAD_TERMS = 10
 MIN_LEAD_TERM_OVERLAP = 0.25
@@ -288,9 +287,7 @@ def _same_opening(left: CoverageDocument, right: CoverageDocument) -> bool:
 
 
 def share_event(left: CoverageDocument, right: CoverageDocument) -> bool:
-    shorter = min(len(left.fingerprint.words), len(right.fingerprint.words))
-    compared = max(MIN_COMPARED_WORDS, MAX_LENGTH_RATIO * shorter)
-    left, right = left.opening(compared), right.opening(compared)
+    left, right = left.opening(MAX_COMPARED_WORDS), right.opening(MAX_COMPARED_WORDS)
     return (
         share_entities(left, right)
         or (
